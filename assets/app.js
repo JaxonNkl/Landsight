@@ -56,7 +56,6 @@ async function setLang(l) {
   if (!DICT[l] || l === LANG) return; LANG = l; ls.set("landsight.lang", l);
   applyStatic(); await loadContent();
   if (mapReady) { renderChips(); bindAskChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); }
-  const h = location.hash.slice(1); if (/^cmp-/.test(h)) { const [x, y] = h.slice(4).split("--"); renderCompare(x, y); }
 }
 document.addEventListener("click", e => {
   const b = e.target.closest(".lang button"); if (b) setLang(b.dataset.lang);
@@ -73,7 +72,6 @@ function route() {
   if (VIEWS.includes(h)) view = h;
   else if (LOCS.includes(h)) { view = "demo"; if (state.loc !== h) selectLoc(h); }
   else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (mapReady) openDynamic(h); }
-  else if (/^cmp-[a-z0-9-]+--[a-z0-9-]+$/.test(h)) { view = "compare"; const [x, y] = h.slice(4).split("--"); renderCompare(x, y); }
   else if (h.startsWith("arch-")) view = "architektura";
   else if (h.startsWith("plan-")) view = "plan";
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
@@ -185,7 +183,7 @@ function initDemo() {
   mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
   renderChips();
   $("loc-chips").addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
-  bindSearch(); bindMap(); bindAsk(); bindDynamic(); bindComparePicker();
+  bindSearch(); bindMap(); bindAsk(); bindDynamic();
   new ResizeObserver(resizeMap).observe($("stage"));
   const h = location.hash.slice(1);
   const saved = ls.get("landsight.loc");
@@ -349,11 +347,13 @@ function labelTiles(r) {
   const out = [];
   for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
     const c = [[x, y], [x + 1, y], [x, y + 1]].map(([cx, cy]) => { const [X, Y] = fwd.forward([lonOf(cx), latOf(cy)]); return [(X - bx0) / 10, (by1 - Y) / 10]; });
-    out.push({ url: `https://${"abcd"[(x + y) % 4]}.basemaps.cartocdn.com/rastertiles/dark_only_labels/${z}/${x}/${y}@2x.png`, c });
+    out.push({ url: `api/tiles/${z}/${x}/${y}.png`, c });
   }
   return out;
 }
-function loadLabels(r) {
+async function loadLabels(r) {
+  await apiReady;
+  if (!API) { $("lbl-wrap").hidden = true; $("lbl-attr").hidden = true; return; }   // kafelki idą przez Workera z kluczem CARTO
   const key = r.id; if (LBL.key === key) return; LBL.key = key; LBL.list = labelTiles(r); LBL.failed = 0;
   for (const t of LBL.list) {
     if (LBL.tiles.has(t.url)) continue;
@@ -363,14 +363,14 @@ function loadLabels(r) {
     im.src = t.url;
   }
 }
-function drawLabels(ox, oy, s) {
+function drawLabels(ox, oy, s, g = ctx, k = dpr) {
   if (!LBL.on || !LBL.list) return;
   for (const t of LBL.list) {
     const im = LBL.tiles.get(t.url); if (!im) continue;
     const [p0, p1, p2] = t.c.map(([x, y]) => [ox + x * s, oy + y * s]), w = im.naturalWidth;
-    ctx.save();
-    ctx.setTransform(dpr * (p1[0] - p0[0]) / w, dpr * (p1[1] - p0[1]) / w, dpr * (p2[0] - p0[0]) / w, dpr * (p2[1] - p0[1]) / w, dpr * p0[0], dpr * p0[1]);
-    ctx.drawImage(im, 0, 0); ctx.restore();
+    g.save();
+    g.setTransform(k * (p1[0] - p0[0]) / w, k * (p1[1] - p0[1]) / w, k * (p2[0] - p0[0]) / w, k * (p2[1] - p0[1]) / w, k * p0[0], k * p0[1]);
+    g.drawImage(im, 0, 0); g.restore();
   }
 }
 function bindMap() {
@@ -520,6 +520,8 @@ function bindSearch() {
     let h = hits.map((id, i) => `<button type="button" data-loc="${id}" class="${i === hl ? "hl" : ""}">${pin}<span>${esc(locName(id))}<small>${esc(R[id].addr)}</small></span></button>`).join("");
     if (API) {
       h = (hits.length ? `<div class="sg-h">${esc(t("dyn.demo"))}</div>` + h : "");
+      const mine = recent.get().filter(x => x.id !== state.loc && /^r-\d+-\d+$/.test(x.id) && (!v || norm(x.name).includes(v))).slice(0, 5);
+      if (mine.length) h = `<div class="sg-h">${esc(t("dyn.recent"))}</div>` + mine.map(x => `<button type="button" data-loc="${esc(x.id)}">${pin}<span>${esc(shortLabel(x.name))}<small>${esc(t("dyn.kind"))} · ${x.total}/100</small></span></button>`).join("") + h;
       if (v.length >= 3) {
         h += `<div class="sg-h">${esc(t("dyn.addresses"))}</div>`;
         const g = geo.q === q.value.trim() ? geo.res : null;
@@ -586,8 +588,7 @@ const idb = (() => {
   const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open("landsight", 1); r.onupgradeneeded = () => r.result.createObjectStore("reports"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
   const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t_ = db.transaction("reports", mode), q = fn(t_.objectStore("reports")); t_.oncomplete = () => res(q && q.result); t_.onerror = () => rej(t_.error); }); };
   return { get: async k => { try { return await tx("readonly", st => st.get(k)); } catch (e) { return null; } },
-           put: async (k, v) => { try { await tx("readwrite", st => st.put(v, k)); } catch (e) {} },
-           keys: async () => { try { return (await tx("readonly", st => st.getAllKeys())) || []; } catch (e) { return []; } } };
+           put: async (k, v) => { try { await tx("readwrite", st => st.put(v, k)); } catch (e) {} } };
 })();
 function showProgress(label, st) {
   const d = $("dyn"); d.hidden = false; d.classList.remove("err");
@@ -607,7 +608,12 @@ function showError(code) {
   $("dyn-retry").hidden = !lastReq || ["outside_poland", "too_few_scenes", "no_api"].includes(code);
 }
 const keyOf = (lat, lon) => `r-${Math.round(lat * 1e4)}-${Math.round(lon * 1e4)}`;
-function useBundle(b) { const r = b.report; r.layers = b.layers; R[r.id] = r; return r; }
+// krótka lista ostatnich raportów (same nazwy i oceny; pełne raporty są w IndexedDB)
+const recent = {
+  get() { try { const l = JSON.parse(ls.get("landsight.recent") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } },
+  add(r) { const l = recent.get().filter(x => x.id !== r.id); l.unshift({ id: r.id, name: r.name, total: r.scores.total }); ls.set("landsight.recent", JSON.stringify(l.slice(0, 8))); },
+};
+function useBundle(b) { const r = b.report; r.layers = b.layers; R[r.id] = r; recent.add(r); return r; }
 async function startDynamic(lat, lon, label) {
   await apiReady;
   lastReq = { lat, lon, label };
@@ -642,7 +648,157 @@ async function openDynamic(h) {
   const [la, lo] = h.slice(2).split("-").map(v => +v / 1e4);
   startDynamic(la, lo, "");
 }
+// ---------- eksport raportu do PDF (jsPDF + font Inter z polskimi znakami, ładowane dopiero po kliknięciu) ----------
+const loadScript = src => new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+async function fontB64(url) {
+  const buf = new Uint8Array(await (await fetch(url)).arrayBuffer()); let s = "";
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function mapImage(r, layer, yi, px, labels = false) {   // obraz warstwy z pinezką i okręgiem 500 m (+ nazwy ulic z naszej domeny)
+  const c = document.createElement("canvas"); c.width = c.height = px; const x = c.getContext("2d");
+  x.imageSmoothingQuality = "high"; x.drawImage(composite(layer, yi), 0, 0, px, px);
+  const s = px / r.px, cx = r.pin[0] * r.px * s, cy = r.pin[1] * r.px * s;
+  if (labels && LBL.key === r.id) drawLabels(0, 0, s, x, 1);
+  x.setLineDash([px / 90, px / 90]); x.lineWidth = px / 400; x.strokeStyle = "rgba(255,255,255,.9)"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke(); x.setLineDash([]);
+  x.beginPath(); x.arc(cx, cy, px / 70, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = px / 200; x.strokeStyle = "#2440D6"; x.stroke();
+  try { return c.toDataURL("image/jpeg", 0.9); } catch (e) { return labels ? mapImage(r, layer, yi, px, false) : ""; }
+}
+async function exportPdf() {
+  const btn = $("pdf"), r = R[state.loc]; if (!r || comp.id !== r.id) return;
+  btn.disabled = true; btn.textContent = t("pdf.busy");
+  try {
+    await loadScript("assets/vendor/jspdf-3.0.1.js");
+    const [reg, bold] = await Promise.all([fontB64("assets/vendor/fonts/Inter-Regular.ttf"), fontB64("assets/vendor/fonts/Inter-Bold.ttf")]);
+    const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
+    doc.addFileToVFS("Inter-Regular.ttf", reg); doc.addFont("Inter-Regular.ttf", "Inter", "normal");
+    doc.addFileToVFS("Inter-Bold.ttf", bold); doc.addFont("Inter-Bold.ttf", "Inter", "bold");
+    const C = { ink: [13, 21, 36], ink2: [75, 86, 106], ink3: [123, 133, 152], line: [220, 226, 235], sunk: [241, 243, 246], accent: [36, 64, 214],
+      good: [22, 131, 79], warn: [168, 100, 0], bad: [192, 52, 43], goodBg: [227, 243, 234], warnBg: [251, 240, 220], badBg: [251, 230, 228] };
+    const M = 14, W = 210 - 2 * M; let y = 0;
+    const font = (size, w = "normal", col = C.ink) => { doc.setFont("Inter", w); doc.setFontSize(size); doc.setTextColor(...col); };
+    const lh = size => size * 0.3528 * 1.4;
+    const need = h => { if (y + h > 297 - 16) { doc.addPage(); y = 18; } };
+    const para = (txt, x, w, size = 9, col = C.ink2, wgt = "normal") => { font(size, wgt, col); const lines = doc.splitTextToSize(String(txt), w); need(lines.length * lh(size)); font(size, wgt, col); doc.text(lines, x, y + lh(size) * 0.75); y += lines.length * lh(size); return lines.length; };
+    const heading = (txt, after = 12) => { need(12 + after); y += 4; font(12, "bold"); doc.text(txt, M, y + 4); y += 8; };
+    const colOf = s => s >= 75 ? "good" : s >= 45 ? "warn" : "bad";
+
+    // nagłówek
+    doc.setFillColor(7, 10, 16); doc.rect(0, 0, 210, 14, "F");
+    font(10, "bold", [255, 255, 255]); doc.text("LANDSIGHT", M, 9);
+    font(8, "normal", [160, 170, 190]); doc.text(t("pdf.subtitle"), 210 - M, 9, { align: "right" });
+    y = 22; font(8, "bold", C.ink3); doc.text(locKind(r.id).toUpperCase(), M, y);
+    y += 2; para(locName(r.id), M, W, 20, C.ink, "bold");
+    para(r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`, M, W, 10, C.ink2);
+    para(`${r.lat.toFixed(5)}°N ${r.lon.toFixed(5)}°E · MGRS ${r.tile} · EPSG:${r.epsg} · ${t("pdf.scenes", { n: r.metrics.n_scenes, a: r.first, b: r.last })} · ${t("pdf.generated", { d: new Date().toLocaleDateString(loc()) })}`, M, W, 7.5, C.ink3);
+    y += 3;
+
+    // mapa + ocena
+    const top = y, S = 92;
+    doc.addImage(mapImage(r, "rgb", r.years.length - 1, 1100, true), "JPEG", M, top, S, S);
+    font(7, "normal", C.ink3); doc.text(`${dateFmt(r.years[r.years.length - 1].date)} · Sentinel-2 · ${t("pdf.ring")}`, M, top + S + 4);
+    const X = M + S + 8, CW = W - S - 8, v = r.scores.total, gc = C[v >= 70 ? "good" : v >= 55 ? "warn" : "bad"];
+    const cx = X + 17, cy = top + 17, R0 = 14;
+    doc.setLineWidth(2.6); doc.setDrawColor(...C.sunk); doc.circle(cx, cy, R0, "S"); doc.setDrawColor(...gc);
+    const steps = Math.max(2, Math.round(v * 1.2)); let prev = [cx, cy - R0];
+    for (let i = 1; i <= steps; i++) { const ang = -Math.PI / 2 + (v / 100) * 2 * Math.PI * i / steps, p2 = [cx + R0 * Math.cos(ang), cy + R0 * Math.sin(ang)]; doc.line(prev[0], prev[1], p2[0], p2[1]); prev = p2; }
+    font(20, "bold"); doc.text(String(v), cx, cy + 2.5, { align: "center" });
+    font(5.5, "normal", C.ink3); doc.text("LANDSIGHT SCORE", cx, cy + 6.5, { align: "center" });
+    y = top + 2; const gx = X + 37, gw = CW - 37;
+    font(13, "bold", gc); const gl = doc.splitTextToSize(grade(v), gw); doc.text(gl, gx, y + 4); y += gl.length * lh(13) + 1;
+    const save = y; y = save; font(8, "normal", C.ink2);
+    const note = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event && r.scores.flood < 40 ? "score.noteEvent" : "score.noteBad")}`;
+    const nl = doc.splitTextToSize(note, gw); doc.text(nl, gx, y + 3); y = Math.max(top + 36, y + nl.length * lh(8) + 2);
+    if (r.event) {
+      const body = t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) });
+      font(8, "normal"); const bl = doc.splitTextToSize(body, CW - 6), h = 8 + bl.length * lh(8);
+      doc.setFillColor(...C.badBg); doc.roundedRect(X, y, CW, h, 2, 2, "F");
+      font(8.5, "bold", C.bad); doc.text(t("alert.title"), X + 3, y + 5); font(8, "normal", C.ink); doc.text(bl, X + 3, y + 9.5); y += h + 3;
+    }
+    for (const c of catsFor(r)) {
+      const cl = colOf(c.s), label = c.inv ? t({ good: "lvl.good", warn: "lvl.avg", bad: "lvl.poor" }[cl]) : lvl(c.s)[1];
+      font(8.5, "bold"); doc.text(`${t("cat." + c.k)}`, X, y + 3.5); font(8.5, "normal", C.ink3); doc.text(String(c.s), X + CW - 22, y + 3.5, { align: "right" });
+      font(7.5, "bold", C[cl]); doc.text(label, X + CW, y + 3.5, { align: "right" });
+      y += 5; doc.setFillColor(...C.sunk); doc.rect(X, y, CW, 1.3, "F"); doc.setFillColor(...C[cl]); doc.rect(X, y, CW * c.s / 100, 1.3, "F"); y += 2.6;
+      if (y < top + S + 30) { font(7.3, "normal", C.ink2); const wl = doc.splitTextToSize(c.why, CW); doc.text(wl, X, y + 2.4); y += wl.length * lh(7.3) + 1.6; } else y += 1;
+    }
+    y = Math.max(y, top + S + 8);
+
+    // podsumowanie
+    heading(t("score.summary"));
+    for (const p of summaryFor(r)) { para(p, M, W, 9.5, C.ink); y += 1.5; }
+
+    // warstwy
+    const tw = (W - 3 * 4) / 4;
+    heading(t("pdf.layers"), tw + 8);
+    const thumbs = [["rgb", 0, `${t("ly.rgb")} ${r.years[0].year}`], ["rgb", r.years.length - 1, `${t("ly.rgb")} ${r.last}`], ["change", r.years.length - 1, `${t("ly.change")} ${r.first}→${r.last}`],
+      r.event ? ["event", r.years.length - 1, t("ly.event")] : ["heat", r.years.length - 1, t("ly.heat")]];
+    thumbs.forEach(([l, yi, cap], i) => { const x = M + i * (tw + 4); doc.addImage(mapImage(r, l, yi, 520), "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
+    y += tw + 8;
+
+    // wykres NDVI
+    heading(t("ch.ndviTitle"), 48);
+    const gx0 = M + 8, gy0 = y, gw2 = W - 8, gh = 38, t0 = Date.parse(`${r.years[0].year}-01-01`), t1 = Date.parse(`${r.last + 1}-01-01`);
+    const PX = tt => gx0 + (tt - t0) / (t1 - t0) * gw2, PY = vv => gy0 + gh - Math.max(0, Math.min(0.9, vv)) / 0.9 * gh;
+    doc.setLineWidth(0.15); doc.setDrawColor(...C.line);
+    for (const vv of [0, 0.3, 0.6, 0.9]) { doc.line(gx0, PY(vv), gx0 + gw2, PY(vv)); font(6.5, "normal", C.ink3); doc.text(fmt(vv, 1), gx0 - 2, PY(vv) + 1, { align: "right" }); }
+    for (let yy = r.years[0].year; yy <= r.last; yy++) { font(6.5, "normal", C.ink3); doc.text(String(yy), PX(Date.parse(`${yy}-07-01`)), gy0 + gh + 4, { align: "center" }); }
+    doc.setFillColor(154, 166, 186); for (const p of r.series) { const tt = Date.parse(p.d); if (tt >= t0) doc.circle(PX(tt), PY(p.near), 0.45, "F"); }
+    const byY = {}; r.series.forEach(p => { const mo = +p.d.slice(5, 7); if (mo >= 6 && mo <= 8) (byY[p.d.slice(0, 4)] = byY[p.d.slice(0, 4)] || []).push(p.near); });
+    const pts = Object.entries(byY).map(([yy, a]) => { a.sort((p, q) => p - q); return [PX(Date.parse(`${yy}-07-15`)), PY(a[a.length >> 1])]; });
+    doc.setDrawColor(...C.accent); doc.setLineWidth(0.6); for (let i = 1; i < pts.length; i++) doc.line(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+    doc.setFillColor(...C.accent); pts.forEach(p => doc.circle(p[0], p[1], 0.8, "F"));
+    y = gy0 + gh + 7; font(7.5, "normal", C.ink3); doc.text(`${t("ch.ndviMean")} · ${t("ch.ndviScene")}: ${t("pdf.dots")}`, M, y); y += 3;
+
+    // utrata zieleni
+    heading(t("ch.lostTitle", { y: r.first }), 40);
+    const bx0 = M, bw0 = W, bh = 22, mx = Math.max(10, ...r.sealed.map(s => s.lost)) * 1.15, slot = bw0 / r.sealed.length;
+    r.sealed.forEach((s, i) => { const h = s.lost / mx * bh, x = bx0 + i * slot + slot * 0.2, w = slot * 0.6;
+      doc.setFillColor(...(i === r.sealed.length - 1 ? C.accent : [146, 160, 236])); if (h > 0) doc.rect(x, y + bh - h, w, h, "F");
+      font(6.8, "normal", C.ink3); doc.text(String(s.year), x + w / 2, y + bh + 3.5, { align: "center" }); font(6.8, "bold", C.ink); doc.text(`${fmt(s.lost, 0)} ha`, x + w / 2, y + bh - h - 1.2, { align: "center" }); });
+    y += bh + 6; const L = r.sealed[r.sealed.length - 1];
+    para(t("ch.lostNote", { y0: r.first, y: L.year, v: fmt(L.lost, 1), f: fmt0(L.lost / 0.714) }), M, W, 8, C.ink2);
+
+    // pokrycie terenu
+    const rows = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi);
+    heading(`${t("lc.title")} (ESA WorldCover 2021)`, 6 + rows.length * 5.5);
+    font(7, "bold", C.ink3); doc.text(t("lc.class").toUpperCase(), M, y + 3); doc.text("500 m", M + 120, y + 3, { align: "right" }); doc.text("4 × 4 km", M + 160, y + 3, { align: "right" }); y += 5;
+    rows.forEach(v2 => { const [rr, gg, bb] = hex(WCC[v2.code]); doc.setFillColor(rr, gg, bb); doc.rect(M, y + 0.8, 3, 3, "F");
+      font(8.5, "normal"); doc.text(wcName(v2.code), M + 5, y + 3.5); font(8.5, "normal", C.ink2); doc.text(`${fmt(v2.near)}%`, M + 120, y + 3.5, { align: "right" }); doc.text(`${fmt(v2.aoi)}%`, M + 160, y + 3.5, { align: "right" });
+      doc.setDrawColor(...C.line); doc.setLineWidth(0.15); doc.line(M, y + 5.2, M + 160, y + 5.2); y += 5.5; });
+
+    // zmiany
+    if (r.patches.length) {
+      heading(t("chg.title"), 16);
+      r.patches.slice(0, 6).forEach((p, i) => { need(6); font(8.5, "normal"); doc.text(`${i + 1}. ${t("chg.item", { ha: fmt(p.ha) })} · ${t("chg.from", { d: dirTo(r, p) })}`, M, y + 3.5); y += 5.2; });
+      para(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) }), M, W, 8, C.ink2);
+    }
+
+    // źródła i zastrzeżenia
+    heading(t("prov.title"), 20);
+    para(`${t("prov.scenes")}: ${r.years.map(x => `${x.year} ${x.scene}`).join("; ")}.`, M, W, 7.5, C.ink2);
+    if (r.event) para(`${t("prov.event")}: ${(r.event.scenes || [r.event.scene]).join(", ")} vs ${r.event.pre}.`, M, W, 7.5, C.ink2);
+    para(`${t("prov.other")}: ESA WorldCover 10 m v200 (2021, CC BY 4.0); Copernicus DEM GLO-30; JRC Global Surface Water v1.4 (1984–2021). ${t("prov.series", { n: r.metrics.n_scenes })}.`, M, W, 7.5, C.ink2);
+    para(t("prov.limits").replace(/<[^>]+>/g, ""), M, W, 7.5, C.ink2);
+    y += 2; para(`${t("footer.attr")} ${t("footer.disclaimer")}`, M, W, 7, C.ink3);
+    need(8); font(8, "normal", C.accent); doc.textWithLink(t("pdf.online"), M, y + 4, { url: location.href }); y += 6;
+
+    // stopki
+    const n = doc.getNumberOfPages();
+    for (let i = 1; i <= n; i++) { doc.setPage(i); font(7, "normal", C.ink3); doc.text(`Landsight · ${locName(r.id)}`, M, 297 - 8); doc.text(`${i} / ${n}`, 210 - M, 297 - 8, { align: "right" }); }
+    const slug = locName(r.id).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l").replace(/Ł/g, "L").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+    doc.save(`landsight-${slug || r.id}.pdf`);
+  } catch (e) { console.error(e); alert(t("pdf.err")); }
+  finally { btn.disabled = false; btn.textContent = t("pdf.btn"); }
+}
+function bindPdf() {
+  // pobieranie pliku działa poza podglądem Claude (tam pobrania są zablokowane); build ustawia LS_CONFIG.print
+  if (!(window.LS_CONFIG && window.LS_CONFIG.print)) return;
+  $("pdf").hidden = false;
+  $("pdf").addEventListener("click", exportPdf);
+}
 function bindDynamic() {
+  bindPdf();
   $("dyn-retry").addEventListener("click", () => lastReq && startDynamic(lastReq.lat, lastReq.lon, lastReq.label));
   $("dyn-close").addEventListener("click", () => { dynToken++; if (engine) { engine.terminate(); engine = null; } hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
   $("share").addEventListener("click", async () => {
@@ -651,73 +807,6 @@ function bindDynamic() {
     catch (e) { const sel = getSelection(), rng = document.createRange(); $("share-url").textContent = url; $("share-url").hidden = false; rng.selectNodeContents($("share-url")); sel.removeAllRanges(); sel.addRange(rng); }
     setTimeout(() => { $("share").textContent = t("dyn.share"); }, 2200);
   });
-}
-
-// ---------- porównanie dwóch lokalizacji ----------
-async function getReport(id) {
-  if (R[id]) return R[id];
-  if (!isDyn(id)) return null;
-  const b = await idb.get(id);
-  return b && b.report ? useBundle(b) : null;
-}
-function bindComparePicker() {
-  const btn = $("cmp-btn"), pick = $("cmp-pick");
-  btn.addEventListener("click", async () => {
-    if (!pick.hidden) { pick.hidden = true; return; }
-    const saved = (await idb.keys()).filter(k => /^r-\d+-\d+$/.test(k) && k !== state.loc);
-    for (const k of saved) await getReport(k);
-    const ids = LOCS.filter(id => id !== state.loc).concat(saved.filter(k => R[k]));
-    pick.innerHTML = `<div class="sg-h">${esc(t("cmp.with"))}</div>` + ids.map(id => `<button type="button" data-cmp="${id}"><span>${esc(locName(id))}<small>${esc(locKind(id))} · ${R[id].scores.total}/100</small></span></button>`).join("");
-    pick.hidden = false;
-  });
-  pick.addEventListener("click", e => { const b = e.target.closest("[data-cmp]"); if (b) { pick.hidden = true; location.hash = `cmp-${state.loc}--${b.dataset.cmp}`; } });
-  document.addEventListener("click", e => { if (!pick.hidden && !e.target.closest(".cmp-wrap")) pick.hidden = true; });
-}
-async function renderCompare(ia, ib) {
-  const root = $("cmp-root");
-  const [A, B] = await Promise.all([getReport(ia), getReport(ib)]);
-  if (!A || !B) {
-    const miss = !A ? ia : ib;
-    root.innerHTML = `<div class="cmp-empty"><h1>${esc(t("cmp.title"))}</h1><p>${esc(t("cmp.missing"))}</p><a class="btn btn-primary" href="#${esc(miss)}">${esc(t("cmp.open"))}</a></div>`;
-    return;
-  }
-  const rows = [
-    ["total", t("cmp.total"), r => r.scores.total, true],
-    ["flood", t("cat.flood"), r => r.scores.flood, true],
-    ["heat", t("cat.heat"), r => r.scores.heat, true],
-    ["green", t("cat.green"), r => r.scores.green, true],
-    ["terrain", t("cat.terrain"), r => r.scores.terrain, true],
-    ["stability", t("cat.stability"), r => r.scores.stability, true],
-  ];
-  const facts = [
-    [t("cmp.f.green"), r => `${fmt(r.metrics.green500)}%`],
-    [t("cmp.f.heat"), r => `${fmt(r.metrics.heat * 100, 0)}/100`],
-    [t("cmp.f.water"), r => r.metrics.water_dist >= 4000 ? t("cmp.f.noWater") : `${fmt0(r.metrics.water_dist)} m`],
-    [t("cmp.f.event"), r => r.event ? t("cmp.f.eventYes", { ha: fmt(r.event.ha) }) : t("cmp.f.eventNo")],
-    [t("cmp.f.slope"), r => `${fmt(r.metrics.slope)}°`],
-    [t("cmp.f.elev"), r => `${fmt0(r.dem.at)} ${t("ro.asl")}`],
-    [t("cmp.f.loss"), r => `${fmt(r.metrics.loss_ha)} ha`],
-  ];
-  const card = (r, id) => `<a class="cmp-card" href="#${esc(id)}"><div class="cmp-img"><img src="${asset(r, `rgb_${r.last}.jpg`)}" alt="${esc(t("img.sat", { n: locName(id) }))}"><i style="left:${r.pin[0] * 100}%;top:${r.pin[1] * 100}%"></i></div>
-    <div class="cmp-h"><span class="eyebrow">${esc(locKind(id))}</span><b>${esc(locName(id))}</b><span class="cmp-total" style="color:${gradeColor(r.scores.total)}">${r.scores.total}<small>/100</small></span><span class="cmp-grade">${esc(grade(r.scores.total))}</span></div></a>`;
-  const winsA = [], winsB = [];
-  const tr = rows.map(([k, name, f]) => { const a = f(A), b = f(B), wa = a > b + 2, wb = b > a + 2;
-    if (k !== "total") { if (wa) winsA.push(name.toLowerCase()); if (wb) winsB.push(name.toLowerCase()); }
-    const cell = (v, w) => { const [cl] = lvl(v); return `<td class="${w ? "win" : ""}"><span class="cmp-bar"><i style="width:${v}%;background:var(--${cl})"></i></span><b>${v}</b></td>`; };
-    return `<tr class="${k === "total" ? "tot" : ""}"><th>${esc(name)}</th>${cell(a, wa)}${cell(b, wb)}</tr>`; }).join("");
-  const ft = facts.map(([name, f]) => `<tr><th>${esc(name)}</th><td>${esc(f(A))}</td><td>${esc(f(B))}</td></tr>`).join("");
-  const nA = locName(ia), nB = locName(ib);
-  let verdict = A.scores.total === B.scores.total ? t("cmp.v.tie") : t("cmp.v.better", { n: A.scores.total > B.scores.total ? nA : nB, d: Math.abs(A.scores.total - B.scores.total) });
-  if (winsA.length) verdict += " " + t("cmp.v.wins", { n: nA, l: winsA.join(", ") });
-  if (winsB.length) verdict += " " + t("cmp.v.wins", { n: nB, l: winsB.join(", ") });
-  if (A.event || B.event) verdict += " " + t("cmp.v.event", { n: A.event ? nA : nB });
-  root.innerHTML = `<div class="cmp-top"><div><div class="eyebrow">${esc(t("cmp.eyebrow"))}</div><h1>${esc(t("cmp.title"))}</h1></div><button type="button" class="btn btn-ghost share" id="cmp-share">${esc(t("cmp.share"))}</button></div>
-    <div class="cmp-cards">${card(A, ia)}<span class="cmp-vs">vs</span>${card(B, ib)}</div>
-    <p class="cmp-verdict">${esc(verdict)}</p>
-    <div class="tbl-wrap"><table class="t cmp-t"><thead><tr><th>${esc(t("cmp.cat"))}</th><th>${esc(nA)}</th><th>${esc(nB)}</th></tr></thead><tbody>${tr}</tbody></table></div>
-    <h2 class="sub">${esc(t("cmp.facts"))}</h2>
-    <div class="tbl-wrap"><table class="t cmp-t"><thead><tr><th></th><th>${esc(nA)}</th><th>${esc(nB)}</th></tr></thead><tbody>${ft}</tbody></table></div>`;
-  $("cmp-share").addEventListener("click", async () => { try { await navigator.clipboard.writeText(location.href); $("cmp-share").textContent = t("dyn.copied"); } catch (e) {} setTimeout(() => { const el = $("cmp-share"); if (el) el.textContent = t("cmp.share"); }, 2200); });
 }
 
 // ---------- start ----------
