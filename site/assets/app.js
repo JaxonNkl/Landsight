@@ -520,6 +520,8 @@ function bindSearch() {
     let h = hits.map((id, i) => `<button type="button" data-loc="${id}" class="${i === hl ? "hl" : ""}">${pin}<span>${esc(locName(id))}<small>${esc(R[id].addr)}</small></span></button>`).join("");
     if (API) {
       h = (hits.length ? `<div class="sg-h">${esc(t("dyn.demo"))}</div>` + h : "");
+      const mine = recent.get().filter(x => x.id !== state.loc && /^r-\d+-\d+$/.test(x.id) && (!v || norm(x.name).includes(v))).slice(0, 5);
+      if (mine.length) h = `<div class="sg-h">${esc(t("dyn.recent"))}</div>` + mine.map(x => `<button type="button" data-loc="${esc(x.id)}">${pin}<span>${esc(shortLabel(x.name))}<small>${esc(t("dyn.kind"))} · ${x.total}/100</small></span></button>`).join("") + h;
       if (v.length >= 3) {
         h += `<div class="sg-h">${esc(t("dyn.addresses"))}</div>`;
         const g = geo.q === q.value.trim() ? geo.res : null;
@@ -607,7 +609,12 @@ function showError(code) {
   $("dyn-retry").hidden = !lastReq || ["outside_poland", "too_few_scenes", "no_api"].includes(code);
 }
 const keyOf = (lat, lon) => `r-${Math.round(lat * 1e4)}-${Math.round(lon * 1e4)}`;
-function useBundle(b) { const r = b.report; r.layers = b.layers; R[r.id] = r; return r; }
+// krótka lista ostatnich raportów (same nazwy i oceny; pełne raporty są w IndexedDB)
+const recent = {
+  get() { try { const l = JSON.parse(ls.get("landsight.recent") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } },
+  add(r) { const l = recent.get().filter(x => x.id !== r.id); l.unshift({ id: r.id, name: r.name, total: r.scores.total }); ls.set("landsight.recent", JSON.stringify(l.slice(0, 8))); },
+};
+function useBundle(b) { const r = b.report; r.layers = b.layers; R[r.id] = r; recent.add(r); return r; }
 async function startDynamic(lat, lon, label) {
   await apiReady;
   lastReq = { lat, lon, label };

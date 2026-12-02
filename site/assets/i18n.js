@@ -100,7 +100,7 @@ window.LS_I18N = {
     "cmp.v.event": "Uwaga: w okolicy {n} satelita zarejestrował zalew w 2024 r.",
 
     "sum.eventNear": ", także w promieniu 500 m od nieruchomości",
-    "dyn.kind": "Raport na żądanie", "dyn.addresses": "Adresy i działki", "dyn.demo": "Raporty demo", "dyn.searching": "Szukam adresu…",
+    "dyn.kind": "Raport na żądanie", "dyn.addresses": "Adresy i działki", "dyn.recent": "Twoje raporty", "dyn.demo": "Raporty demo", "dyn.searching": "Szukam adresu…",
     "dyn.noResults": "Nie znaleziono adresu w Polsce. Spróbuj z nazwą miejscowości albo podaj numer działki (np. 146518_8.0108.27).",
     "dyn.hint": "Wpisz adres albo numer działki TERYT. Nowy raport liczy się w Twojej przeglądarce zwykle w 20–40 s i pobiera ok. 30 MB danych satelitarnych.",
     "dyn.computing": "Liczę raport dla: {n}", "dyn.queue": "W kolejce: {n}. miejsce", "dyn.wake": "Uruchamiam serwer obliczeniowy…", "dyn.waking": "Serwer obliczeniowy budzi się po przerwie. To trwa ok. minuty, raport policzy się automatycznie.",
@@ -212,7 +212,7 @@ window.LS_I18N = {
     "cmp.v.event": "Note: the satellite recorded flooding near {n} in 2024.",
 
     "sum.eventNear": ", including within 500 m of the property",
-    "dyn.kind": "On-demand report", "dyn.addresses": "Addresses and plots", "dyn.demo": "Demo reports", "dyn.searching": "Searching…",
+    "dyn.kind": "On-demand report", "dyn.addresses": "Addresses and plots", "dyn.recent": "Your reports", "dyn.demo": "Demo reports", "dyn.searching": "Searching…",
     "dyn.noResults": "No address found in Poland. Try a town name or a plot number (e.g. 146518_8.0108.27).",
     "dyn.hint": "Enter an address or a TERYT plot number. A new report is computed in your browser, usually in 20–40 s, and downloads about 30 MB of satellite data.",
     "dyn.computing": "Computing the report for: {n}", "dyn.queue": "Queue position: {n}", "dyn.wake": "Starting the compute server…", "dyn.waking": "The compute server is waking up after a break. This takes about a minute; the report will start automatically.",

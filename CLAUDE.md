@@ -15,12 +15,14 @@ Architektura beta (0 zł): raporty liczy **przeglądarka użytkownika** (`site/a
 - `site/assets/engine.worker.js`: silnik w przeglądarce (geotiff.js, proj4, mgrs z `site/assets/vendor/`). Plan pobierania jest oszczędny (SCL 20 m, NDVI z przeglądu 20 m, ~30 MB i ~20 s na raport na produkcji); zmieniając go, mierz MB w teście e2e.
 - `backend/landsight_engine.py`: silnik referencyjny w Pythonie (pełna rozdzielczość, do porównań i liczenia demo); `backend/api.py`: wersja serwerowa (nieużywana w becie: darmowe Docker Spaces na Hugging Face zniknęły).
 - `worker/src/index.js`: Worker (statyczne pliki z `_site/` + `/api/health|geocode|reverse|proxy|stac`).
-- `site/assets/config.js`: generowany przez build; `api: true` tylko przy `LANDSIGHT_API=1` (wersja Cloudflare).
+- `site/assets/config.js`: generowany przez build; `api: true` tylko przy `LANDSIGHT_API=1` (wersja Cloudflare); `print: true` w każdym buildzie (w podglądzie Claude druk jest zablokowany).
+- Funkcje w `app.js`: podkład z nazwami ulic (kafelki CARTO rzutowane afinicznie na siatkę UTM, `LBL`), porównanie `#cmp-A--B` (`renderCompare`), zapis PDF (`bindPrint` + `@media print` w CSS), lista „Twoje raporty” (`recent` w localStorage; pełne raporty w IndexedDB).
+- Adresy: `#<demo-id>`, `#r-<lat*1e4>-<lon*1e4>` (raport na żądanie), `#cmp-<id>--<id>`, `#start|demo|architektura|plan`.
 
 ## Polecenia
 - Sprawdzenie tłumaczeń: `python3 scripts/check_i18n.py`
 - Build Pages: `./scripts/build_pages.sh` → `_site/`; podgląd: `cd _site && python3 -m http.server 8000`
-- Test dymny (Playwright): `node scripts/smoke.js http://localhost:8000/`
+- Test dymny (Playwright): `node scripts/smoke.js http://localhost:8000/` (podmienia kafelki CARTO, obejmuje porównanie i widok mobilny)
 - Wdrożenie: push na `main` uruchamia `pages.yml` (GitHub Pages) i `deploy.yml` (Cloudflare Worker; sekrety CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID).
 - Backend lokalnie: `cd backend && pip install -r requirements.txt && uvicorn api:app --port 7860`
 - Worker lokalnie: `LANDSIGHT_API=1 ./scripts/build_pages.sh && cd worker && npm ci && npx wrangler dev`
