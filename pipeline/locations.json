@@ -1,0 +1,38 @@
+[
+ {
+  "id": "wilanow",
+  "name": "Warszawa, Miasteczko Wilanów",
+  "addr": "ul. Klimczaka, 02-797 Warszawa",
+  "lat": 52.1575,
+  "lon": 21.072,
+  "kind": "Mieszkanie w nowym osiedlu"
+ },
+ {
+  "id": "nysa",
+  "name": "Nysa, Śródmieście",
+  "addr": "ul. Kościuszki, 48-300 Nysa",
+  "lat": 50.474,
+  "lon": 17.333,
+  "kind": "Dom przy rzece",
+  "pin": [
+   17.3378,
+   50.4762
+  ]
+ },
+ {
+  "id": "krakow",
+  "name": "Kraków, Kazimierz",
+  "addr": "ul. Józefa, 31-056 Kraków",
+  "lat": 50.051,
+  "lon": 19.944,
+  "kind": "Kamienica w centrum"
+ },
+ {
+  "id": "szczyrk",
+  "name": "Szczyrk, stok Skrzycznego",
+  "addr": "ul. Myśliwska, 43-370 Szczyrk",
+  "lat": 49.718,
+  "lon": 19.03,
+  "kind": "Działka budowlana w górach"
+ }
+]
