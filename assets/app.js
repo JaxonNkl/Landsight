@@ -25,9 +25,16 @@ function t(key, vars) {
 const loc = () => t("meta.locale");
 const fmt = (v, d = 1) => Number(v).toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmt0 = v => Math.round(v).toLocaleString(loc());
-const locName = id => t(`loc.${id}.name`), locKind = id => t(`loc.${id}.kind`);
+const isDyn = id => !LOCS.includes(id);
+const shortLabel = s => String(s || "").split(",").slice(0, 2).join(",").trim();
+const locName = id => isDyn(id) ? (shortLabel(R[id] && R[id].name) || id) : t(`loc.${id}.name`);
+const locKind = id => isDyn(id) ? t("dyn.kind") : t(`loc.${id}.kind`);
+// warstwy: demo z plików data/<id>/, raporty na żądanie z data URI w pakiecie
+const asset = (r, name) => r.layers ? r.layers[name] : `data/${r.id}/${name}`;
+const AK = (r, name) => `${r.id}/${name}`;
 const wcName = code => t("wc." + code);
 const dateFmt = d => d.split("-").reverse().join(".");
+const evPre = r => r.event && r.event.pre_date && r.layers ? dateFmt(r.event.pre_date) : (r.years.find(y => y.year === 2024) ? dateFmt(r.years.find(y => y.year === 2024).date) : "");
 
 function applyStatic() {
   document.documentElement.lang = LANG;
@@ -42,7 +49,7 @@ async function loadContent() {
     if (!contentCache[key]) contentCache[key] = fetch(`content/${key}.html`).then(r => { if (!r.ok) throw new Error(key); return r.text(); });
     $("v-" + v).innerHTML = await contentCache[key];
   }));
-  if (Object.keys(R).length) renderLocCards();
+  if (reportsLoaded) renderLocCards();
   const hc = $("hero-compare"); if (hc) bindCompare(hc);
 }
 async function setLang(l) {
@@ -63,6 +70,7 @@ function route() {
   let view = "start";
   if (VIEWS.includes(h)) view = h;
   else if (LOCS.includes(h)) { view = "demo"; if (state.loc !== h) selectLoc(h); }
+  else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (mapReady) openDynamic(h); }
   else if (h.startsWith("arch-")) view = "architektura";
   else if (h.startsWith("plan-")) view = "plan";
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
@@ -74,21 +82,22 @@ function route() {
 window.addEventListener("hashchange", route);
 
 // ---------- ładowanie ----------
-function loadImg(src) {
-  if (!IMG[src]) IMG[src] = new Promise((res, rej) => { const i = new Image(); i.onload = () => { IMGS[src] = i; res(i); }; i.onerror = () => rej(new Error(src)); i.src = src; });
-  return IMG[src];
+function loadImg(key, src) {
+  if (!IMG[key]) IMG[key] = new Promise((res, rej) => { const i = new Image(); i.onload = () => { IMGS[key] = i; res(i); }; i.onerror = () => rej(new Error(key)); i.src = src; });
+  return IMG[key];
 }
-function loadGray(src) {
-  if (!ARR[src]) ARR[src] = (async () => {
-    const im = await loadImg(src); const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
+function loadGray(key, src) {
+  if (!ARR[key]) ARR[key] = (async () => {
+    const im = await loadImg(key, src); const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
     const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(im, 0, 0);
     const d = x.getImageData(0, 0, c.width, c.height).data; const a = new Uint8Array(c.width * c.height);
     for (let i = 0; i < a.length; i++) a[i] = d[i * 4];
-    ARRV[src] = a; return a;
+    ARRV[key] = a; return a;
   })();
-  return ARR[src];
+  return ARR[key];
 }
-const loadReports = () => Promise.all(LOCS.map(async id => { R[id] = await (await fetch(`data/${id}/report.json`)).json(); }));
+let reportsLoaded = false;
+const loadReports = () => Promise.all(LOCS.map(async id => { R[id] = await (await fetch(`data/${id}/report.json`)).json(); })).then(() => { reportsLoaded = true; });
 
 // ---------- oceny i teksty raportu ----------
 const lvl = s => s >= 75 ? ["good", t("lvl.low")] : s >= 45 ? ["warn", t("lvl.mid")] : ["bad", t("lvl.high")];
@@ -98,7 +107,7 @@ function catsFor(r) {
   const m = r.metrics, s = r.scores, noWater = m.water_dist >= 4000;
   return [
     { k: "flood", s: s.flood, layer: r.event ? "event" : "flood",
-      why: r.event ? t("why.floodEvent", { p: fmt(r.event.near_pct), h: fmt(m.hand) }) : noWater ? t("why.floodNone") : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) }) },
+      why: r.event ? t("why.floodEvent", { d: dateFmt(r.event.date), p: fmt(r.event.near_pct), h: fmt(m.hand) }) : noWater ? t("why.floodNone") : m.water_dist > 1000 ? t("why.floodFar", { d: fmt0(m.water_dist) }) : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) }) },
     { k: "heat", s: s.heat, layer: "heat", why: t("why.heat", { v: fmt(m.heat * 100, 0), a: fmt(m.heat_aoi * 100, 0) }) },
     { k: "green", s: s.green, layer: "ndvi", inv: true, why: t("why.green", { g: fmt(m.green500), y: r.first, g0: fmt(m.green_first) }) },
     { k: "terrain", s: s.terrain, layer: "relief", why: t("why.terrain", { s: fmt(m.slope), e: fmt0(r.dem.at) }) + (m.slope > 12 ? t("why.terrainSteep") : "") },
@@ -107,8 +116,8 @@ function catsFor(r) {
 }
 function summaryFor(r) {
   const m = r.metrics, s = r.scores, P = [], g = fmt(m.green500, 0);
-  if (r.event) P.push(t("sum.event", { ha: fmt(r.event.ha) }));
-  else if (s.flood >= 90) P.push(m.water_dist >= 4000 ? t("sum.floodNone") : t("sum.floodLow", { h: fmt(m.hand) }));
+  if (r.event) P.push(t("sum.event", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), near: r.event.near_pct > 0 ? t("sum.eventNear") : "" }));
+  else if (s.flood >= 80) P.push(m.water_dist >= 4000 ? t("sum.floodNone") : m.water_dist > 1000 ? t("sum.floodFar", { d: fmt0(m.water_dist) }) : t("sum.floodLow", { h: fmt(m.hand) }));
   else P.push(t("sum.floodMid", { h: fmt(m.hand) }));
   P.push(t(s.heat < 40 ? "sum.heatHigh" : s.heat >= 70 ? "sum.heatLow" : "sum.heatMid", { g }));
   P.push(m.loss_ha > 40 ? t("sum.chgHigh", { y: r.first, l: fmt(m.loss_ha, 0) }) : m.loss_ha > 12 ? t("sum.chgMid", { y: r.first, l: fmt(m.loss_ha, 0) }) : t("sum.chgLow"));
@@ -120,7 +129,7 @@ function summaryFor(r) {
 function renderLocCards() {
   const el = $("loc-cards"); if (!el) return;
   el.innerHTML = LOCS.map(id => { const r = R[id], v = r.scores.total, [cl, lb] = lvl(r.scores.flood);
-    return `<a class="loc-card" href="#${id}"><img src="data/${id}/rgb_${r.last}.jpg" alt="${esc(t("img.sat", { n: locName(id) }))}" loading="lazy"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="s"><span class="mono" style="font-size:22px;font-weight:500;color:${gradeColor(v)}">${v}<span style="font-size:12px;color:var(--ink-3)">/100</span></span><span class="pill ${cl}">${esc(t("card.floodShort", { lvl: lb.toLowerCase() }))}</span></span></div></a>`; }).join("");
+    return `<a class="loc-card" href="#${id}"><img src="${asset(r, `rgb_${r.last}.jpg`)}" alt="${esc(t("img.sat", { n: locName(id) }))}" loading="lazy"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="s"><span class="mono" style="font-size:22px;font-weight:500;color:${gradeColor(v)}">${v}<span style="font-size:12px;color:var(--ink-3)">/100</span></span><span class="pill ${cl}">${esc(t("card.floodShort", { lvl: lb.toLowerCase() }))}</span></span></div></a>`; }).join("");
   const ms = $("m-scenes"); if (ms) ms.textContent = fmt0(LOCS.reduce((a, id) => a + R[id].metrics.n_scenes, 0));
 }
 function bindCompare(el) {
@@ -173,10 +182,12 @@ function initDemo() {
   mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
   renderChips();
   $("loc-chips").addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
-  bindSearch(); bindMap(); bindAsk();
+  bindSearch(); bindMap(); bindAsk(); bindDynamic();
   new ResizeObserver(resizeMap).observe($("stage"));
   const h = location.hash.slice(1);
-  selectLoc(LOCS.includes(h) ? h : (ls.get("landsight.loc") || state.loc), true);
+  const saved = ls.get("landsight.loc");
+  if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { selectLoc(state.loc, true); openDynamic(h); }
+  else selectLoc(LOCS.includes(h) ? h : (LOCS.includes(saved) ? saved : state.loc), true);
 }
 function resizeMap() {
   if (!cv) return; const b = $("stage").getBoundingClientRect(); if (!b.width) return;
@@ -184,19 +195,21 @@ function resizeMap() {
 }
 async function selectLoc(id, force) {
   if (!R[id]) return; if (!force && state.loc === id && mapReady && comp.id === id) return;
-  state.loc = id; ls.set("landsight.loc", id); const r = R[id];
+  state.loc = id; if (!isDyn(id)) ls.set("landsight.loc", id); const r = R[id];
   if (!mapReady) return;
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
   renderReport(r); renderLayers(r);
   $("loading").hidden = false; comp = { id };
-  const base = `data/${id}/`, grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : []);
+  const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : []);
+  const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
   const [g] = await Promise.all([
-    Promise.all(grays.map(n => loadGray(base + n + ".png"))),
-    Promise.all(r.years.map(y => loadGray(base + `ndvi_${y.year}.png`))),
-    Promise.all(r.years.map(y => loadImg(base + `rgb_${y.year}.jpg`))),
-    r.event ? loadImg(base + "rgb_event.jpg") : null,
+    Promise.all(grays.map(n => gl(n + ".png"))),
+    Promise.all(r.years.map(y => gl(`ndvi_${y.year}.png`))),
+    Promise.all(r.years.map(y => il(`rgb_${y.year}.jpg`))),
+    r.event ? il("rgb_event.jpg") : null,
+    r.event && r.layers && r.layers["rgb_event_pre.jpg"] ? il("rgb_event_pre.jpg") : null,
   ]);
   if (state.loc !== id) return;
   grays.forEach((n, i) => comp[n] = g[i]);
@@ -217,7 +230,8 @@ function setLayer(id) {
   $("play").disabled = !timed; $("year").disabled = !timed; $("play").style.opacity = timed ? 1 : .35; $("year").parentElement.style.opacity = timed ? 1 : .35;
   $("cmp").disabled = !cmpOK; $("cmp").parentElement.style.opacity = cmpOK ? 1 : .35;
   if (!cmpOK) { $("cmp").checked = false; state.cmp = false; }
-  $("layer-note").textContent = t("ln." + id); renderLegend(id); draw();
+  const r = R[state.loc];
+  $("layer-note").textContent = id === "event" && r.event ? t("ln.event", { d: dateFmt(r.event.date), p: evPre(r) }) : t("ln." + id); renderLegend(id); draw();
 }
 function renderLegend(id) {
   const g = (lut, a = 0, b = 255) => { const s = []; for (let i = a; i <= b; i += (b - a) / 8) { const k = Math.round(i) * 4; s.push(`rgb(${LUT[lut][k]},${LUT[lut][k + 1]},${LUT[lut][k + 2]})`); } return `linear-gradient(90deg,${s.join(",")})`; };
@@ -257,7 +271,7 @@ function tinted(img, n, sat, bri) {
 function composite(layer, yi) {
   const r = R[state.loc], id = r.id, n = r.px, key = `${id}|${layer}|${yi}`;
   if (cache.has(key)) return cache.get(key);
-  const yr = r.years[yi].year, get = y => IMGS[`data/${id}/rgb_${y}.jpg`];
+  const yr = r.years[yi].year, get = y => IMGS[`${id}/rgb_${y}.jpg`];
   const over = (base, arr, f) => { const o = canvasN(n), x = o.getContext("2d"); x.drawImage(base, 0, 0);
     const top = x.createImageData(n, n), p = top.data; for (let i = 0; i < arr.length; i++) f(arr[i], p, i * 4, i);
     const tc = canvasN(n); tc.getContext("2d").putImageData(top, 0, 0); x.drawImage(tc, 0, 0); return o; };
@@ -265,7 +279,7 @@ function composite(layer, yi) {
   let c;
   switch (layer) {
     case "rgb": c = canvasN(n); c.getContext("2d").drawImage(get(yr), 0, 0, n, n); break;
-    case "ndvi": c = over(canvasN(n), ARRV[`data/${id}/ndvi_${yr}.png`], lut(LUT.ndvi)); break;
+    case "ndvi": c = over(canvasN(n), ARRV[`${id}/ndvi_${yr}.png`], lut(LUT.ndvi)); break;
     case "change": c = over(tinted(get(r.last), n, 0.15, 0.62), comp.change, (v, p, k) => {
       const d = (v - 128) / 160; if (d < -0.15) { p[k] = 255; p[k + 1] = 77; p[k + 2] = 61; p[k + 3] = Math.min(255, (-d - 0.1) * 700); }
       else if (d > 0.15) { p[k] = 63; p[k + 1] = 214; p[k + 2] = 194; p[k + 3] = Math.min(230, (d - 0.1) * 600); } }); break;
@@ -275,7 +289,7 @@ function composite(layer, yi) {
     case "heat": c = over(tinted(get(r.last), n, 0.1, 0.55), comp.heat, lut(LUT.heat)); break;
     case "relief": c = over(canvasN(n), comp.dem, (v, p, k, i) => { const s = 0.35 + 0.75 * comp.hill[i]; for (let j = 0; j < 3; j++) p[k + j] = Math.min(255, LUT.relief[v * 4 + j] * s); p[k + 3] = 255; }); break;
     case "event": c = over(get("event"), comp.event, (v, p, k) => { if (v > 127) { p[k] = 91; p[k + 1] = 200; p[k + 2] = 245; p[k + 3] = 200; } }); break;
-    case "event-pre": c = canvasN(n); c.getContext("2d").drawImage(get(2024), 0, 0, n, n); break;
+    case "event-pre": c = canvasN(n); c.getContext("2d").drawImage(IMGS[`${id}/rgb_event_pre.jpg`] || get(2024), 0, 0, n, n); break;
   }
   cache.set(key, c); return c;
 }
@@ -294,7 +308,7 @@ function draw() {
     const sx = size * state.split; ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, size - sx, size); ctx.clip(); ctx.drawImage(A, ox, oy, n * s, n * s); ctx.restore();
     ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, size); ctx.beginPath(); ctx.arc(sx, size / 2, 14, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
-    left = layer === "event" ? "05.07.2024" : String(r.years[0].year); right = layer === "event" ? "18.09.2024" : String(r.years[state.yi].year);
+    left = layer === "event" ? evPre(r) : String(r.years[0].year); right = layer === "event" ? dateFmt(r.event.date) : String(r.years[state.yi].year);
   } else ctx.drawImage(A, ox, oy, n * s, n * s);
   const px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, rad = 50 * s;
   ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
@@ -306,7 +320,7 @@ function draw() {
     ctx.fillStyle = "#fff"; ctx.font = "600 10.5px 'IBM Plex Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5); });
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
-  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? "18.09.2024" : t("ly." + layer));
+  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer));
   $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : `${r.tile} · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
@@ -349,7 +363,7 @@ function updateReadout(d) {
   let x = Math.round(r.pin[0] * n), y = Math.round(r.pin[1] * n), lab = t("ro.point");
   if (d && d.x >= 0 && d.y >= 0 && d.x < n && d.y < n) { x = Math.floor(d.x); y = Math.floor(d.y); lab = t("ro.cursor"); }
   const i = y * n + x, lat = r.lat - (y - n / 2) * 10 / 111320, lon = r.lon + (x - n / 2) * 10 / (111320 * Math.cos(r.lat * Math.PI / 180));
-  const nd = ARRV[`data/${r.id}/ndvi_${r.years[state.yi].year}.png`];
+  const nd = ARRV[`${r.id}/ndvi_${r.years[state.yi].year}.png`];
   const cells = [
     [lab, `${lat.toFixed(5)}°N ${lon.toFixed(5)}°E`],
     [t("ro.elev"), comp.dem ? `${fmt0(r.dem.min + comp.dem[i] / 255 * (r.dem.max - r.dem.min))} ${t("ro.asl")}` : "—"],
@@ -364,13 +378,14 @@ function updateReadout(d) {
 // ---------- raport ----------
 function renderReport(r) {
   const v = r.scores.total, C = 2 * Math.PI * 58;
-  $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr;
+  $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share");
+  $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
   $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>MGRS ${esc(r.tile)} · EPSG:${r.epsg} · ${fmt0(r.metrics.n_scenes)} ${t("demo.scenes")}`;
   $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
   $("ring").innerHTML = `<svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true"><circle cx="66" cy="66" r="58" fill="none" stroke="var(--sunk)" stroke-width="9"/><circle cx="66" cy="66" r="58" fill="none" stroke="${gradeColor(v)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}"/></svg><div class="v"><b class="num">${v}</b><span>${t("score.label")}</span></div>`;
   $("grade").textContent = grade(v); $("grade").style.color = gradeColor(v);
   $("grade-note").textContent = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event ? "score.noteEvent" : "score.noteBad")}`;
-  $("alert-slot").innerHTML = r.event ? `<div class="alert"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t("alert.title"))}</b>${esc(t("alert.body", { ha: fmt(r.event.ha) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
+  $("alert-slot").innerHTML = r.event ? `<div class="alert"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t("alert.title"))}</b>${esc(t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
   const se = $("see-event"); if (se) se.onclick = () => { setLayer("event"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
   $("cats").innerHTML = catsFor(r).map(c => { const [cl, lb] = lvl(c.s), label = c.inv ? t({ good: "lvl.good", warn: "lvl.avg", bad: "lvl.poor" }[cl]) : lb;
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("") +
@@ -442,12 +457,13 @@ function renderPatches(r) {
     state.zoom = 2.6; state.cx = p.x * r.px; state.cy = p.y * r.px; setLayer("change"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
 }
 function renderProv(r) {
-  $("prov").innerHTML = `<div><b>${esc(t("prov.scenes"))}</b><ul class="mono" style="font-size:11.5px">${r.years.map(y => `<li>${y.year}: ${esc(y.scene)} <span style="color:var(--ink-3)">${esc(t("prov.median", { n: y.n - 1 }))}</span></li>`).join("")}${r.event ? `<li>${esc(t("prov.event"))}: ${esc(r.event.scene)} vs ${esc(r.event.pre)}</li>` : ""}</ul></div>
+  $("prov").innerHTML = `<div><b>${esc(t("prov.scenes"))}</b><ul class="mono" style="font-size:11.5px">${r.years.map(y => `<li>${y.year}: ${esc(y.scene)} <span style="color:var(--ink-3)">${esc(t("prov.median", { n: y.n - 1 }))}</span></li>`).join("")}${r.event ? `<li>${esc(t("prov.event"))}: ${esc((r.event.scenes || [r.event.scene]).join(", "))} vs ${esc(r.event.pre)}</li>` : ""}</ul></div>
   <div><b>${esc(t("prov.other"))}</b><ul><li>ESA WorldCover 10 m v200 (2021), CC BY 4.0</li><li>Copernicus DEM GLO-30 (DSM, 30 m)</li><li>JRC Global Surface Water v1.4, 1984–2021</li><li>${esc(t("prov.series", { n: fmt0(r.metrics.n_scenes) }))}</li></ul>
   <p style="margin-top:10px">${t("prov.limits")}</p></div>`;
 }
 
 // ---------- wyszukiwarka ----------
+const geo = { q: "", res: [] };
 function bindSearch() {
   const q = $("q"), sg = $("sugg"); let hl = -1;
   const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l");
@@ -455,18 +471,34 @@ function bindSearch() {
   const show = () => { const v = norm(q.value.trim());
     const hits = LOCS.filter(id => !v || norm(locName(id) + " " + R[id].name + " " + R[id].addr).includes(v));
     let h = hits.map((id, i) => `<button type="button" data-loc="${id}" class="${i === hl ? "hl" : ""}">${pin}<span>${esc(locName(id))}<small>${esc(R[id].addr)}</small></span></button>`).join("");
-    if (v && !hits.length) h = `<div class="note">${esc(t("search.none", { q: q.value.trim() }))}</div>` + LOCS.map(id => `<button type="button" data-loc="${id}"><span>${esc(locName(id))}<small>${esc(locKind(id))}</small></span></button>`).join("");
+    if (API) {
+      h = (hits.length ? `<div class="sg-h">${esc(t("dyn.demo"))}</div>` + h : "");
+      if (v.length >= 3) {
+        h += `<div class="sg-h">${esc(t("dyn.addresses"))}</div>`;
+        const g = geo.q === q.value.trim() ? geo.res : null;
+        if (!g) h += `<div class="note">${esc(t("dyn.searching"))}</div>`;
+        else if (!g.length) h += `<div class="note">${esc(t("dyn.noResults"))}</div>`;
+        else h += g.map((x, i) => `<button type="button" data-geo="${i}">${pin}<span>${esc(shortLabel(x.label))}<small>${esc(x.label)}</small></span></button>`).join("");
+      } else h += `<div class="note">${esc(t("dyn.hint"))}</div>`;
+    }
+    else if (v && !hits.length) h = `<div class="note">${esc(t("search.none", { q: q.value.trim() }))}</div>` + LOCS.map(id => `<button type="button" data-loc="${id}"><span>${esc(locName(id))}<small>${esc(locKind(id))}</small></span></button>`).join("");
     else if (v) h += `<div class="note">${esc(t("search.more"))}</div>`;
     sg.innerHTML = h; sg.hidden = false; q.setAttribute("aria-expanded", "true"); };
   const hide = () => { sg.hidden = true; q.setAttribute("aria-expanded", "false"); hl = -1; };
   const go = id => { location.hash = id; q.value = ""; hide(); q.blur(); };
-  q.addEventListener("focus", show); q.addEventListener("input", () => { hl = -1; show(); });
+  let timer = null;
+  const lookup = () => { const v = q.value.trim(); if (!API || v.length < 3) return; clearTimeout(timer);
+    timer = setTimeout(async () => { try { const res = await (await fetch(`api/geocode?lang=${LANG}&q=${encodeURIComponent(v)}`)).json();
+      if (q.value.trim() === v) { geo.q = v; geo.res = Array.isArray(res) ? res : []; if (!sg.hidden) show(); } } catch (e) { geo.q = v; geo.res = []; if (!sg.hidden) show(); } }, 380); };
+  q.addEventListener("focus", show); q.addEventListener("input", () => { hl = -1; show(); lookup(); });
   q.addEventListener("keydown", e => { const b = [...sg.querySelectorAll("button")];
     if (e.key === "ArrowDown") { hl = Math.min(b.length - 1, hl + 1); show(); e.preventDefault(); }
     else if (e.key === "ArrowUp") { hl = Math.max(0, hl - 1); show(); e.preventDefault(); }
-    else if (e.key === "Enter") { const x = b[hl >= 0 ? hl : 0]; if (x) go(x.dataset.loc); }
+    else if (e.key === "Enter") { const x = b[hl >= 0 ? hl : 0]; if (x) pick(x); }
     else if (e.key === "Escape") { hide(); q.blur(); } });
-  sg.addEventListener("pointerdown", e => { const b = e.target.closest("[data-loc]"); if (b) { e.preventDefault(); go(b.dataset.loc); } });
+  const pick = b => { if (b.dataset.loc) return go(b.dataset.loc); const x = geo.res[+b.dataset.geo]; if (!x) return;
+    q.value = ""; hide(); q.blur(); startDynamic(x.lat, x.lon, x.label); };
+  sg.addEventListener("pointerdown", e => { const b = e.target.closest("[data-loc],[data-geo]"); if (b) { e.preventDefault(); pick(b); } });
   q.addEventListener("blur", () => setTimeout(hide, 120));
 }
 
@@ -490,6 +522,88 @@ async function ask(question) {
     if (err && err.code === "not_granted") $("ask").hidden = true;
     else if (err && err.name !== "AbortError") { a.textContent = t(err && err.code === "rate_limited" ? "ask.rate" : "ask.err"); a.classList.add("muted"); }
   } finally { $("ask-btn").disabled = false; }
+}
+
+
+// ---------- raporty na żądanie (gdy strona działa z API, np. na Cloudflare) ----------
+let API = false;
+const apiReady = (async () => {
+  if (!(window.LS_CONFIG && window.LS_CONFIG.api)) return;       // API tylko w wersji z backendem (build z LANDSIGHT_API=1)
+  try { const res = await fetch("api/health", { cache: "no-store" }); API = res.ok && (res.headers.get("content-type") || "").includes("json"); } catch (e) { API = false; }
+  document.documentElement.classList.toggle("has-api", API);
+})();
+let dynToken = 0, lastReq = null;
+const sleep = ms => new Promise(res => setTimeout(res, ms));
+function showProgress(label, st) {
+  const d = $("dyn"); d.hidden = false; d.classList.remove("err");
+  if (label && !/^…?$/.test(label)) { $("d-name").textContent = shortLabel(label); $("d-kind").textContent = t("dyn.kind"); $("d-addr").textContent = ""; $("d-meta").textContent = ""; $("share").hidden = true; }
+  $("dyn-t").textContent = t("dyn.computing", { n: shortLabel(label) || "…" });
+  const stage = st.stage && t("dyn.st." + st.stage) !== "dyn.st." + st.stage ? t("dyn.st." + st.stage) : t("dyn.wake");
+  $("dyn-s").textContent = st.status === "queued" && st.position > 1 ? t("dyn.queue", { n: st.position }) : stage;
+  $("dyn-bar").style.width = Math.round((st.pct || 0) * 100) + "%";
+  $("dyn-actions").hidden = true;
+  document.querySelector(".demo-grid").classList.add("pending");
+}
+function hideProgress() { $("dyn").hidden = true; document.querySelector(".demo-grid").classList.remove("pending"); }
+function showError(code) {
+  const d = $("dyn"); d.hidden = false; d.classList.add("err");
+  $("dyn-s").textContent = t("err." + code) !== "err." + code ? t("err." + code) : t("err.generic");
+  $("dyn-bar").style.width = "0"; $("dyn-actions").hidden = false;
+  $("dyn-retry").hidden = !(lastReq && ["generic", "queue_full", "compute_unavailable", "internal", "job_lost"].includes(code) || code === "generic");
+}
+async function startDynamic(lat, lon, label) {
+  await apiReady; if (!API) return;
+  const token = ++dynToken; lastReq = { lat, lon, label };
+  const disp = label || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  showProgress(disp, { stage: "queued", pct: 0.02 });
+  let res;
+  try { res = await (await fetch("api/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lat, lon, label }) })).json(); }
+  catch (e) { return token === dynToken && showError("generic"); }
+  if (token !== dynToken) return;
+  if (res.error === "waking") {                     // uśpiony serwer: czekamy i ponawiamy (do ~4 min)
+    for (let i = 0; i < 16 && token === dynToken; i++) {
+      $("dyn-s").textContent = t("dyn.waking"); $("dyn-bar").style.width = Math.min(90, 5 + i * 6) + "%";
+      await sleep(15000); if (token !== dynToken) return;
+      try { res = await (await fetch("api/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lat, lon, label }) })).json(); } catch (e) { continue; }
+      if (res.error !== "waking") break;
+    }
+  }
+  if (res.error) return showError(res.error);
+  if (res.status === "done") return finishDynamic(res.key, token);
+  showProgress(disp, res);
+  for (let wait = 1500; token === dynToken; wait = Math.min(wait * 1.25, 4000)) {
+    await sleep(wait);
+    let st; try { st = await (await fetch(`api/job/${res.job}?key=${res.key}`, { cache: "no-store" })).json(); } catch (e) { continue; }
+    if (token !== dynToken) return;
+    if (st.status === "done") return finishDynamic(res.key, token);
+    if (st.error) return showError(st.error === "job_lost" ? "generic" : st.error);
+    showProgress(disp, st);
+  }
+}
+async function finishDynamic(key, token) {
+  let b;
+  try { b = await (await fetch(`api/report/${key}`)).json(); } catch (e) { return token === dynToken && showError("generic"); }
+  if (token !== dynToken || !b.report) return;
+  const r = b.report; r.layers = b.layers; R[r.id] = r;
+  hideProgress();
+  if (location.hash.slice(1) !== r.id) location.hash = r.id; else selectLoc(r.id, true);
+}
+async function openDynamic(h) {
+  if (R[h]) return selectLoc(h);
+  await apiReady;
+  const key = h.slice(2).replace("-", "_"), [la, lo] = key.split("_").map(v => +v / 1e4);
+  if (!API) { lastReq = null; return showError("generic"); }
+  startDynamic(la, lo, "");
+}
+function bindDynamic() {
+  $("dyn-retry").addEventListener("click", () => lastReq && startDynamic(lastReq.lat, lastReq.lon, lastReq.label));
+  $("dyn-close").addEventListener("click", () => { dynToken++; hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
+  $("share").addEventListener("click", async () => {
+    const url = location.href;
+    try { await navigator.clipboard.writeText(url); $("share").textContent = t("dyn.copied"); }
+    catch (e) { const sel = getSelection(), rng = document.createRange(); $("share-url").textContent = url; $("share-url").hidden = false; rng.selectNodeContents($("share-url")); sel.removeAllRanges(); sel.addRange(rng); }
+    setTimeout(() => { $("share").textContent = t("dyn.share"); }, 2200);
+  });
 }
 
 // ---------- start ----------
