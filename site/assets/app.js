@@ -358,11 +358,13 @@ function aerialGeom(r) {
   return { bbox: [x0, y0, x1, y1], c };
 }
 function aerialUrl(bbox, px) {
+  if (API) return `api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}`;   // przez Workera: cache na brzegu Cloudflare
   return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
     `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
 }
-function loadAerial(r, hi) {
+async function loadAerial(r, hi) {
   if (!window.proj4) return;
+  await apiReady;
   if (AER.id !== r.id) { AER.id = r.id; AER.lo = AER.hi = null; AER.c = null; AER.failed = false; }
   if (AER.failed || (hi ? AER.hi : AER.lo) || AER.busy === (hi ? "hi" : "lo")) return;
   const g = aerialGeom(r); AER.c = g.c; AER.busy = hi ? "hi" : "lo";

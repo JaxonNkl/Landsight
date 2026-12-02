@@ -14,7 +14,7 @@ Architektura beta (0 zł): raporty liczy **przeglądarka użytkownika** (`site/a
 - `pipeline/`: skrypty, którymi policzono 4 lokalizacje demo (`site/data/`).
 - `site/assets/engine.worker.js`: silnik w przeglądarce (geotiff.js, proj4, mgrs z `site/assets/vendor/`). Plan pobierania jest oszczędny (SCL 20 m, NDVI z przeglądu 20 m, ~30 MB i ~20 s na raport na produkcji); zmieniając go, mierz MB w teście e2e.
 - `backend/landsight_engine.py`: silnik referencyjny w Pythonie (pełna rozdzielczość, do porównań i liczenia demo); `backend/api.py`: wersja serwerowa (nieużywana w becie: darmowe Docker Spaces na Hugging Face zniknęły).
-- `worker/src/index.js`: Worker (statyczne pliki z `_site/` + `/api/health|geocode|reverse|proxy|stac|tiles`).
+- `worker/src/index.js`: Worker (statyczne pliki z `_site/` + `/api/health|geocode|reverse|proxy|stac|tiles|ortho`; `ortho` = GUGiK z cache 30 dni na brzegu).
 - `site/assets/config.js`: generowany przez build; `api: true` tylko przy `LANDSIGHT_API=1` (wersja Cloudflare); `print: true` w każdym buildzie (w podglądzie Claude druk jest zablokowany).
 - Domyślna warstwa mapy: **zdjęcie lotnicze** (`AER`, ortofotomapa GUGiK z WMS `mapy.geoportal.gov.pl` w EPSG:3857, CORS; 2048 px, przy zoomie ≥ 2 dociągane 4096 px; rzutowane afinicznie na siatkę UTM; trafia też do PDF). Sentinel-2 to warstwa „Satelita” z delikatnym wyostrzeniem (`sharpen`).
 - Funkcje w `app.js`: podkład z nazwami ulic (`LBL`; kafelki CARTO przez Workera `/api/tiles/z/x/y.png` z sekretem `CARTO_KEY`, rzutowane afinicznie na siatkę UTM; bez API warstwa wyłączona), eksport raportu do PDF (`exportPdf`: jsPDF 3.0.1 + Inter TTF z `vendor/`, ładowane leniwie po kliknięciu „Zapisz raport”), lista „Twoje raporty” (`recent` w localStorage; pełne raporty w IndexedDB).

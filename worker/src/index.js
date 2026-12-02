@@ -7,6 +7,7 @@
 //   GET  /api/reverse?lat=&lon=  nazwa miejsca dla raportu otwartego z linku
 //   GET  /api/proxy?u=<url>      odczyt fragmentów (Range) z archiwów bez CORS: ESA WorldCover, Copernicus DEM
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
+//   GET  /api/ortho?bbox=&px=    ortofotomapa GUGiK z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
 //   GET  /api/tiles/z/x/y.png    nazwy ulic (CARTO, dane OSM); wymaga sekretu CARTO_KEY, inaczej 404 i warstwa się ukrywa
 
 const UA = "Landsight/0.5 (open-source portfolio project; github.com/JaxonNkl/Landsight)";
@@ -84,6 +85,17 @@ async function handleApi(req, url, ctx, env) {
       { headers: { referer: url.origin + "/", "user-agent": UA }, cf: { cacheEverything: true, cacheTtl: 2592000 } });
     if (!r.ok) return json({ error: "tiles_unavailable" }, 502);
     return new Response(r.body, { headers: { "content-type": "image/png", "cache-control": "public, max-age=2592000" } });
+  }
+
+  // ortofotomapa GUGiK: ten sam obraz dla tego samego raportu, więc cache na brzegu Cloudflare skraca ~8 s do ~0,2 s
+  if (p === "/api/ortho" && req.method === "GET") {
+    const bbox = (url.searchParams.get("bbox") || "").split(",").map(Number), px = Number(url.searchParams.get("px"));
+    if (bbox.length !== 4 || bbox.some(v => !Number.isFinite(v)) || ![2048, 4096].includes(px) || bbox[2] - bbox[0] > 20000 || bbox[3] - bbox[1] > 20000) return json({ error: "bad_request" }, 400);
+    const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
+      `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
+    const r = await fetch(u, { headers: { "user-agent": UA }, cf: { cacheEverything: true, cacheTtl: 2592000 } });
+    if (!r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) return json({ error: "ortho_unavailable" }, 502);
+    return new Response(r.body, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=2592000" } });
   }
 
   if (p === "/api/stac" && req.method === "POST") {
