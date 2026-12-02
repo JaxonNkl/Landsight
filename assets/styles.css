@@ -406,29 +406,3 @@ table.t td.r{text-align:right}
 @media (max-width:760px){.cmp-cards{grid-template-columns:1fr}.cmp-vs{text-align:center}.cmp-card{grid-template-columns:96px minmax(0,1fr)}}
 .cmp-t tbody th{font-family:var(--f-body);text-transform:none;letter-spacing:0;font-size:14px;color:var(--ink);background:none;font-weight:500;border-bottom:1px solid var(--line)}
 .cmp-t tr.tot th{font-weight:700}
-
-/* druk / PDF raportu */
-.print-head{display:none}
-@media print{
-  @page{size:A4;margin:12mm}
-  :root{--bg:#fff;--surface:#fff;--sunk:#F1F3F6;--ink:#0D1524;--ink-2:#4B566A;--ink-3:#7B8598;--line:#DCE2EB;color-scheme:light}
-  body{background:#fff;font-size:11px}
-  .nav,footer,.search,.chips,.map-toolbar,.map-controls,.zoom,.d-actions,.ask,.dyn,.loading,.layer-note,.lbl-attr,body::before{display:none!important}
-  .print-head{display:flex;justify-content:space-between;gap:12px;font-size:10px;color:#4B566A;border-bottom:1px solid #DCE2EB;padding-block:0 6px;margin-bottom:8px}
-  .print-head b{font-family:var(--f-display);letter-spacing:.14em;color:#0D1524}
-  .demo-top{padding-block:4px 8px}
-  .demo-grid,.row2{grid-template-columns:1fr 1fr!important;gap:10px}
-  .map{padding:4px;break-inside:avoid}
-  .panel{break-inside:avoid;box-shadow:none}
-  .panel-b{padding:10px}.panel-h{padding:8px 10px}
-  .summary{break-inside:avoid}
-  .prov details{display:block}.prov summary{display:none}.prov .in{display:grid!important}
-  .readout{grid-template-columns:repeat(3,1fr)}
-  .demo-title h1{font-size:24px}
-  a{color:inherit;text-decoration:none}
-  .cat .why a,.alert button,.patch a,.cat.locked{display:none!important}
-  .demo-grid aside.panel{break-inside:auto}
-  .demo-grid{align-items:start}
-  .cat{break-inside:avoid}
-  .row2{margin-top:10px}
-}
