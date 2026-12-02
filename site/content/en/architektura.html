@@ -3,12 +3,42 @@
     <h1 style="margin-top:12px">Landsight system architecture</h1>
     <p>How to turn petabytes of open satellite data into a report for a single address in under a minute, at a compute cost of a few cents. The prototype already uses the first four sources and the same data access method as the target system.</p>
     <div class="toc">
-      <a class="chip" href="#arch-flow" data-scroll>Diagram</a><a class="chip" href="#arch-req" data-scroll>Request path</a><a class="chip" href="#arch-data" data-scroll>Data sources</a><a class="chip" href="#arch-method" data-scroll>Methodology</a><a class="chip" href="#arch-stack" data-scroll>Stack</a><a class="chip" href="#arch-cost" data-scroll>Costs</a>
+      <a class="chip" href="#arch-beta" data-scroll>Beta today</a><a class="chip" href="#arch-flow" data-scroll>Target</a><a class="chip" href="#arch-req" data-scroll>Request path</a><a class="chip" href="#arch-data" data-scroll>Data sources</a><a class="chip" href="#arch-method" data-scroll>Methodology</a><a class="chip" href="#arch-stack" data-scroll>Stack</a><a class="chip" href="#arch-cost" data-scroll>Costs</a>
     </div>
   </div>
 
+  <section class="wrap" id="arch-beta">
+    <h2 class="sub">How the beta works (today, at zero cost)</h2>
+    <div class="panel" style="padding:22px 8px">
+      <div class="flow" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        <div class="flow-col"><h4>User's browser <span class="arr">⇄</span></h4>
+          <div class="node key"><b>Report engine (Web Worker)</b><small>engine.worker.js · geotiff.js · proj4</small></div>
+          <div class="node"><b>Report storage</b><small>IndexedDB · reopening ~0.2 s</small></div>
+          <div class="node"><b>Map and charts</b><small>Canvas 2D · SVG · no frameworks</small></div>
+        </div>
+        <div class="flow-col"><h4>Open archives (CORS) <span class="arr">⇄</span></h4>
+          <div class="node key"><b>Sentinel-2 L2A COG</b><small>AWS Open Data · partial reads (HTTP Range)</small></div>
+          <div class="node"><b>STAC scene catalog</b><small>Earth Search · one query instead of hundreds</small></div>
+          <div class="node"><b>JRC Global Surface Water</b><small>Google Cloud Storage</small></div>
+        </div>
+        <div class="flow-col"><h4>Cloudflare Worker (free plan)</h4>
+          <div class="node key"><b>Site + API relay</b><small>static files · /api/geocode · /api/reverse</small></div>
+          <div class="node"><b>Archives without CORS</b><small>/api/proxy · ESA WorldCover, Copernicus DEM</small></div>
+          <div class="node"><b>Fallback STAC</b><small>/api/stac</small></div>
+        </div>
+      </div>
+    </div>
+    <div class="kpis" style="margin-top:16px">
+      <div class="kpi"><b>~20 s</b><span>new report (measured in production)</span></div>
+      <div class="kpi"><b>~30 MB</b><span>satellite data per report</span></div>
+      <div class="kpi"><b>$0</b><span>cost at any traffic</span></div>
+      <div class="kpi"><b>0</b><span>compute servers</span></div>
+    </div>
+    <p style="color:var(--ink-2);margin-top:14px;max-width:60em">Why in the browser: every user brings their own compute and bandwidth, so cost does not grow with traffic. The download plan is frugal: a 20 m cloud mask, vegetation from the 20 m overview, up to two cloud-free scenes per summer, and a 10 m image only for the latest year. The reference engine in Python (full resolution) produces the demo reports and quality comparisons.</p>
+  </section>
+
   <section class="wrap" id="arch-flow">
-    <h2 class="sub">High-level diagram</h2>
+    <h2 class="sub">Target architecture (MVP with accounts and payments)</h2>
     <div class="panel" style="padding:22px 8px">
       <div class="flow">
         <div class="flow-col"><h4>Sources <span class="arr">→</span></h4>
