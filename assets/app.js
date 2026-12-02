@@ -64,7 +64,7 @@ document.addEventListener("click", e => {
 });
 
 // ---------- routing ----------
-let state = { loc: "wilanow", layer: "rgb", yi: -1, cmp: false, split: 0.5, zoom: 1, cx: 200, cy: 200 };
+let state = { loc: "wilanow", layer: "aerial", yi: -1, cmp: false, split: 0.5, zoom: 1, cx: 200, cy: 200 };
 function route() {
   if (!reportsLoaded) return;                      // pierwsze wywołanie następuje po wczytaniu raportów demo
   const h = (location.hash || "#start").slice(1);
@@ -162,6 +162,7 @@ const LUT = {
   relief: ramp([[0, "#2F5D3A", 1], [0.25, "#6E9A55", 1], [0.5, "#C8B77A", 1], [0.75, "#B08A62", 1], [1, "#F2EEE6", 1]]),
 };
 const LAYERS = [
+  { id: "aerial", sw: "linear-gradient(135deg,#8a8f7a,#d8d2bd)" },
   { id: "rgb", sw: "linear-gradient(135deg,#5b7a4a,#b9a27f)", time: true },
   { id: "ndvi", sw: "linear-gradient(90deg,#A88B66,#D9C77F,#4E9A48,#1A5C2C)", time: true },
   { id: "change", sw: "linear-gradient(90deg,#FF4D3D,#3FD6C2)" },
@@ -215,7 +216,7 @@ async function selectLoc(id, force) {
   if (state.loc !== id) return;
   grays.forEach((n, i) => comp[n] = g[i]);
   comp.hill = hillshade(comp.dem, r);
-  loadLabels(r);
+  loadLabels(r); loadAerial(r, false);
   $("loading").hidden = true; resizeMap(); updateReadout(null);
 }
 function renderLayers(r) {
@@ -240,6 +241,7 @@ function renderLegend(id) {
   const r = R[state.loc]; let h = "";
   const cls = (c, txt) => `<span class="cls"><i style="background:${c}"></i>${esc(txt)}</span>`;
   if (id === "rgb") h = `<span class="mono">${esc(t("lg.scene", { s: r.years[state.yi].scene }))}</span>`;
+  else if (id === "aerial") h = `<span>${esc(t("lg.aerial"))}</span>`;
   else if (id === "ndvi") h = `<span>${fmt(0)}</span><span class="ramp" style="background:${g("ndvi", 128, 255)}"></span><span>${fmt(0.9)} NDVI</span>`;
   else if (id === "change") h = cls("#FF4D3D", t("lg.loss")) + cls("#3FD6C2", t("lg.gain")) + `<span class="mono">${r.first} → ${r.last}</span>`;
   else if (id === "landcover") h = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi).map(v => cls(WCC[v.code], wcName(v.code))).join("");
@@ -263,6 +265,16 @@ function hillshade(dem, r) {
   }
   return out;
 }
+function sharpen(img, n, amount = 0.55) {     // delikatna maska wyostrzająca dla 10-metrowych zdjęć Sentinel-2
+  const c = canvasN(n), x = c.getContext("2d"); x.drawImage(img, 0, 0, n, n);
+  const d = x.getImageData(0, 0, n, n), p = d.data, src = new Uint8ClampedArray(p);
+  for (let yy = 1; yy < n - 1; yy++) for (let xx = 1; xx < n - 1; xx++) for (let ch = 0; ch < 3; ch++) {
+    const k = (yy * n + xx) * 4 + ch;
+    const blur = (src[k - 4] + src[k + 4] + src[k - n * 4] + src[k + n * 4] + 4 * src[k]) / 8;
+    p[k] = src[k] + amount * (src[k] - blur);
+  }
+  x.putImageData(d, 0, 0); return c;
+}
 const canvasN = n => { const c = document.createElement("canvas"); c.width = n; c.height = n; return c; };
 function tinted(img, n, sat, bri) {
   const c = canvasN(n), x = c.getContext("2d"); x.drawImage(img, 0, 0, n, n);
@@ -280,7 +292,8 @@ function composite(layer, yi) {
   const lut = L => (v, p, k) => { p[k] = L[v * 4]; p[k + 1] = L[v * 4 + 1]; p[k + 2] = L[v * 4 + 2]; p[k + 3] = L[v * 4 + 3]; };
   let c;
   switch (layer) {
-    case "rgb": c = canvasN(n); c.getContext("2d").drawImage(get(yr), 0, 0, n, n); break;
+    case "rgb": c = sharpen(get(yr), n); break;
+    case "aerial": c = sharpen(get(r.years[r.years.length - 1].year), n); break;
     case "ndvi": c = over(canvasN(n), ARRV[`${id}/ndvi_${yr}.png`], lut(LUT.ndvi)); break;
     case "change": c = over(tinted(get(r.last), n, 0.15, 0.62), comp.change, (v, p, k) => {
       const d = (v - 128) / 160; if (d < -0.15) { p[k] = 255; p[k + 1] = 77; p[k + 2] = 61; p[k + 3] = Math.min(255, (-d - 0.1) * 700); }
@@ -304,6 +317,7 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   const A = composite(layer, state.yi); let left = "", right = "";
+  if (layer === "aerial") { ctx.drawImage(A, ox, oy, n * s, n * s); drawAerial(r, ox, oy, s); }
   if (state.cmp && (layer === "rgb" || layer === "ndvi" || layer === "event")) {
     const B = layer === "event" ? composite("event-pre", 0) : composite(layer, 0);
     ctx.drawImage(B, ox, oy, n * s, n * s);
@@ -311,7 +325,7 @@ function draw() {
     ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, size); ctx.beginPath(); ctx.arc(sx, size / 2, 14, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
     left = layer === "event" ? evPre(r) : String(r.years[0].year); right = layer === "event" ? dateFmt(r.event.date) : String(r.years[state.yi].year);
-  } else ctx.drawImage(A, ox, oy, n * s, n * s);
+  } else if (layer !== "aerial") ctx.drawImage(A, ox, oy, n * s, n * s);
   const px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, rad = 50 * s;
   ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
   ctx.font = "500 10.5px 'IBM Plex Mono', monospace"; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText("500 m", px + rad * 0.72 + 4, py - rad * 0.72);
@@ -323,14 +337,49 @@ function draw() {
   drawLabels(ox, oy, s);
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
-  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : `${r.tile} · 10 m/px`;
+  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(AER.id === r.id && (AER.lo || AER.hi)) ? " · " + t("lg.aerialLoading") : ""));
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : `${r.tile} · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
   if (layer === "rgb") renderLegend("rgb");
 }
 function toData(e) { const b = cv.getBoundingClientRect(), sx = e.clientX - b.left, sy = e.clientY - b.top, { s, ox, oy, n } = view(); return { sx, sy, x: (sx - ox) / s, y: (sy - oy) / s, n }; }
+
+// ---------- zdjęcie lotnicze: ortofotomapa GUGiK (WMS, EPSG:3857, CORS), rzutowana afinicznie na siatkę UTM ----------
+const AER = { id: "", lo: null, hi: null, c: null, busy: false };
+function aerialGeom(r) {
+  const crs = "EPSG:" + r.epsg;
+  if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+  const [bx0, by0, bx1, by1] = r.bounds, to = proj4(crs, "EPSG:3857"), back = proj4("EPSG:3857", crs);
+  const pts = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(p => to.forward(p));
+  const x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0])), y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
+  const c = [[x0, y1], [x1, y1], [x0, y0]].map(p => { const [X, Y] = back.forward(p); return [(X - bx0) / 10, (by1 - Y) / 10]; });
+  return { bbox: [x0, y0, x1, y1], c };
+}
+function aerialUrl(bbox, px) {
+  return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
+    `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
+}
+function loadAerial(r, hi) {
+  if (!window.proj4) return;
+  if (AER.id !== r.id) { AER.id = r.id; AER.lo = AER.hi = null; AER.c = null; AER.failed = false; }
+  if (AER.failed || (hi ? AER.hi : AER.lo) || AER.busy === (hi ? "hi" : "lo")) return;
+  const g = aerialGeom(r); AER.c = g.c; AER.busy = hi ? "hi" : "lo";
+  const im = new Image(); im.crossOrigin = "anonymous";
+  im.onload = () => { if (AER.id !== r.id) return; AER[hi ? "hi" : "lo"] = im; AER.busy = false; draw(); };
+  im.onerror = () => { AER.busy = false; if (!hi) { AER.failed = true; if (state.layer === "aerial") setLayer("rgb"); document.querySelector('[data-layer="aerial"]')?.remove(); } };
+  im.src = aerialUrl(g.bbox, hi ? 4096 : 2048);
+}
+function drawAerial(r, ox, oy, s, g = ctx, k = dpr) {
+  if (AER.id !== r.id || !AER.c) return false;
+  if (g === ctx && state.zoom >= 2 && !AER.hi) loadAerial(r, true);
+  const im = AER.hi || AER.lo; if (!im) return false;
+  const [p0, p1, p2] = AER.c.map(([x, y]) => [ox + x * s, oy + y * s]), w = im.naturalWidth;
+  g.save(); g.imageSmoothingQuality = "high";
+  g.setTransform(k * (p1[0] - p0[0]) / w, k * (p1[1] - p0[1]) / w, k * (p2[0] - p0[0]) / w, k * (p2[1] - p0[1]) / w, k * p0[0], k * p0[1]);
+  g.drawImage(im, 0, 0); g.restore(); return true;
+}
 
 // ---------- podkład z nazwami ulic (CARTO, dane OpenStreetMap), rzutowany kafelek po kafelku na siatkę UTM ----------
 const LBL = { z: 15, on: ls.get("landsight.labels") !== "0", tiles: new Map(), failed: 0, key: "" };
@@ -659,8 +708,10 @@ function mapImage(r, layer, yi, px, labels = false) {   // obraz warstwy z pinez
   const c = document.createElement("canvas"); c.width = c.height = px; const x = c.getContext("2d");
   x.imageSmoothingQuality = "high"; x.drawImage(composite(layer, yi), 0, 0, px, px);
   const s = px / r.px, cx = r.pin[0] * r.px * s, cy = r.pin[1] * r.px * s;
+  if (layer === "aerial") drawAerial(r, 0, 0, s, x, 1);
   if (labels && LBL.key === r.id) drawLabels(0, 0, s, x, 1);
-  x.setLineDash([px / 90, px / 90]); x.lineWidth = px / 400; x.strokeStyle = "rgba(255,255,255,.9)"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke(); x.setLineDash([]);
+  x.lineWidth = px / 160; x.strokeStyle = "rgba(0,0,0,.45)"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke();
+  x.setLineDash([px / 70, px / 90]); x.lineWidth = px / 260; x.strokeStyle = "#fff"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke(); x.setLineDash([]);
   x.beginPath(); x.arc(cx, cy, px / 70, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = px / 200; x.strokeStyle = "#2440D6"; x.stroke();
   try { return c.toDataURL("image/jpeg", 0.9); } catch (e) { return labels ? mapImage(r, layer, yi, px, false) : ""; }
 }
@@ -695,8 +746,9 @@ async function exportPdf() {
 
     // mapa + ocena
     const top = y, S = 92;
-    doc.addImage(mapImage(r, "rgb", r.years.length - 1, 1100, true), "JPEG", M, top, S, S);
-    font(7, "normal", C.ink3); doc.text(`${dateFmt(r.years[r.years.length - 1].date)} · Sentinel-2 · ${t("pdf.ring")}`, M, top + S + 4);
+    const aerialOk = AER.id === r.id && !!(AER.hi || AER.lo);
+    doc.addImage(mapImage(r, aerialOk ? "aerial" : "rgb", r.years.length - 1, 1400, true), "JPEG", M, top, S, S);
+    font(7, "normal", C.ink3); doc.text(`${aerialOk ? t("pdf.aerialSrc") : dateFmt(r.years[r.years.length - 1].date) + " · Sentinel-2"} · ${t("pdf.ring")}`, M, top + S + 4);
     const X = M + S + 8, CW = W - S - 8, v = r.scores.total, gc = C[v >= 70 ? "good" : v >= 55 ? "warn" : "bad"];
     const cx = X + 17, cy = top + 17, R0 = 14;
     doc.setLineWidth(2.6); doc.setDrawColor(...C.sunk); doc.circle(cx, cy, R0, "S"); doc.setDrawColor(...gc);
