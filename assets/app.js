@@ -215,6 +215,7 @@ async function selectLoc(id, force) {
   if (state.loc !== id) return;
   grays.forEach((n, i) => comp[n] = g[i]);
   comp.hill = hillshade(comp.dem, r);
+  loadLabels(r);
   $("loading").hidden = true; resizeMap(); updateReadout(null);
 }
 function renderLayers(r) {
@@ -319,6 +320,7 @@ function draw() {
   if (layer === "change") r.patches.forEach((p, i) => { const x = ox + p.x * n * s, y = oy + p.y * n * s;
     ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fillStyle = "#FF4D3D"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.font = "600 10.5px 'IBM Plex Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5); });
+  drawLabels(ox, oy, s);
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer));
@@ -329,7 +331,49 @@ function draw() {
   if (layer === "rgb") renderLegend("rgb");
 }
 function toData(e) { const b = cv.getBoundingClientRect(), sx = e.clientX - b.left, sy = e.clientY - b.top, { s, ox, oy, n } = view(); return { sx, sy, x: (sx - ox) / s, y: (sy - oy) / s, n }; }
+
+// ---------- podkład z nazwami ulic (CARTO, dane OpenStreetMap), rzutowany kafelek po kafelku na siatkę UTM ----------
+const LBL = { z: 15, on: ls.get("landsight.labels") !== "0", tiles: new Map(), failed: 0, key: "" };
+function labelTiles(r) {
+  if (!window.proj4) return [];
+  const crs = "EPSG:" + r.epsg;
+  if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+  const inv = proj4(crs, "EPSG:4326"), fwd = proj4("EPSG:4326", crs), [bx0, by0, bx1, by1] = r.bounds, z = LBL.z, n2 = 2 ** z;
+  const ll = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(p => inv.forward(p));
+  const tx = lon => (lon + 180) / 360 * n2, ty = lat => (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * n2;
+  const lonOf = x => x / n2 * 360 - 180, latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n2))) * 180 / Math.PI;
+  const x0 = Math.floor(Math.min(...ll.map(p => tx(p[0])))), x1 = Math.floor(Math.max(...ll.map(p => tx(p[0]))));
+  const y0 = Math.floor(Math.min(...ll.map(p => ty(p[1])))), y1 = Math.floor(Math.max(...ll.map(p => ty(p[1]))));
+  const out = [];
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+    const c = [[x, y], [x + 1, y], [x, y + 1]].map(([cx, cy]) => { const [X, Y] = fwd.forward([lonOf(cx), latOf(cy)]); return [(X - bx0) / 10, (by1 - Y) / 10]; });
+    out.push({ url: `https://${"abcd"[(x + y) % 4]}.basemaps.cartocdn.com/rastertiles/dark_only_labels/${z}/${x}/${y}@2x.png`, c });
+  }
+  return out;
+}
+function loadLabels(r) {
+  const key = r.id; if (LBL.key === key) return; LBL.key = key; LBL.list = labelTiles(r); LBL.failed = 0;
+  for (const t of LBL.list) {
+    if (LBL.tiles.has(t.url)) continue;
+    const im = new Image(); im.crossOrigin = "anonymous"; im.decoding = "async";
+    im.onload = () => { LBL.tiles.set(t.url, im); draw(); };
+    im.onerror = () => { LBL.failed++; if (LBL.failed >= LBL.list.length) { $("lbl-wrap").hidden = true; $("lbl-attr").hidden = true; } };
+    im.src = t.url;
+  }
+}
+function drawLabels(ox, oy, s) {
+  if (!LBL.on || !LBL.list) return;
+  for (const t of LBL.list) {
+    const im = LBL.tiles.get(t.url); if (!im) continue;
+    const [p0, p1, p2] = t.c.map(([x, y]) => [ox + x * s, oy + y * s]), w = im.naturalWidth;
+    ctx.save();
+    ctx.setTransform(dpr * (p1[0] - p0[0]) / w, dpr * (p1[1] - p0[1]) / w, dpr * (p2[0] - p0[0]) / w, dpr * (p2[1] - p0[1]) / w, dpr * p0[0], dpr * p0[1]);
+    ctx.drawImage(im, 0, 0); ctx.restore();
+  }
+}
 function bindMap() {
+  $("lbl").checked = LBL.on; $("lbl-attr").hidden = !LBL.on;
+  $("lbl").addEventListener("change", e => { LBL.on = e.target.checked; ls.set("landsight.labels", LBL.on ? "1" : "0"); $("lbl-attr").hidden = !LBL.on; draw(); });
   $("layers").addEventListener("click", e => { const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); setLayer(b.dataset.layer); } });
   $("year").addEventListener("input", e => { stopPlay(); state.yi = +e.target.value; draw(); updateReadout(hover); });
   $("cmp").addEventListener("change", e => { state.cmp = e.target.checked; state.split = 0.5; draw(); });

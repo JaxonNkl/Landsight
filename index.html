@@ -66,10 +66,12 @@
           <button class="play" id="play" data-i18n-attr="aria-label:demo.play"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg></button>
           <div class="timeline"><input type="range" id="year" min="0" max="7" step="1" value="7" data-i18n-attr="aria-label:demo.year"><div class="ticks" id="ticks"></div></div>
           <label class="toggle"><input type="checkbox" id="cmp"> <span data-i18n="demo.compare">Porównaj</span></label>
+          <label class="toggle" id="lbl-wrap"><input type="checkbox" id="lbl" checked> <span data-i18n="demo.labels">Ulice i nazwy</span></label>
         </div>
         <div class="legend" id="legend"></div>
         <div class="layer-note" id="layer-note"></div>
         <div class="readout" id="readout"></div>
+        <div class="lbl-attr" id="lbl-attr">© OpenStreetMap contributors © CARTO</div>
       </section>
 
       <aside class="panel">
@@ -141,6 +143,7 @@
 </footer>
 
 <script src="assets/config.js"></script>
+<script src="assets/vendor/proj4-2.15.0.js"></script>
 <script src="assets/i18n.js"></script>
 <script src="assets/app.js"></script>
 </body></html>

@@ -371,3 +371,5 @@ table.t td.r{text-align:right}
 .d-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 .share{padding:7px 12px;font-size:13px}
 .share-url{font-size:11px;color:var(--ink-2);max-width:320px;overflow-wrap:anywhere;user-select:all}
+
+.lbl-attr{font-size:10.5px;color:#6F7A8F;padding:6px 6px 0;text-align:right}
