@@ -45,7 +45,7 @@ Strona jest dwujęzyczna (PL / EN): przełącznik w nawigacji albo `?lang=en` w 
 
 ## Raport dla dowolnego adresu (beta)
 
-Wersja na Cloudflare liczy raport dla każdego adresu lub numeru działki w Polsce **bezpośrednio w przeglądarce użytkownika**: Web Worker czyta fragmenty scen Sentinel-2 (Cloud-Optimized GeoTIFF) prosto z AWS Open Data, liczy wskaźniki i zapisuje gotowy raport w IndexedDB. Nowy raport trwa ok. 1 minuty i pobiera ok. 40–60 MB; ponowne otwarcie jest natychmiastowe. Nie ma serwera obliczeniowego, więc projekt kosztuje 0 zł niezależnie od ruchu.
+Wersja na Cloudflare liczy raport dla każdego adresu lub numeru działki w Polsce **bezpośrednio w przeglądarce użytkownika**: Web Worker czyta fragmenty scen Sentinel-2 (Cloud-Optimized GeoTIFF) prosto z AWS Open Data, liczy wskaźniki i zapisuje gotowy raport w IndexedDB. Nowy raport trwa zwykle 20–40 s i pobiera ok. 30 MB (pomiar na produkcji: 19 s, 28 MB); ponowne otwarcie jest natychmiastowe. Nie ma serwera obliczeniowego, więc projekt kosztuje 0 zł niezależnie od ruchu.
 
 | Element | Gdzie | Plik |
 |---|---|---|

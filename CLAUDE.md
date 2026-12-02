@@ -12,7 +12,7 @@ Architektura beta (0 zł): raporty liczy **przeglądarka użytkownika** (`site/a
 - `site/content/{pl,en}/{start,architektura,plan}.html`: treści podstron, ta sama struktura i identyfikatory w obu językach.
 - `site/data/<id>/`: wyniki pipeline'u (`report.json` + warstwy PNG/JPG 400×400 px, 10 m/px).
 - `pipeline/`: skrypty, którymi policzono 4 lokalizacje demo (`site/data/`).
-- `site/assets/engine.worker.js`: silnik w przeglądarce (geotiff.js, proj4, mgrs z `site/assets/vendor/`). Plan pobierania jest oszczędny (SCL 20 m, NDVI z przeglądu 20 m, ~40–60 MB na raport); zmieniając go, mierz MB w teście e2e.
+- `site/assets/engine.worker.js`: silnik w przeglądarce (geotiff.js, proj4, mgrs z `site/assets/vendor/`). Plan pobierania jest oszczędny (SCL 20 m, NDVI z przeglądu 20 m, ~30 MB i ~20 s na raport na produkcji); zmieniając go, mierz MB w teście e2e.
 - `backend/landsight_engine.py`: silnik referencyjny w Pythonie (pełna rozdzielczość, do porównań i liczenia demo); `backend/api.py`: wersja serwerowa (nieużywana w becie: darmowe Docker Spaces na Hugging Face zniknęły).
 - `worker/src/index.js`: Worker (statyczne pliki z `_site/` + `/api/health|geocode|reverse|proxy|stac`).
 - `site/assets/config.js`: generowany przez build; `api: true` tylko przy `LANDSIGHT_API=1` (wersja Cloudflare).
