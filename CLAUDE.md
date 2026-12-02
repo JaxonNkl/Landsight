@@ -18,7 +18,8 @@ Architektura beta (0 zł): raporty liczy **przeglądarka użytkownika** (`site/a
 - `site/assets/config.js`: generowany przez build; `api: true` tylko przy `LANDSIGHT_API=1` (wersja Cloudflare); `print: true` w każdym buildzie (w podglądzie Claude druk jest zablokowany).
 - Funkcje w `app.js`: podkład z nazwami ulic (`LBL`; kafelki CARTO przez Workera `/api/tiles/z/x/y.png` z sekretem `CARTO_KEY`, rzutowane afinicznie na siatkę UTM; bez API warstwa wyłączona), eksport raportu do PDF (`exportPdf`: jsPDF 3.0.1 + Inter TTF z `vendor/`, ładowane leniwie po kliknięciu „Zapisz raport”), lista „Twoje raporty” (`recent` w localStorage; pełne raporty w IndexedDB).
 - Adresy: `#<demo-id>`, `#r-<lat*1e4>-<lon*1e4>` (raport na żądanie), `#start|demo|architektura|plan`.
-- Domena: zmienna repozytorium `CUSTOM_DOMAIN` (np. `landsight.pl`) dopisuje w workflow trasy custom domain do `wrangler.toml`; strefa musi być w tym samym koncie Cloudflare.
+- Domena produkcyjna: **https://landsight.pl** (+ www), podpięta w panelu Cloudflare (Workers → landsight → Settings → Domains & Routes), nie w `wrangler.toml`. Zmienna `CUSTOM_DOMAIN` w workflow jest opcjonalna i wymaga tokenu z uprawnieniami strefy (Zone Read, Workers Routes Edit, DNS Edit); obecnie nieustawiona.
+- Sekret `CARTO_API_KEY` (GitHub) → `CARTO_KEY` (Worker): klucz basemaps CARTO ograniczony do domen landsight.pl, www.landsight.pl, landsight.jaceknykiel.workers.dev.
 
 ## Polecenia
 - Sprawdzenie tłumaczeń: `python3 scripts/check_i18n.py`

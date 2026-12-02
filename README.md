@@ -4,7 +4,7 @@
 
 <p align="center"><img src="docs/demo.webp" width="520" alt="Landsight: oś czasu Wilanowa 2018–2025, warstwa zmian i powódź w Nysie we wrześniu 2024"></p>
 
-**Na żywo:** [landsight.jaceknykiel.workers.dev](https://landsight.jaceknykiel.workers.dev) (raport dla dowolnego adresu) · [demo na GitHub Pages](https://jaxonnkl.github.io/Landsight/) · [English](https://jaxonnkl.github.io/Landsight/?lang=en)
+**Na żywo:** [landsight.pl](https://landsight.pl) (raport dla dowolnego adresu) · [demo na GitHub Pages](https://jaxonnkl.github.io/Landsight/) · [English](https://jaxonnkl.github.io/Landsight/?lang=en)
 
 ![Landsight — strona produktu](docs/hero.jpg)
 
