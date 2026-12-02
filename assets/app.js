@@ -1,0 +1,499 @@
+/* Landsight: logika aplikacji (routing, język, mapa warstw, raport, wykresy, asystent AI). */
+(() => {
+"use strict";
+const LOCS = ["wilanow", "nysa", "krakow", "szczyrk"];
+const VIEWS = ["start", "demo", "architektura", "plan"];
+const CONTENT_VIEWS = ["start", "architektura", "plan"];
+const R = {}, IMG = {}, IMGS = {}, ARR = {}, ARRV = {};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+
+// ---------- język ----------
+const DICT = window.LS_I18N;
+function pickLang() {
+  try { const q = new URLSearchParams(location.search).get("lang"); if (q && DICT[q]) return q; } catch (e) {}
+  const s = ls.get("landsight.lang"); if (s && DICT[s]) return s;
+  return (navigator.language || "pl").toLowerCase().startsWith("pl") ? "pl" : "en";
+}
+let LANG = pickLang();
+function t(key, vars) {
+  let v = DICT[LANG][key]; if (v === undefined) v = DICT.pl[key]; if (v === undefined) return key;
+  if (vars) v = v.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? vars[k] : ""));
+  return v;
+}
+const loc = () => t("meta.locale");
+const fmt = (v, d = 1) => Number(v).toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt0 = v => Math.round(v).toLocaleString(loc());
+const locName = id => t(`loc.${id}.name`), locKind = id => t(`loc.${id}.kind`);
+const wcName = code => t("wc." + code);
+const dateFmt = d => d.split("-").reverse().join(".");
+
+function applyStatic() {
+  document.documentElement.lang = LANG;
+  document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-attr]").forEach(el => el.dataset.i18nAttr.split(";").forEach(p => { const [a, k] = p.split(":"); el.setAttribute(a, t(k)); }));
+  document.querySelectorAll(".lang button").forEach(b => b.setAttribute("aria-pressed", b.dataset.lang === LANG));
+}
+const contentCache = {};
+async function loadContent() {
+  await Promise.all(CONTENT_VIEWS.map(async v => {
+    const key = LANG + "/" + v;
+    if (!contentCache[key]) contentCache[key] = fetch(`content/${key}.html`).then(r => { if (!r.ok) throw new Error(key); return r.text(); });
+    $("v-" + v).innerHTML = await contentCache[key];
+  }));
+  if (Object.keys(R).length) renderLocCards();
+  const hc = $("hero-compare"); if (hc) bindCompare(hc);
+}
+async function setLang(l) {
+  if (!DICT[l] || l === LANG) return; LANG = l; ls.set("landsight.lang", l);
+  applyStatic(); await loadContent();
+  if (mapReady) { renderChips(); bindAskChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest(".lang button"); if (b) setLang(b.dataset.lang);
+  const a = e.target.closest("[data-scroll]");
+  if (a) { e.preventDefault(); const el = document.getElementById(a.getAttribute("href").slice(1)); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+});
+
+// ---------- routing ----------
+let state = { loc: "wilanow", layer: "rgb", yi: -1, cmp: false, split: 0.5, zoom: 1, cx: 200, cy: 200 };
+function route() {
+  const h = (location.hash || "#start").slice(1);
+  let view = "start";
+  if (VIEWS.includes(h)) view = h;
+  else if (LOCS.includes(h)) { view = "demo"; if (state.loc !== h) selectLoc(h); }
+  else if (h.startsWith("arch-")) view = "architektura";
+  else if (h.startsWith("plan-")) view = "plan";
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
+  document.querySelectorAll(".nav-links a").forEach(a => { if (a.dataset.route === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  const anchor = document.getElementById(h);
+  if (anchor && !anchor.classList.contains("view")) setTimeout(() => anchor.scrollIntoView({ block: "start" }), 30); else window.scrollTo({ top: 0, behavior: "instant" });
+  if (view === "demo") { if (!mapReady) initDemo(); else resizeMap(); }
+}
+window.addEventListener("hashchange", route);
+
+// ---------- ładowanie ----------
+function loadImg(src) {
+  if (!IMG[src]) IMG[src] = new Promise((res, rej) => { const i = new Image(); i.onload = () => { IMGS[src] = i; res(i); }; i.onerror = () => rej(new Error(src)); i.src = src; });
+  return IMG[src];
+}
+function loadGray(src) {
+  if (!ARR[src]) ARR[src] = (async () => {
+    const im = await loadImg(src); const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
+    const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(im, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data; const a = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < a.length; i++) a[i] = d[i * 4];
+    ARRV[src] = a; return a;
+  })();
+  return ARR[src];
+}
+const loadReports = () => Promise.all(LOCS.map(async id => { R[id] = await (await fetch(`data/${id}/report.json`)).json(); }));
+
+// ---------- oceny i teksty raportu ----------
+const lvl = s => s >= 75 ? ["good", t("lvl.low")] : s >= 45 ? ["warn", t("lvl.mid")] : ["bad", t("lvl.high")];
+const grade = v => t(v >= 85 ? "grade.a" : v >= 70 ? "grade.b" : v >= 55 ? "grade.c" : "grade.d");
+const gradeColor = v => v >= 70 ? "var(--good)" : v >= 55 ? "var(--warn)" : "var(--bad)";
+function catsFor(r) {
+  const m = r.metrics, s = r.scores, noWater = m.water_dist >= 4000;
+  return [
+    { k: "flood", s: s.flood, layer: r.event ? "event" : "flood",
+      why: r.event ? t("why.floodEvent", { p: fmt(r.event.near_pct), h: fmt(m.hand) }) : noWater ? t("why.floodNone") : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) }) },
+    { k: "heat", s: s.heat, layer: "heat", why: t("why.heat", { v: fmt(m.heat * 100, 0), a: fmt(m.heat_aoi * 100, 0) }) },
+    { k: "green", s: s.green, layer: "ndvi", inv: true, why: t("why.green", { g: fmt(m.green500), y: r.first, g0: fmt(m.green_first) }) },
+    { k: "terrain", s: s.terrain, layer: "relief", why: t("why.terrain", { s: fmt(m.slope), e: fmt0(r.dem.at) }) + (m.slope > 12 ? t("why.terrainSteep") : "") },
+    { k: "stability", s: s.stability, layer: "change", why: t("why.change", { c: fmt(m.change_1k), y: r.first, l: fmt(m.loss_ha) }) },
+  ];
+}
+function summaryFor(r) {
+  const m = r.metrics, s = r.scores, P = [], g = fmt(m.green500, 0);
+  if (r.event) P.push(t("sum.event", { ha: fmt(r.event.ha) }));
+  else if (s.flood >= 90) P.push(m.water_dist >= 4000 ? t("sum.floodNone") : t("sum.floodLow", { h: fmt(m.hand) }));
+  else P.push(t("sum.floodMid", { h: fmt(m.hand) }));
+  P.push(t(s.heat < 40 ? "sum.heatHigh" : s.heat >= 70 ? "sum.heatLow" : "sum.heatMid", { g }));
+  P.push(m.loss_ha > 40 ? t("sum.chgHigh", { y: r.first, l: fmt(m.loss_ha, 0) }) : m.loss_ha > 12 ? t("sum.chgMid", { y: r.first, l: fmt(m.loss_ha, 0) }) : t("sum.chgLow"));
+  if (m.slope > 12) P.push(t("sum.slope", { s: fmt(m.slope, 0) }));
+  return P;
+}
+
+// ---------- start ----------
+function renderLocCards() {
+  const el = $("loc-cards"); if (!el) return;
+  el.innerHTML = LOCS.map(id => { const r = R[id], v = r.scores.total, [cl, lb] = lvl(r.scores.flood);
+    return `<a class="loc-card" href="#${id}"><img src="data/${id}/rgb_${r.last}.jpg" alt="${esc(t("img.sat", { n: locName(id) }))}" loading="lazy"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="s"><span class="mono" style="font-size:22px;font-weight:500;color:${gradeColor(v)}">${v}<span style="font-size:12px;color:var(--ink-3)">/100</span></span><span class="pill ${cl}">${esc(t("card.floodShort", { lvl: lb.toLowerCase() }))}</span></span></div></a>`; }).join("");
+  const ms = $("m-scenes"); if (ms) ms.textContent = fmt0(LOCS.reduce((a, id) => a + R[id].metrics.n_scenes, 0));
+}
+function bindCompare(el) {
+  const set = p => { p = Math.max(0, Math.min(100, p)); el.style.setProperty("--split", p + "%"); el.setAttribute("aria-valuenow", Math.round(p)); };
+  let drag = false;
+  const at = e => { const b = el.getBoundingClientRect(); set((e.clientX - b.left) / b.width * 100); };
+  el.addEventListener("pointerdown", e => { drag = true; el.classList.remove("scanning"); el.setPointerCapture(e.pointerId); at(e); });
+  el.addEventListener("pointermove", e => { if (drag) at(e); });
+  el.addEventListener("pointerup", () => drag = false);
+  el.addEventListener("keydown", e => { const v = +el.getAttribute("aria-valuenow"); if (e.key === "ArrowLeft" || e.key === "ArrowRight") { el.classList.remove("scanning"); set(v + (e.key === "ArrowLeft" ? -5 : 5)); } });
+  el.addEventListener("animationend", e => { if (e.animationName === "fadein") el.classList.remove("scanning"); });
+}
+
+// ---------- palety ----------
+const WCC = { 10: "#006400", 20: "#FFBB22", 30: "#FFFF4C", 40: "#F096FF", 50: "#FA0000", 60: "#B4B4B4", 70: "#F0F0F0", 80: "#0064C8", 90: "#0096A0", 95: "#00CF75", 100: "#FAE6A0" };
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+function ramp(stops) {
+  const lut = new Uint8ClampedArray(256 * 4);
+  for (let i = 0; i < 256; i++) { const x = i / 255; let k = 0; while (k < stops.length - 2 && x > stops[k + 1][0]) k++;
+    const [t0, c0, a0] = stops[k], [t1, c1, a1] = stops[k + 1]; const u = Math.max(0, Math.min(1, (x - t0) / ((t1 - t0) || 1)));
+    const A = hex(c0), B = hex(c1); for (let j = 0; j < 3; j++) lut[i * 4 + j] = A[j] + (B[j] - A[j]) * u; lut[i * 4 + 3] = 255 * (a0 + (a1 - a0) * u); }
+  return lut;
+}
+const LUT = {
+  ndvi: ramp([[0, "#2A3140", 1], [0.45, "#6B6A72", 1], [0.5, "#A88B66", 1], [0.6, "#D9C77F", 1], [0.68, "#A9C46A", 1], [0.78, "#4E9A48", 1], [0.9, "#1A5C2C", 1], [1, "#0B3A1A", 1]]),
+  heat: ramp([[0, "#FFE08A", 0], [0.25, "#FFE08A", 0], [0.4, "#FFC94D", 0.55], [0.6, "#F77F00", 0.78], [0.8, "#D62828", 0.88], [1, "#6A040F", 0.95]]),
+  flood: ramp([[0, "#7CC6FF", 0], [0.06, "#7CC6FF", 0], [0.2, "#7CC6FF", 0.55], [0.55, "#2F6BFF", 0.8], [1, "#3A1FB8", 0.92]]),
+  water: ramp([[0, "#BFE6FF", 0], [0.004, "#BFE6FF", 0.5], [0.3, "#5AA9F0", 0.8], [1, "#0A3FC4", 0.95]]),
+  relief: ramp([[0, "#2F5D3A", 1], [0.25, "#6E9A55", 1], [0.5, "#C8B77A", 1], [0.75, "#B08A62", 1], [1, "#F2EEE6", 1]]),
+};
+const LAYERS = [
+  { id: "rgb", sw: "linear-gradient(135deg,#5b7a4a,#b9a27f)", time: true },
+  { id: "ndvi", sw: "linear-gradient(90deg,#A88B66,#D9C77F,#4E9A48,#1A5C2C)", time: true },
+  { id: "change", sw: "linear-gradient(90deg,#FF4D3D,#3FD6C2)" },
+  { id: "landcover", sw: "linear-gradient(90deg,#006400,#FFFF4C,#FA0000,#0064C8)" },
+  { id: "flood", sw: "linear-gradient(90deg,#7CC6FF,#3A1FB8)" },
+  { id: "water", sw: "linear-gradient(90deg,#BFE6FF,#0A3FC4)" },
+  { id: "heat", sw: "linear-gradient(90deg,#FFC94D,#D62828)" },
+  { id: "relief", sw: "linear-gradient(90deg,#2F5D3A,#C8B77A,#F2EEE6)" },
+];
+const EVENT_LAYER = { id: "event", event: true };
+const layerDef = id => id === "event" ? EVENT_LAYER : LAYERS.find(l => l.id === id);
+
+// ---------- demo ----------
+let mapReady = false, cv, ctx, dpr = 1, size = 600, comp = {}, playing = null, hover = null;
+function renderChips() {
+  $("loc-chips").innerHTML = LOCS.map(id => `<button class="chip" data-loc="${id}" aria-pressed="${state.loc === id}"><span class="dot" style="background:${gradeColor(R[id].scores.total)}"></span>${esc(locName(id))}</button>`).join("");
+}
+function initDemo() {
+  mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
+  renderChips();
+  $("loc-chips").addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
+  bindSearch(); bindMap(); bindAsk();
+  new ResizeObserver(resizeMap).observe($("stage"));
+  const h = location.hash.slice(1);
+  selectLoc(LOCS.includes(h) ? h : (ls.get("landsight.loc") || state.loc), true);
+}
+function resizeMap() {
+  if (!cv) return; const b = $("stage").getBoundingClientRect(); if (!b.width) return;
+  dpr = Math.min(window.devicePixelRatio || 1, 2); size = b.width; cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.width * dpr); draw();
+}
+async function selectLoc(id, force) {
+  if (!R[id]) return; if (!force && state.loc === id && mapReady && comp.id === id) return;
+  state.loc = id; ls.set("landsight.loc", id); const r = R[id];
+  if (!mapReady) return;
+  state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
+  if (state.layer === "event" && !r.event) state.layer = "rgb";
+  document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
+  renderReport(r); renderLayers(r);
+  $("loading").hidden = false; comp = { id };
+  const base = `data/${id}/`, grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : []);
+  const [g] = await Promise.all([
+    Promise.all(grays.map(n => loadGray(base + n + ".png"))),
+    Promise.all(r.years.map(y => loadGray(base + `ndvi_${y.year}.png`))),
+    Promise.all(r.years.map(y => loadImg(base + `rgb_${y.year}.jpg`))),
+    r.event ? loadImg(base + "rgb_event.jpg") : null,
+  ]);
+  if (state.loc !== id) return;
+  grays.forEach((n, i) => comp[n] = g[i]);
+  comp.hill = hillshade(comp.dem, r);
+  $("loading").hidden = true; resizeMap(); updateReadout(null);
+}
+function renderLayers(r) {
+  const L = LAYERS.slice(); if (r.event) L.splice(1, 0, EVENT_LAYER);
+  $("layers").innerHTML = L.map(l => `<button class="lyr${l.event ? " event" : ""}" data-layer="${l.id}" aria-pressed="${state.layer === l.id}">${l.event ? '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>' : `<span class="sw" style="background:${l.sw}"></span>`}${esc(t("ly." + l.id))}</button>`).join("");
+  const yi = $("year"); yi.max = r.years.length - 1; yi.value = state.yi;
+  $("ticks").innerHTML = r.years.map((y, i) => `<span data-i="${i}">’${String(y.year).slice(2)}</span>`).join("");
+  setLayer(state.layer);
+}
+function setLayer(id) {
+  state.layer = id;
+  document.querySelectorAll("#layers .lyr").forEach(b => b.setAttribute("aria-pressed", b.dataset.layer === id));
+  const timed = !!layerDef(id).time, cmpOK = timed || id === "event";
+  $("play").disabled = !timed; $("year").disabled = !timed; $("play").style.opacity = timed ? 1 : .35; $("year").parentElement.style.opacity = timed ? 1 : .35;
+  $("cmp").disabled = !cmpOK; $("cmp").parentElement.style.opacity = cmpOK ? 1 : .35;
+  if (!cmpOK) { $("cmp").checked = false; state.cmp = false; }
+  $("layer-note").textContent = t("ln." + id); renderLegend(id); draw();
+}
+function renderLegend(id) {
+  const g = (lut, a = 0, b = 255) => { const s = []; for (let i = a; i <= b; i += (b - a) / 8) { const k = Math.round(i) * 4; s.push(`rgb(${LUT[lut][k]},${LUT[lut][k + 1]},${LUT[lut][k + 2]})`); } return `linear-gradient(90deg,${s.join(",")})`; };
+  const r = R[state.loc]; let h = "";
+  const cls = (c, txt) => `<span class="cls"><i style="background:${c}"></i>${esc(txt)}</span>`;
+  if (id === "rgb") h = `<span class="mono">${esc(t("lg.scene", { s: r.years[state.yi].scene }))}</span>`;
+  else if (id === "ndvi") h = `<span>${fmt(0)}</span><span class="ramp" style="background:${g("ndvi", 128, 255)}"></span><span>${fmt(0.9)} NDVI</span>`;
+  else if (id === "change") h = cls("#FF4D3D", t("lg.loss")) + cls("#3FD6C2", t("lg.gain")) + `<span class="mono">${r.first} → ${r.last}</span>`;
+  else if (id === "landcover") h = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi).map(v => cls(WCC[v.code], wcName(v.code))).join("");
+  else if (id === "flood") h = `<span>${t("lg.low")}</span><span class="ramp" style="background:${g("flood", 40, 255)}"></span><span>${t("lg.highExp")}</span>` + cls("#0B2A6B", t("lg.perm"));
+  else if (id === "water") h = `<span>${t("lg.rare")}</span><span class="ramp" style="background:${g("water", 2, 255)}"></span><span>${t("lg.always")}</span>`;
+  else if (id === "heat") h = `<span>${t("lg.cool")}</span><span class="ramp" style="background:${g("heat", 90, 255)}"></span><span>${t("lg.hot")}</span>`;
+  else if (id === "relief") h = `<span class="mono">${fmt0(r.dem.min)} m</span><span class="ramp" style="background:${g("relief")}"></span><span class="mono">${fmt0(r.dem.max)} ${t("ro.asl")}</span>`;
+  else if (id === "event") h = cls("#5BC8F5", t("lg.eventHa", { ha: fmt(r.event.ha) })) + `<span class="mono">${esc(r.event.scene)}</span>`;
+  $("legend").innerHTML = h;
+}
+
+// kompozycje warstw (N × N) z pamięcią podręczną
+const cache = new Map();
+function hillshade(dem, r) {
+  const n = r.px, out = new Float32Array(n * n), k = (r.dem.max - r.dem.min) / 255, az = 315 * Math.PI / 180, alt = 45 * Math.PI / 180;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const xl = Math.max(0, x - 1), xr = Math.min(n - 1, x + 1), yu = Math.max(0, y - 1), yd = Math.min(n - 1, y + 1);
+    const dzdx = (dem[y * n + xr] - dem[y * n + xl]) * k / ((xr - xl) * 10) * 3, dzdy = (dem[yd * n + x] - dem[yu * n + x]) * k / ((yd - yu) * 10) * 3;
+    const slope = Math.atan(Math.hypot(dzdx, dzdy)), aspect = Math.atan2(dzdy, -dzdx);
+    out[y * n + x] = Math.max(0, Math.cos(alt) * Math.cos(slope) + Math.sin(alt) * Math.sin(slope) * Math.cos(az - aspect));
+  }
+  return out;
+}
+const canvasN = n => { const c = document.createElement("canvas"); c.width = n; c.height = n; return c; };
+function tinted(img, n, sat, bri) {
+  const c = canvasN(n), x = c.getContext("2d"); x.drawImage(img, 0, 0, n, n);
+  const d = x.getImageData(0, 0, n, n), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { const l = 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2]; for (let j = 0; j < 3; j++) p[i + j] = (l + (p[i + j] - l) * sat) * bri; }
+  x.putImageData(d, 0, 0); return c;
+}
+function composite(layer, yi) {
+  const r = R[state.loc], id = r.id, n = r.px, key = `${id}|${layer}|${yi}`;
+  if (cache.has(key)) return cache.get(key);
+  const yr = r.years[yi].year, get = y => IMGS[`data/${id}/rgb_${y}.jpg`];
+  const over = (base, arr, f) => { const o = canvasN(n), x = o.getContext("2d"); x.drawImage(base, 0, 0);
+    const top = x.createImageData(n, n), p = top.data; for (let i = 0; i < arr.length; i++) f(arr[i], p, i * 4, i);
+    const tc = canvasN(n); tc.getContext("2d").putImageData(top, 0, 0); x.drawImage(tc, 0, 0); return o; };
+  const lut = L => (v, p, k) => { p[k] = L[v * 4]; p[k + 1] = L[v * 4 + 1]; p[k + 2] = L[v * 4 + 2]; p[k + 3] = L[v * 4 + 3]; };
+  let c;
+  switch (layer) {
+    case "rgb": c = canvasN(n); c.getContext("2d").drawImage(get(yr), 0, 0, n, n); break;
+    case "ndvi": c = over(canvasN(n), ARRV[`data/${id}/ndvi_${yr}.png`], lut(LUT.ndvi)); break;
+    case "change": c = over(tinted(get(r.last), n, 0.15, 0.62), comp.change, (v, p, k) => {
+      const d = (v - 128) / 160; if (d < -0.15) { p[k] = 255; p[k + 1] = 77; p[k + 2] = 61; p[k + 3] = Math.min(255, (-d - 0.1) * 700); }
+      else if (d > 0.15) { p[k] = 63; p[k + 1] = 214; p[k + 2] = 194; p[k + 3] = Math.min(230, (d - 0.1) * 600); } }); break;
+    case "landcover": c = over(tinted(get(r.last), n, 0.3, 0.7), comp.landcover, (v, p, k) => { const w = WCC[v]; if (!w) return; const h = hex(w); p[k] = h[0]; p[k + 1] = h[1]; p[k + 2] = h[2]; p[k + 3] = 175; }); break;
+    case "flood": c = over(tinted(get(r.last), n, 0.2, 0.6), comp.flood, (v, p, k, i) => { if (comp.water[i] > 40) { p[k] = 11; p[k + 1] = 42; p[k + 2] = 107; p[k + 3] = 235; return; } lut(LUT.flood)(v, p, k); }); break;
+    case "water": c = over(tinted(get(r.last), n, 0.2, 0.55), comp.water, (v, p, k) => lut(LUT.water)(Math.min(255, Math.round(v * 2.55)), p, k)); break;
+    case "heat": c = over(tinted(get(r.last), n, 0.1, 0.55), comp.heat, lut(LUT.heat)); break;
+    case "relief": c = over(canvasN(n), comp.dem, (v, p, k, i) => { const s = 0.35 + 0.75 * comp.hill[i]; for (let j = 0; j < 3; j++) p[k + j] = Math.min(255, LUT.relief[v * 4 + j] * s); p[k + 3] = 255; }); break;
+    case "event": c = over(get("event"), comp.event, (v, p, k) => { if (v > 127) { p[k] = 91; p[k + 1] = 200; p[k + 2] = 245; p[k + 3] = 200; } }); break;
+    case "event-pre": c = canvasN(n); c.getContext("2d").drawImage(get(2024), 0, 0, n, n); break;
+  }
+  cache.set(key, c); return c;
+}
+function view() { const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
+function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
+function draw() {
+  if (!ctx || comp.id !== state.loc || !comp.dem) return;
+  const r = R[state.loc]; clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
+  $("stage").classList.toggle("zoomed", state.zoom > 1);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
+  const A = composite(layer, state.yi); let left = "", right = "";
+  if (state.cmp && (layer === "rgb" || layer === "ndvi" || layer === "event")) {
+    const B = layer === "event" ? composite("event-pre", 0) : composite(layer, 0);
+    ctx.drawImage(B, ox, oy, n * s, n * s);
+    const sx = size * state.split; ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, size - sx, size); ctx.clip(); ctx.drawImage(A, ox, oy, n * s, n * s); ctx.restore();
+    ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, size); ctx.beginPath(); ctx.arc(sx, size / 2, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
+    left = layer === "event" ? "05.07.2024" : String(r.years[0].year); right = layer === "event" ? "18.09.2024" : String(r.years[state.yi].year);
+  } else ctx.drawImage(A, ox, oy, n * s, n * s);
+  const px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, rad = 50 * s;
+  ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  ctx.font = "500 10.5px 'IBM Plex Mono', monospace"; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText("500 m", px + rad * 0.72 + 4, py - rad * 0.72);
+  ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fillStyle = "rgba(36,64,214,.35)"; ctx.fill();
+  ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = "#2440D6"; ctx.stroke();
+  if (layer === "change") r.patches.forEach((p, i) => { const x = ox + p.x * n * s, y = oy + p.y * n * s;
+    ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fillStyle = "#FF4D3D"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "600 10.5px 'IBM Plex Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5); });
+  if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
+  const L = layerDef(layer);
+  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? "18.09.2024" : t("ly." + layer));
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : `${r.tile} · 10 m/px`;
+  const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
+  $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
+  document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
+  if (layer === "rgb") renderLegend("rgb");
+}
+function toData(e) { const b = cv.getBoundingClientRect(), sx = e.clientX - b.left, sy = e.clientY - b.top, { s, ox, oy, n } = view(); return { sx, sy, x: (sx - ox) / s, y: (sy - oy) / s, n }; }
+function bindMap() {
+  $("layers").addEventListener("click", e => { const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); setLayer(b.dataset.layer); } });
+  $("year").addEventListener("input", e => { stopPlay(); state.yi = +e.target.value; draw(); updateReadout(hover); });
+  $("cmp").addEventListener("change", e => { state.cmp = e.target.checked; state.split = 0.5; draw(); });
+  $("play").addEventListener("click", () => playing ? stopPlay() : startPlay());
+  const zoomAt = (f, sx = size / 2, sy = size / 2) => { const { s, ox, oy } = view(), dx = (sx - ox) / s, dy = (sy - oy) / s;
+    state.zoom = Math.max(1, Math.min(6, state.zoom * f)); const s2 = size / R[state.loc].px * state.zoom;
+    state.cx = dx - (sx - size / 2) / s2; state.cy = dy - (sy - size / 2) / s2; draw(); };
+  $("z-in").onclick = () => zoomAt(1.6); $("z-out").onclick = () => zoomAt(1 / 1.6); $("z-0").onclick = () => { state.zoom = 1; draw(); };
+  cv.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const b = cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
+  cv.addEventListener("dblclick", e => { const b = cv.getBoundingClientRect(); zoomAt(2, e.clientX - b.left, e.clientY - b.top); });
+  let drag = null;
+  cv.addEventListener("pointerdown", e => { const d = toData(e);
+    if (state.cmp && Math.abs(d.sx - size * state.split) < 22) drag = { split: true };
+    else if (state.zoom > 1) drag = { x: e.clientX, y: e.clientY, cx: state.cx, cy: state.cy };
+    else if (state.cmp) { drag = { split: true }; state.split = d.sx / size; draw(); }
+    if (drag) { cv.setPointerCapture(e.pointerId); $("stage").classList.add("dragging"); } });
+  cv.addEventListener("pointermove", e => { const d = toData(e);
+    if (drag && drag.split) state.split = Math.max(0.02, Math.min(0.98, d.sx / size));
+    else if (drag) { const s = size / R[state.loc].px * state.zoom; state.cx = drag.cx - (e.clientX - drag.x) / s; state.cy = drag.cy - (e.clientY - drag.y) / s; }
+    hover = e.pointerType === "mouse" || !drag ? d : null; draw(); updateReadout(d); });
+  const end = () => { drag = null; $("stage").classList.remove("dragging"); };
+  cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+  cv.addEventListener("pointerleave", () => { hover = null; draw(); updateReadout(null); });
+}
+const PLAY = '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg>', PAUSE = '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2" y="1.5" width="3" height="9" fill="currentColor"/><rect x="7" y="1.5" width="3" height="9" fill="currentColor"/></svg>';
+function startPlay() { if ($("year").disabled) return; const r = R[state.loc]; if (state.yi >= r.years.length - 1) state.yi = 0; draw();
+  $("play").innerHTML = PAUSE; $("play").setAttribute("aria-label", t("demo.pause"));
+  playing = setInterval(() => { if (state.yi >= r.years.length - 1) return stopPlay(); state.yi++; $("year").value = state.yi; draw(); }, 900); }
+function stopPlay() { if (playing) clearInterval(playing); playing = null; $("play").innerHTML = PLAY; $("play").setAttribute("aria-label", t("demo.play")); }
+function updateReadout(d) {
+  const r = R[state.loc], n = r.px; if (!r) return;
+  let x = Math.round(r.pin[0] * n), y = Math.round(r.pin[1] * n), lab = t("ro.point");
+  if (d && d.x >= 0 && d.y >= 0 && d.x < n && d.y < n) { x = Math.floor(d.x); y = Math.floor(d.y); lab = t("ro.cursor"); }
+  const i = y * n + x, lat = r.lat - (y - n / 2) * 10 / 111320, lon = r.lon + (x - n / 2) * 10 / (111320 * Math.cos(r.lat * Math.PI / 180));
+  const nd = ARRV[`data/${r.id}/ndvi_${r.years[state.yi].year}.png`];
+  const cells = [
+    [lab, `${lat.toFixed(5)}°N ${lon.toFixed(5)}°E`],
+    [t("ro.elev"), comp.dem ? `${fmt0(r.dem.min + comp.dem[i] / 255 * (r.dem.max - r.dem.min))} ${t("ro.asl")}` : "—"],
+    [`NDVI ${r.years[state.yi].year}`, nd ? fmt(nd[i] / 127.5 - 1, 2) : "—"],
+    [t("ro.cover"), comp.landcover && WCC[comp.landcover[i]] ? wcName(comp.landcover[i]) : "—"],
+    [t("ro.water"), comp.water ? `${comp.water[i]}${t("ro.time")}` : "—"],
+    [t("ro.heat"), comp.heat ? `${fmt0(comp.heat[i] / 2.55)}/100` : "—"],
+  ];
+  $("readout").innerHTML = cells.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("");
+}
+
+// ---------- raport ----------
+function renderReport(r) {
+  const v = r.scores.total, C = 2 * Math.PI * 58;
+  $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr;
+  $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>MGRS ${esc(r.tile)} · EPSG:${r.epsg} · ${fmt0(r.metrics.n_scenes)} ${t("demo.scenes")}`;
+  $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
+  $("ring").innerHTML = `<svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true"><circle cx="66" cy="66" r="58" fill="none" stroke="var(--sunk)" stroke-width="9"/><circle cx="66" cy="66" r="58" fill="none" stroke="${gradeColor(v)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}"/></svg><div class="v"><b class="num">${v}</b><span>${t("score.label")}</span></div>`;
+  $("grade").textContent = grade(v); $("grade").style.color = gradeColor(v);
+  $("grade-note").textContent = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event ? "score.noteEvent" : "score.noteBad")}`;
+  $("alert-slot").innerHTML = r.event ? `<div class="alert"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t("alert.title"))}</b>${esc(t("alert.body", { ha: fmt(r.event.ha) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
+  const se = $("see-event"); if (se) se.onclick = () => { setLayer("event"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+  $("cats").innerHTML = catsFor(r).map(c => { const [cl, lb] = lvl(c.s), label = c.inv ? t({ good: "lvl.good", warn: "lvl.avg", bad: "lvl.poor" }[cl]) : lb;
+    return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("") +
+    `<div class="cat locked"><span class="nm">${esc(t("cat.insar"))}</span><span class="pill soon">${esc(t("cat.inMvp"))}</span></div><div class="cat locked"><span class="nm">${esc(t("cat.air"))}</span><span class="pill soon">${esc(t("cat.v11"))}</span></div>`;
+  $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
+  $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r);
+  $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
+}
+function renderNdviChart(r) {
+  const el = $("ch-ndvi"), W = 720, H = 260, m = { l: 34, r: 12, t: 12, b: 26 };
+  const t0 = Date.parse(`${r.years[0].year}-01-01`), t1 = Date.parse(`${r.last + 1}-01-01`);
+  const X = v => m.l + (v - t0) / (t1 - t0) * (W - m.l - m.r), Y = v => m.t + (1 - v / 0.9) * (H - m.t - m.b);
+  const pts = r.series.map(p => ({ ...p, t: Date.parse(p.d) })).filter(p => p.t >= t0);
+  const byY = {}; pts.forEach(p => { const mo = +p.d.slice(5, 7); if (mo >= 6 && mo <= 8) (byY[p.d.slice(0, 4)] = byY[p.d.slice(0, 4)] || []).push(p.near); });
+  const sm = Object.entries(byY).map(([y, a]) => { a.sort((p, q) => p - q); return { t: Date.parse(`${y}-07-15`), v: a[Math.floor(a.length / 2)] }; });
+  let g = "";
+  for (const v of [0, 0.3, 0.6, 0.9]) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${fmt(v, 1)}</text>`;
+  for (let y = r.years[0].year; y <= r.last; y++) g += `<text x="${X(Date.parse(y + "-07-01"))}" y="${H - 6}" text-anchor="middle">${y}</text>` + (y > r.years[0].year ? `<line x1="${X(Date.parse(y + "-01-01"))}" x2="${X(Date.parse(y + "-01-01"))}" y1="${m.t}" y2="${H - m.b}" stroke="var(--line)" stroke-dasharray="2 4"/>` : "");
+  g += pts.map(p => `<circle cx="${X(p.t).toFixed(1)}" cy="${Y(Math.max(0, p.near)).toFixed(1)}" r="3.2" fill="var(--series-2)" opacity=".85"/>`).join("");
+  g += `<path d="${sm.map((p, i) => (i ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p.v).toFixed(1)).join(" ")}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/>`;
+  g += sm.map((p, i) => `<circle cx="${X(p.t)}" cy="${Y(p.v)}" r="${i === sm.length - 1 ? 5 : 3.5}" fill="var(--series-1)" stroke="var(--surface)" stroke-width="2"/>`).join("");
+  const last = sm[sm.length - 1]; if (last) g += `<text x="${X(last.t) - 8}" y="${Y(last.v) - 10}" text-anchor="end" style="fill:var(--ink);font-weight:500">${fmt(last.v, 2)}</text>`;
+  g += `<line class="nd-x" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" stroke="var(--ink-3)" stroke-width="1" visibility="hidden"/><circle class="nd-c" r="6" fill="none" stroke="var(--ink)" stroke-width="2" visibility="hidden"/>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("ch.ndviAria"))}">${g}<rect class="nd-hit" x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent"/></svg><div class="tt" hidden></div>`;
+  const svg = el.querySelector("svg"), tt = el.querySelector(".tt"), hit = el.querySelector(".nd-hit"), xl = el.querySelector(".nd-x"), cc = el.querySelector(".nd-c");
+  hit.addEventListener("pointermove", e => { const b = svg.getBoundingClientRect(), k = W / b.width, mx = (e.clientX - b.left) * k;
+    let best = null, bd = 1e9; pts.forEach(p => { const d = Math.abs(X(p.t) - mx); if (d < bd) { bd = d; best = p; } }); if (!best) return;
+    const cx = X(best.t), cy = Y(Math.max(0, best.near));
+    xl.setAttribute("x1", cx); xl.setAttribute("x2", cx); xl.setAttribute("visibility", "visible"); cc.setAttribute("cx", cx); cc.setAttribute("cy", cy); cc.setAttribute("visibility", "visible");
+    tt.hidden = false; tt.style.left = (cx / k) + "px"; tt.style.top = (cy / k) + "px";
+    tt.innerHTML = `${dateFmt(best.d)} · NDVI <b>${fmt(best.near, 2)}</b><small>${esc(best.scene)}</small>`; });
+  hit.addEventListener("pointerleave", () => { tt.hidden = true; xl.setAttribute("visibility", "hidden"); cc.setAttribute("visibility", "hidden"); });
+}
+function renderLost(r) {
+  const el = $("ch-lost"), W = 420, H = 230, m = { l: 34, r: 8, t: 22, b: 26 }, d = r.sealed, max = Math.max(10, ...d.map(x => x.lost)) * 1.12;
+  const bw = (W - m.l - m.r) / d.length, Y = v => m.t + (1 - v / max) * (H - m.t - m.b), step = max > 60 ? 20 : max > 25 ? 10 : 5; let g = "";
+  for (let v = 0; v <= max; v += step) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${v}</text>`;
+  d.forEach((x, i) => { const bx = m.l + i * bw + bw * 0.18, w = bw * 0.64, h = Math.max(0, Y(0) - Y(x.lost)), last = i === d.length - 1, rr = Math.min(4, h / 2, w / 2);
+    if (h > 0) g += `<path d="M${bx} ${Y(0)} V${Y(x.lost) + rr} Q${bx} ${Y(x.lost)} ${bx + rr} ${Y(x.lost)} H${bx + w - rr} Q${bx + w} ${Y(x.lost)} ${bx + w} ${Y(x.lost) + rr} V${Y(0)} Z" fill="var(--series-1)" opacity="${last ? 1 : 0.55}"/>`;
+    g += `<text x="${bx + w / 2}" y="${H - 7}" text-anchor="middle">’${String(x.year).slice(2)}</text>`;
+    if (last) g += `<text x="${bx + w / 2}" y="${Y(x.lost) - 7}" text-anchor="middle" style="fill:var(--ink);font-weight:500">${fmt(x.lost, 0)} ha</text>`;
+    g += `<rect x="${m.l + i * bw}" y="${m.t}" width="${bw}" height="${H - m.t - m.b}" fill="transparent" data-i="${i}"/>`; });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("ch.lostAria"))}">${g}</svg><div class="tt" hidden></div>`;
+  const svg = el.querySelector("svg"), tt = el.querySelector(".tt");
+  svg.querySelectorAll("rect[data-i]").forEach(rc => { rc.addEventListener("pointerenter", () => { const x = d[+rc.dataset.i], k = W / svg.getBoundingClientRect().width;
+    tt.hidden = false; tt.style.left = ((m.l + (+rc.dataset.i + 0.5) * bw) / k) + "px"; tt.style.top = (Y(x.lost) / k) + "px";
+    tt.innerHTML = `${t("ch.lostTip", { y: x.year, v: fmt(x.lost, 1) })}<small>${esc(t("ch.lostTip2", { g: fmt(x.green, 1) }))}</small>`; });
+    rc.addEventListener("pointerleave", () => tt.hidden = true); });
+  $("lost-title").textContent = t("ch.lostTitle", { y: r.first });
+  const L = d[d.length - 1];
+  $("lost-note").textContent = t("ch.lostNote", { y0: r.first, y: L.year, v: fmt(L.lost, 1), f: fmt0(L.lost / 0.714) });
+}
+function renderLC(r) {
+  const e = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi);
+  const bar = k => e.filter(v => v[k] > 0.4).map(v => `<i style="width:${v[k]}%;background:${WCC[v.code]}" title="${esc(wcName(v.code))} ${fmt(v[k])}%"></i>`).join("");
+  $("lc-bars").innerHTML = `<div class="lc-bar"><div class="lb"><span>${esc(t("lc.r500"))}</span></div><div class="lc-track">${bar("near")}</div></div><div class="lc-bar"><div class="lb"><span>${esc(t("lc.aoi"))}</span></div><div class="lc-track">${bar("aoi")}</div></div>`;
+  $("lc-table").innerHTML = `<tr><th>${esc(t("lc.class"))}</th><th>500 m</th><th>4 × 4 km</th></tr>` + e.map(v => `<tr><td><span class="sw" style="background:${WCC[v.code]}"></span>${esc(wcName(v.code))}</td><td class="r">${fmt(v.near)}%</td><td class="r">${fmt(v.aoi)}%</td></tr>`).join("");
+}
+function dirTo(r, p) {
+  const dx = (p.x - r.pin[0]) * 4000, dy = (r.pin[1] - p.y) * 4000, d = Math.hypot(dx, dy), a = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+  const dist = d < 1000 ? fmt0(Math.round(d / 10) * 10) + " m" : fmt(d / 1000, 1) + " km";
+  return `${dist} ${t("dir." + ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(a / 45) % 8])}`;
+}
+function renderPatches(r) {
+  $("chg-span").textContent = `${r.first} → ${r.last}`;
+  $("patches").innerHTML = r.patches.length ? r.patches.slice(0, 6).map((p, i) => `<div class="patch"><span class="i">${i + 1}</span><span>${esc(t("chg.item", { ha: fmt(p.ha) }))}<small>${esc(t("chg.from", { d: dirTo(r, p) }))}</small></span><a href="#" data-p="${i}" style="font-size:13px">${esc(t("chg.show"))}</a></div>`).join("") + `<p style="font-size:13px;color:var(--ink-2);margin-top:12px">${esc(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) }))}</p>` : `<p style="color:var(--ink-2)">${esc(t("chg.none"))}</p>`;
+  $("patches").querySelectorAll("[data-p]").forEach(a => a.onclick = e => { e.preventDefault(); const p = r.patches[+a.dataset.p];
+    state.zoom = 2.6; state.cx = p.x * r.px; state.cy = p.y * r.px; setLayer("change"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
+}
+function renderProv(r) {
+  $("prov").innerHTML = `<div><b>${esc(t("prov.scenes"))}</b><ul class="mono" style="font-size:11.5px">${r.years.map(y => `<li>${y.year}: ${esc(y.scene)} <span style="color:var(--ink-3)">${esc(t("prov.median", { n: y.n - 1 }))}</span></li>`).join("")}${r.event ? `<li>${esc(t("prov.event"))}: ${esc(r.event.scene)} vs ${esc(r.event.pre)}</li>` : ""}</ul></div>
+  <div><b>${esc(t("prov.other"))}</b><ul><li>ESA WorldCover 10 m v200 (2021), CC BY 4.0</li><li>Copernicus DEM GLO-30 (DSM, 30 m)</li><li>JRC Global Surface Water v1.4, 1984–2021</li><li>${esc(t("prov.series", { n: fmt0(r.metrics.n_scenes) }))}</li></ul>
+  <p style="margin-top:10px">${t("prov.limits")}</p></div>`;
+}
+
+// ---------- wyszukiwarka ----------
+function bindSearch() {
+  const q = $("q"), sg = $("sugg"); let hl = -1;
+  const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l");
+  const pin = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 15s5-4.6 5-8.5A5 5 0 0 0 3 6.5C3 10.4 8 15 8 15Z" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="6.5" r="1.8" fill="currentColor"/></svg>';
+  const show = () => { const v = norm(q.value.trim());
+    const hits = LOCS.filter(id => !v || norm(locName(id) + " " + R[id].name + " " + R[id].addr).includes(v));
+    let h = hits.map((id, i) => `<button type="button" data-loc="${id}" class="${i === hl ? "hl" : ""}">${pin}<span>${esc(locName(id))}<small>${esc(R[id].addr)}</small></span></button>`).join("");
+    if (v && !hits.length) h = `<div class="note">${esc(t("search.none", { q: q.value.trim() }))}</div>` + LOCS.map(id => `<button type="button" data-loc="${id}"><span>${esc(locName(id))}<small>${esc(locKind(id))}</small></span></button>`).join("");
+    else if (v) h += `<div class="note">${esc(t("search.more"))}</div>`;
+    sg.innerHTML = h; sg.hidden = false; q.setAttribute("aria-expanded", "true"); };
+  const hide = () => { sg.hidden = true; q.setAttribute("aria-expanded", "false"); hl = -1; };
+  const go = id => { location.hash = id; q.value = ""; hide(); q.blur(); };
+  q.addEventListener("focus", show); q.addEventListener("input", () => { hl = -1; show(); });
+  q.addEventListener("keydown", e => { const b = [...sg.querySelectorAll("button")];
+    if (e.key === "ArrowDown") { hl = Math.min(b.length - 1, hl + 1); show(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { hl = Math.max(0, hl - 1); show(); e.preventDefault(); }
+    else if (e.key === "Enter") { const x = b[hl >= 0 ? hl : 0]; if (x) go(x.dataset.loc); }
+    else if (e.key === "Escape") { hide(); q.blur(); } });
+  sg.addEventListener("pointerdown", e => { const b = e.target.closest("[data-loc]"); if (b) { e.preventDefault(); go(b.dataset.loc); } });
+  q.addEventListener("blur", () => setTimeout(hide, 120));
+}
+
+// ---------- asystent AI (tylko w środowisku Claude) ----------
+let sample = null, askAbort = null;
+function bindAskChips() { $("ask-chips").innerHTML = ["ask.q1", "ask.q2", "ask.q3", "ask.q4"].map(k => `<button type="button" class="chip">${esc(t(k))}</button>`).join(""); }
+function bindAsk() {
+  bindAskChips();
+  $("ask-chips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (b) { $("ask-q").value = b.textContent; ask(b.textContent); } });
+  $("ask-form").addEventListener("submit", e => { e.preventDefault(); const v = $("ask-q").value.trim(); if (v) ask(v); });
+  if (window.claude && window.claude.use) window.claude.use("sample").then(s => { if (s) { sample = s; $("ask").hidden = false; } }).catch(() => {});
+}
+async function ask(question) {
+  if (!sample) return; const r = R[state.loc], a = $("answer");
+  if (askAbort) askAbort.abort(); askAbort = new AbortController();
+  const facts = { location: locName(r.id), type: locKind(r.id), scores_0_100: r.scores, metrics: r.metrics, elevation_m: r.dem, flood_2024: r.event, land_cover_pct: r.landcover, greenery_lost_ha_by_year: r.sealed, years: `${r.first}-${r.last}` };
+  const prompt = `You are the assistant of Landsight, a product that rates property locations from satellite data. ${t("ask.lang")} Be factual and friendly, 3-6 sentences, no headings, bullet lists of at most 4 points. Use ONLY the data below; if something cannot be inferred from it (schools, prices, transport), say so plainly and suggest where to check it. Never invent numbers. Notes: scores 0-100, higher is better; hand = ground height above the nearest water in m (approximated from a DSM); green500 = % active vegetation within 500 m; heat = heat island index 0-1; change_1k = % of land changed within 1 km; loss_ha = ha of greenery lost in the 4x4 km area; water_dist 5000 means no permanent water nearby; slope in degrees.\n\nDATA:\n${JSON.stringify(facts)}\n\nQUESTION: ${question}`;
+  a.classList.remove("muted"); a.textContent = t("ask.wait"); $("ask-btn").disabled = true;
+  try { const res = await sample(prompt, { signal: askAbort.signal, modelTier: "default", onText: ({ text }) => { a.textContent = text; } }); a.textContent = res.text; }
+  catch (err) {
+    if (err && err.code === "not_granted") $("ask").hidden = true;
+    else if (err && err.name !== "AbortError") { a.textContent = t(err && err.code === "rate_limited" ? "ask.rate" : "ask.err"); a.classList.add("muted"); }
+  } finally { $("ask-btn").disabled = false; }
+}
+
+// ---------- start ----------
+applyStatic();
+Promise.all([loadReports(), loadContent()]).then(() => { renderLocCards(); route(); })
+  .catch(() => { const el = $("v-start"); el.innerHTML = `<p class="wrap" style="padding-block:40px;color:var(--ink-2)">${esc(t("load.error"))}</p>`; route(); });
+})();

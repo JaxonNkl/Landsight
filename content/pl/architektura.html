@@ -1,0 +1,148 @@
+<div class="wrap doc-hero">
+    <div class="eyebrow">Dokument techniczny · wersja 0.3 · grudzień 2026</div>
+    <h1 style="margin-top:12px">Architektura systemu Landsight</h1>
+    <p>Jak z petabajtów otwartych danych satelitarnych zrobić raport dla jednego adresu w mniej niż minutę, za kilkadziesiąt groszy kosztu obliczeń. Prototyp wykorzystuje już pierwsze cztery źródła i ten sam sposób odczytu danych co docelowy system.</p>
+    <div class="toc">
+      <a class="chip" href="#arch-flow" data-scroll>Schemat</a><a class="chip" href="#arch-req" data-scroll>Ścieżka żądania</a><a class="chip" href="#arch-data" data-scroll>Źródła danych</a><a class="chip" href="#arch-method" data-scroll>Metodyka</a><a class="chip" href="#arch-stack" data-scroll>Stos</a><a class="chip" href="#arch-cost" data-scroll>Koszty</a>
+    </div>
+  </div>
+
+  <section class="wrap" id="arch-flow">
+    <h2 class="sub">Schemat wysokiego poziomu</h2>
+    <div class="panel" style="padding:22px 8px">
+      <div class="flow">
+        <div class="flow-col"><h4>Źródła <span class="arr">→</span></h4>
+          <div class="node"><b>Copernicus</b><small>Sentinel-1/2/3/5P · EGMS · DEM</small></div>
+          <div class="node"><b>NASA / USGS</b><small>Landsat 8/9 · VIIRS · FIRMS</small></div>
+          <div class="node"><b>Warstwy globalne</b><small>WorldCover · JRC GSW</small></div>
+          <div class="node"><b>Rejestry PL</b><small>ULDK · BDOT10k · ISOK</small></div>
+        </div>
+        <div class="flow-col"><h4>Ingest i katalog <span class="arr">→</span></h4>
+          <div class="node key"><b>Katalog STAC</b><small>pgSTAC · indeks scen, chmur, kafli MGRS</small></div>
+          <div class="node"><b>Harvester</b><small>cron co 6 h · nowe sceny z AWS/CDSE</small></div>
+          <div class="node"><b>Geokoder</b><small>adres → działka → AOI</small></div>
+        </div>
+        <div class="flow-col"><h4>Przetwarzanie <span class="arr">→</span></h4>
+          <div class="node key"><b>Silnik wskaźników</b><small>Python · xarray · odc-stac · Dask</small></div>
+          <div class="node"><b>Kolejka zadań</b><small>Redis + arq · priorytety</small></div>
+          <div class="node"><b>Modele ML</b><small>Prithvi / Clay · detekcja zmian, SAR flood</small></div>
+          <div class="node"><b>Pre-compute PL</b><small>chunki 5 km · wyspa ciepła, woda</small></div>
+        </div>
+        <div class="flow-col"><h4>Dane i API <span class="arr">→</span></h4>
+          <div class="node"><b>Magazyn rastrów</b><small>COG / Zarr na S3 (Cloudflare R2)</small></div>
+          <div class="node"><b>PostGIS</b><small>raporty, AOI, użytkownicy</small></div>
+          <div class="node key"><b>API raportów</b><small>FastAPI · REST + webhooks</small></div>
+          <div class="node"><b>Serwer kafli</b><small>TiTiler · dynamiczne kolory</small></div>
+          <div class="node"><b>Warstwa AI</b><small>Claude · podsumowania, Q&amp;A</small></div>
+        </div>
+        <div class="flow-col"><h4>Produkty</h4>
+          <div class="node key"><b>Aplikacja web</b><small>Next.js · MapLibre GL · deck.gl</small></div>
+          <div class="node"><b>Raport PDF</b><small>Typst · podpis i hash danych</small></div>
+          <div class="node"><b>API B2B</b><small>banki, ubezpieczyciele, portale</small></div>
+          <div class="node"><b>Alerty</b><small>monitoring adresu · e-mail / push</small></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="arch-req">
+    <h2 class="sub">Ścieżka jednego żądania</h2>
+    <div class="cols2">
+      <ol class="seq" style="padding:0;margin:0">
+        <li data-n="1"><b>Geokodowanie</b><span>Adres lub TERYT działki trafia do ULDK. Dostajemy geometrię działki i środek obszaru analizy.</span> <span class="mono">~300 ms</span></li>
+        <li data-n="2"><b>Sprawdzenie cache</b><span>Jeśli chunk 5 × 5 km ma świeże wyniki (&lt; 7 dni), raport składamy od razu z gotowych rastrów.</span> <span class="mono">~80% trafień po 6 mies.</span></li>
+        <li data-n="3"><b>Zapytanie STAC</b><span>Wybieramy sceny z lat 2017–teraz z zachmurzeniem kafla &lt; 60%, potem dokładną maskę chmur SCL dla samego obszaru.</span> <span class="mono">~2 s</span></li>
+        <li data-n="4"><b>Odczyt fragmentów COG</b><span>HTTP range requests pobierają tylko piksele obszaru (≈ 0,3 MB na pasmo zamiast 200 MB sceny).</span> <span class="mono">~25 s, 16 wątków</span></li>
+        <li data-n="5"><b>Wskaźniki i oceny</b><span>NDVI, MNDWI, HAND, wyspa ciepła, detekcja zmian, nachylenie. Wynik 0–100 z wagami kalibrowanymi na danych ISOK i historii szkód.</span> <span class="mono">~4 s</span></li>
+        <li data-n="6"><b>Podsumowanie AI</b><span>Model językowy dostaje wyłącznie liczby z raportu i zwraca opis po polsku z odnośnikami do warstw.</span> <span class="mono">~3 s</span></li>
+        <li data-n="7" style="padding-bottom:0"><b>Raport i PDF</b><span>Zapis w PostGIS, kafle przez TiTiler, PDF z hashem użytych scen, dzięki czemu raport da się odtworzyć.</span> <span class="mono">~2 s</span></li>
+      </ol>
+      <div class="card">
+        <h3>Zasady projektowe</h3>
+        <ul>
+          <li><b>Pobieraj piksele, nie pliki.</b> Cloud-Optimized GeoTIFF i STAC pozwalają czytać fragmenty scen prosto z publicznych bucketów, bez kopiowania archiwum.</li>
+          <li><b>Odtwarzalność.</b> Każda liczba ma identyfikator sceny źródłowej i wersję algorytmu. Raport z 2026 r. da się przeliczyć identycznie w 2030.</li>
+          <li><b>Wiele czujników, jedna odpowiedź.</b> Chmury zasłaniają Polskę przez ~65% dni, więc radar Sentinel-1 uzupełnia luki optyki w analizie powodzi.</li>
+          <li><b>Wyjaśnialność zamiast czarnej skrzynki.</b> Ocena 0–100 rozkłada się na składowe z warstwą mapy dla każdej z nich.</li>
+          <li><b>Pre-compute tam, gdzie popyt.</b> Największe miasta liczymy z góry co tydzień, resztę kraju na żądanie.</li>
+        </ul>
+        <div class="formula">AOI 4×4 km · 160 000 px · ~150 scen · ~2 pasma = ~48 M odczytów pikseli / raport</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="arch-data">
+    <h2 class="sub">Źródła danych</h2>
+    <div class="tbl-wrap"><table class="t">
+      <thead><tr><th>Źródło</th><th>Co mierzy</th><th>Rozdzielczość</th><th>Rewizyta</th><th>Licencja</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td><b>Sentinel-2 L2A</b></td><td>Odbicie w 13 pasmach: zieleń, woda, zabudowa, zmiany</td><td class="m">10–20 m</td><td class="m">2–5 dni</td><td>Copernicus, wolna</td><td><span class="tag live">w prototypie</span></td></tr>
+        <tr><td><b>ESA WorldCover</b></td><td>Klasy pokrycia terenu (11 klas)</td><td class="m">10 m</td><td class="m">2020, 2021</td><td>CC BY 4.0</td><td><span class="tag live">w prototypie</span></td></tr>
+        <tr><td><b>Copernicus DEM GLO-30</b></td><td>Wysokość, nachylenie, HAND</td><td class="m">30 m</td><td class="m">statyczny</td><td>Copernicus DEM</td><td><span class="tag live">w prototypie</span></td></tr>
+        <tr><td><b>JRC Global Surface Water</b></td><td>Częstość występowania wody 1984–2021</td><td class="m">30 m</td><td class="m">roczna</td><td>Wolna, z atrybucją</td><td><span class="tag live">w prototypie</span></td></tr>
+        <tr><td><b>Sentinel-1 GRD</b></td><td>Radar: woda pod chmurami i w nocy</td><td class="m">10 m</td><td class="m">6–12 dni</td><td>Copernicus, wolna</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>Landsat 8/9 TIRS</b></td><td>Temperatura powierzchni (LST)</td><td class="m">100 m → 30 m</td><td class="m">8 dni</td><td>Domena publiczna</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>EGMS (InSAR)</b></td><td>Osiadanie i ruchy gruntu, mm/rok</td><td class="m">punkty ~20 m</td><td class="m">roczna</td><td>Copernicus, wolna</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>ISOK (Wody Polskie)</b></td><td>Oficjalne mapy zagrożenia powodziowego Q1%, Q10%</td><td class="m">wektor</td><td class="m">cykl 6 lat</td><td>Dane publiczne</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>ULDK / BDOT10k</b></td><td>Granice działek, budynki, sieć wodna</td><td class="m">wektor</td><td class="m">bieżąca</td><td>Dane publiczne</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>Sentinel-5P TROPOMI</b></td><td>NO₂, aerozole, CO, CH₄</td><td class="m">5,5 × 3,5 km</td><td class="m">codziennie</td><td>Copernicus, wolna</td><td><span class="tag">v1.1</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="wrap" id="arch-method">
+    <h2 class="sub">Metodyka wskaźników</h2>
+    <div class="cols3">
+      <div class="card"><h3>Zieleń</h3><p>Indeks NDVI z każdej sceny po masce chmur SCL (akceptujemy tylko sceny z ≥ 97% czystych pikseli w obszarze). Kompozycja letnia to mediana z czerwca–sierpnia.</p><div class="formula">NDVI = (B08 − B04) / (B08 + B04)</div></div>
+      <div class="card"><h3>Woda i powódź</h3><p>MNDWI wykrywa wodę także mętną, z mułem. Zalew to piksele wodne po zdarzeniu, które przed nim były lądem i nie należą do stałych wód JRC.</p><div class="formula">MNDWI = (B03 − B11) / (B03 + B11) &gt; 0,05</div></div>
+      <div class="card"><h3>Wysokość nad rzeką</h3><p>HAND (Height Above Nearest Drainage): różnica wysokości terenu i lustra najbliższej stałej wody. Poniżej 3 m to strefa realnego zagrożenia.</p><div class="formula">HAND = DEM(p) − DEM(najbliższa woda)</div></div>
+      <div class="card"><h3>Zmiany w okolicy</h3><p>Spadek letniej mediany NDVI o więcej niż 0,22 tam, gdzie wcześniej była roślinność (&gt; 0,45). Szum usuwa otwarcie morfologiczne; zgłaszamy płaty ≥ 0,4 ha.</p><div class="formula">ΔNDVI = NDVI(rok) − NDVI(rok bazowy) &lt; −0,22</div></div>
+      <div class="card"><h3>Wyspa ciepła</h3><p>W prototypie przybliżenie z udziału powierzchni uszczelnionych i braku zieleni w promieniu ~150 m. W MVP temperatura powierzchni z Landsat TIRS z najgorętszych dni lata.</p><div class="formula">H = 0,55 · uszczelnienie + 0,45 · zabudowa(250 m)</div></div>
+      <div class="card"><h3>Ocena 0–100</h3><p>Średnia ważona pięciu składowych. Wysokie ryzyko powodzi ogranicza ocenę łączną do 55, niezależnie od reszty.</p><div class="formula">32% woda · 20% upał · 20% zieleń · 16% teren · 12% zmiany</div></div>
+    </div>
+  </section>
+
+  <section class="wrap" id="arch-stack">
+    <h2 class="sub">Stos technologiczny</h2>
+    <div class="tbl-wrap"><table class="t">
+      <thead><tr><th>Warstwa</th><th>Technologia</th><th>Dlaczego</th></tr></thead>
+      <tbody>
+        <tr><td><b>Frontend</b></td><td><span class="tag">Next.js 15</span><span class="tag">MapLibre GL</span><span class="tag">deck.gl</span><span class="tag">Tailwind</span></td><td>SSR dla SEO stron lokalizacji, mapy wektorowe bez licencji Mapbox, warstwy rastrowe na GPU.</td></tr>
+        <tr><td><b>API</b></td><td><span class="tag">FastAPI</span><span class="tag">Pydantic</span><span class="tag">TiTiler</span></td><td>Ten sam język co silnik obliczeń, dynamiczne kafle z COG bez pre-renderingu.</td></tr>
+        <tr><td><b>Obliczenia</b></td><td><span class="tag">xarray</span><span class="tag">odc-stac</span><span class="tag">rasterio</span><span class="tag">Dask</span><span class="tag">scipy</span></td><td>Standard branży EO: leniwe ładowanie stosów scen, skalowanie z laptopa na klaster.</td></tr>
+        <tr><td><b>ML</b></td><td><span class="tag">PyTorch</span><span class="tag">TorchGeo</span><span class="tag">Prithvi-EO-2.0</span></td><td>Modele fundamentowe NASA/IBM dostrajane na polskich danych (powodzie 2024, BDOT10k).</td></tr>
+        <tr><td><b>Dane</b></td><td><span class="tag">PostgreSQL 17 + PostGIS</span><span class="tag">pgSTAC</span><span class="tag">Redis</span><span class="tag">R2 / S3</span></td><td>Jedna baza dla katalogu i raportów; R2 bez opłat za transfer kafli.</td></tr>
+        <tr><td><b>Infrastruktura</b></td><td><span class="tag">Hetzner + AWS eu-central-1</span><span class="tag">Kubernetes (k3s)</span><span class="tag">Terraform</span></td><td>Tani CPU do obliczeń, region AWS blisko danych Sentinel w AWS Open Data.</td></tr>
+        <tr><td><b>Płatności i konta</b></td><td><span class="tag">Stripe</span><span class="tag">Przelewy24 / BLIK</span><span class="tag">Clerk</span></td><td>BLIK to w Polsce warunek konwersji przy płatności jednorazowej.</td></tr>
+        <tr><td><b>Obserwowalność</b></td><td><span class="tag">OpenTelemetry</span><span class="tag">Grafana</span><span class="tag">Sentry</span></td><td>Czas raportu i koszt na raport jako główne metryki operacyjne.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="wrap" id="arch-cost">
+    <h2 class="sub">Szacunek kosztów (MVP, 3 000 raportów miesięcznie)</h2>
+    <div class="cols2">
+      <div class="tbl-wrap"><table class="t" style="min-width:0">
+        <thead><tr><th>Pozycja</th><th style="text-align:right">zł / mies.</th></tr></thead>
+        <tbody>
+          <tr><td>Workery obliczeniowe (4 × 16 vCPU, Hetzner)</td><td class="m r">1 100</td></tr>
+          <tr><td>API, frontend, baza (zarządzana)</td><td class="m r">650</td></tr>
+          <tr><td>Magazyn rastrów R2 (2 TB) + transfer</td><td class="m r">140</td></tr>
+          <tr><td>Model językowy (podsumowania i Q&amp;A)</td><td class="m r">400</td></tr>
+          <tr><td>Monitoring, e-mail, domeny</td><td class="m r">210</td></tr>
+          <tr><td><b>Razem</b></td><td class="m r"><b>2 500</b></td></tr>
+        </tbody>
+      </table></div>
+      <div class="card">
+        <h3>Ekonomia jednostkowa</h3>
+        <p>Dane satelitarne są darmowe. Płacimy tylko za obliczenia i przechowywanie wyników.</p>
+        <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:6px">
+          <div class="kpi"><b>~0,83 zł</b><span>koszt jednego raportu</span></div>
+          <div class="kpi"><b>39 zł</b><span>cena raportu pełnego</span></div>
+          <div class="kpi"><b>~94%</b><span>marża brutto po prowizji płatności</span></div>
+          <div class="kpi"><b>~65</b><span>raportów miesięcznie na pokrycie infrastruktury</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div style="height:64px"></div>
