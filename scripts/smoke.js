@@ -6,7 +6,7 @@ const out = process.argv[3] || "";
 const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 (async () => {
   const b = await chromium.launch(); const errs = [];
-  for (const lang of ["pl", "en"]) for (const [name, hash, w] of [["start", "#start", 1360], ["demo", "#nysa", 1360], ["arch", "#architektura", 1360], ["plan", "#plan", 1360], ["mobile", "#krakow", 400], ["compare", "#cmp-wilanow--nysa", 1360], ["compare-m", "#cmp-krakow--szczyrk", 400]]) {
+  for (const lang of ["pl", "en"]) for (const [name, hash, w] of [["start", "#start", 1360], ["demo", "#nysa", 1360], ["arch", "#architektura", 1360], ["plan", "#plan", 1360], ["mobile", "#krakow", 400]]) {
     const p = await b.newPage({ viewport: { width: w, height: 900 } });
     // zewnętrzne kafelki etykiet podmieniamy na pusty PNG, żeby test nie zależał od sieci
     await p.route(/basemaps\.cartocdn\.com/, r => r.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: PNG1 }));

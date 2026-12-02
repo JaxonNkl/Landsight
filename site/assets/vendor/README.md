@@ -5,3 +5,5 @@ Biblioteki dołączone do repozytorium (bez zależności od CDN), wersje z npm:
 | geotiff-2.1.3.js | geotiff@2.1.3 (`dist-browser/geotiff.js`) | MIT |
 | proj4-2.15.0.js | proj4@2.15.0 (`dist/proj4.js`) | MIT |
 | mgrs-2.1.0.js | mgrs@2.1.0 (`dist/mgrs.min.js`) | MIT |
+| jspdf-3.0.1.js | jspdf@3.0.1 (`dist/jspdf.umd.min.js`) | MIT |
+| fonts/Inter-*.ttf | @expo-google-fonts/inter@0.2.3 (Inter, Rasmus Andersson) | SIL OFL 1.1 |

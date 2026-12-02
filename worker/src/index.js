@@ -7,6 +7,7 @@
 //   GET  /api/reverse?lat=&lon=  nazwa miejsca dla raportu otwartego z linku
 //   GET  /api/proxy?u=<url>      odczyt fragmentów (Range) z archiwów bez CORS: ESA WorldCover, Copernicus DEM
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
+//   GET  /api/tiles/z/x/y.png    nazwy ulic (CARTO, dane OSM); wymaga sekretu CARTO_KEY, inaczej 404 i warstwa się ukrywa
 
 const UA = "Landsight/0.5 (open-source portfolio project; github.com/JaxonNkl/Landsight)";
 const PROXY_HOSTS = new Set(["esa-worldcover.s3.eu-central-1.amazonaws.com", "copernicus-dem-30m.s3.amazonaws.com"]);
@@ -30,7 +31,7 @@ async function geocode(q, lang) {
   return (await r.json()).map(x => ({ label: x.display_name, lat: +x.lat, lon: +x.lon, kind: x.type || "" }));
 }
 
-async function handleApi(req, url, ctx) {
+async function handleApi(req, url, ctx, env) {
   const p = url.pathname;
   if (p === "/api/health") return json({ ok: true, mode: "browser-engine" });
 
@@ -73,6 +74,18 @@ async function handleApi(req, url, ctx) {
     return new Response(r.body, { status: r.status, headers: out });
   }
 
+  // kafelki z nazwami ulic (CARTO): klucz w sekrecie CARTO_KEY, cache na brzegu Cloudflare 30 dni
+  let tm = p.match(/^\/api\/tiles\/(\d{1,2})\/(\d{1,6})\/(\d{1,6})\.png$/);
+  if (tm && req.method === "GET") {
+    if (!env.CARTO_KEY) return json({ error: "tiles_disabled" }, 404);
+    const [z, x, y] = tm.slice(1).map(Number);
+    if (z < 10 || z > 17 || x >= 2 ** z || y >= 2 ** z) return json({ error: "bad_request" }, 400);
+    const r = await fetch(`https://basemaps.cartocdn.com/rastertiles/dark_only_labels/${z}/${x}/${y}@2x.png?key=${encodeURIComponent(env.CARTO_KEY)}`,
+      { headers: { referer: url.origin + "/", "user-agent": UA }, cf: { cacheEverything: true, cacheTtl: 2592000 } });
+    if (!r.ok) return json({ error: "tiles_unavailable" }, 502);
+    return new Response(r.body, { headers: { "content-type": "image/png", "cache-control": "public, max-age=2592000" } });
+  }
+
   if (p === "/api/stac" && req.method === "POST") {
     const body = await req.text();
     if (body.length > 20000) return json({ error: "bad_request" }, 400);
@@ -87,7 +100,7 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/api/")) {
-      try { return await handleApi(req, url, ctx); }
+      try { return await handleApi(req, url, ctx, env); }
       catch (e) { console.error(e); return json({ error: "internal" }, 500); }
     }
     return env.ASSETS.fetch(req);

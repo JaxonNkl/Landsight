@@ -1,6 +1,7 @@
 name: Deploy Cloudflare
 # Push na main: strona + pośrednik API -> Cloudflare Worker (plan darmowy).
 # Wymagane sekrety repozytorium: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
+# Opcjonalnie: sekret CARTO_API_KEY (nazwy ulic na mapie), zmienna CUSTOM_DOMAIN (np. "landsight.pl").
 on:
   push:
     branches: [main]
@@ -24,9 +25,15 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CARTO_API_KEY: ${{ secrets.CARTO_API_KEY }}
+          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
         run: |
           python3 scripts/check_i18n.py
           LANDSIGHT_API=1 ./scripts/build_pages.sh
           cd worker
           npm ci --no-audit --no-fund
+          if [ -n "$CUSTOM_DOMAIN" ]; then
+            sed -i "s|^workers_dev = true|workers_dev = true\nroutes = [{ pattern = \"$CUSTOM_DOMAIN\", custom_domain = true }, { pattern = \"www.$CUSTOM_DOMAIN\", custom_domain = true }]|" wrangler.toml
+          fi
           npx wrangler deploy
+          if [ -n "$CARTO_API_KEY" ]; then printf '%s' "$CARTO_API_KEY" | npx wrangler secret put CARTO_KEY; fi
