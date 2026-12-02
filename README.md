@@ -1,6 +1,6 @@
 # Landsight
 
-**See the land before you sign.** Landsight zamienia otwarte dane satelitarne w czytelny raport ryzyk dla konkretnej nieruchomości: powódź, upał, zieleń, zmiany w okolicy i stabilność terenu, z oceną 0–100.
+**[▶ Zobacz demo na żywo](https://jaxonnkl.github.io/Landsight/)** · **See the land before you sign.** Landsight zamienia otwarte dane satelitarne w czytelny raport ryzyk dla konkretnej nieruchomości: powódź, upał, zieleń, zmiany w okolicy i stabilność terenu, z oceną 0–100.
 
 ![Landsight — strona produktu](docs/hero.jpg)
 
@@ -62,6 +62,8 @@ cd ../site && python3 -m http.server 8000
 ```
 
 Otwórz `http://localhost:8000/#demo`.
+
+Wersja na GitHub Pages (gałąź `gh-pages`) powstaje skryptem `./scripts/build_pages.sh`, który tworzy katalog `_site/`.
 
 ## Atrybucja
 
