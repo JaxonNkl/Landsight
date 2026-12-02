@@ -38,7 +38,11 @@
         <h1 id="d-name" style="margin-top:6px">—</h1>
         <div class="addr" id="d-addr"></div>
       </div>
-      <div class="mono" style="font-size:12px;color:var(--ink-3);text-align:right" id="d-meta"></div>
+      <div class="d-side">
+        <div class="mono" style="font-size:12px;color:var(--ink-3);text-align:right" id="d-meta"></div>
+        <button type="button" class="btn btn-ghost share" id="share" hidden data-i18n="dyn.share">Kopiuj link do raportu</button>
+        <span class="mono share-url" id="share-url" hidden></span>
+      </div>
     </div>
   </div>
 
@@ -49,6 +53,10 @@
         <div class="stage" id="stage">
           <canvas id="cv"></canvas>
           <div class="loading" id="loading" data-i18n="demo.loading">Wczytywanie scen…</div>
+          <div class="dyn" id="dyn" hidden role="status" aria-live="polite">
+            <b id="dyn-t"></b><span id="dyn-s"></span><div class="dyn-track"><i id="dyn-bar"></i></div>
+            <div class="dyn-actions" id="dyn-actions" hidden><button type="button" class="btn btn-primary" id="dyn-retry" data-i18n="err.retry">Spróbuj ponownie</button><button type="button" class="dyn-x" id="dyn-close" data-i18n-attr="aria-label:dyn.close">✕</button></div>
+          </div>
           <span class="ovl tl" id="ovl-tl"></span>
           <span class="ovl tr" id="ovl-tr"></span>
           <div class="scalebar" id="scalebar"><span id="sb-l">1 km</span><i id="sb-i" style="width:100px"></i></div>
@@ -132,5 +140,6 @@
   </div>
 </footer>
 
+<script src="assets/config.js"></script>
 <script src="assets/i18n.js"></script>
 <script src="assets/app.js"></script>

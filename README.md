@@ -43,6 +43,18 @@ scripts/                  build, wdrożenie, test tłumaczeń, test dymny
 
 Strona jest dwujęzyczna (PL / EN): przełącznik w nawigacji albo `?lang=en` w adresie, np. [wersja angielska](https://jaxonnkl.github.io/Landsight/?lang=en).
 
+## Raport dla dowolnego adresu (beta)
+
+Wersja z backendem liczy raport na żądanie dla każdego adresu lub numeru działki w Polsce, w ok. 30–40 s. Cały stos działa na darmowych planach:
+
+| Element | Gdzie | Katalog |
+|---|---|---|
+| Strona + API (limit dzienny, cache) | Cloudflare Workers + R2 | `worker/` |
+| Silnik obliczeń (FastAPI, kolejka) | Hugging Face Spaces (Docker) | `backend/` |
+| Geokodowanie | OpenStreetMap Nominatim, ULDK GUGiK | `backend/api.py` |
+
+Wdrożenie jest automatyczne (`.github/workflows/deploy.yml`) po dodaniu sekretów `HF_TOKEN`, `CLOUDFLARE_API_TOKEN` i `CLOUDFLARE_ACCOUNT_ID`.
+
 ## Dane i metodyka
 
 | Źródło | Użycie |
