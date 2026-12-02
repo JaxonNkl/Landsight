@@ -3,12 +3,42 @@
     <h1 style="margin-top:12px">Architektura systemu Landsight</h1>
     <p>Jak z petabajtów otwartych danych satelitarnych zrobić raport dla jednego adresu w mniej niż minutę, za kilkadziesiąt groszy kosztu obliczeń. Prototyp wykorzystuje już pierwsze cztery źródła i ten sam sposób odczytu danych co docelowy system.</p>
     <div class="toc">
-      <a class="chip" href="#arch-flow" data-scroll>Schemat</a><a class="chip" href="#arch-req" data-scroll>Ścieżka żądania</a><a class="chip" href="#arch-data" data-scroll>Źródła danych</a><a class="chip" href="#arch-method" data-scroll>Metodyka</a><a class="chip" href="#arch-stack" data-scroll>Stos</a><a class="chip" href="#arch-cost" data-scroll>Koszty</a>
+      <a class="chip" href="#arch-beta" data-scroll>Beta dziś</a><a class="chip" href="#arch-flow" data-scroll>Docelowo</a><a class="chip" href="#arch-req" data-scroll>Ścieżka żądania</a><a class="chip" href="#arch-data" data-scroll>Źródła danych</a><a class="chip" href="#arch-method" data-scroll>Metodyka</a><a class="chip" href="#arch-stack" data-scroll>Stos</a><a class="chip" href="#arch-cost" data-scroll>Koszty</a>
     </div>
   </div>
 
+  <section class="wrap" id="arch-beta">
+    <h2 class="sub">Jak działa beta (dziś, za 0 zł)</h2>
+    <div class="panel" style="padding:22px 8px">
+      <div class="flow" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        <div class="flow-col"><h4>Przeglądarka użytkownika <span class="arr">⇄</span></h4>
+          <div class="node key"><b>Silnik raportu (Web Worker)</b><small>engine.worker.js · geotiff.js · proj4</small></div>
+          <div class="node"><b>Pamięć raportów</b><small>IndexedDB · ponowne otwarcie ~0,2 s</small></div>
+          <div class="node"><b>Mapa i wykresy</b><small>Canvas 2D · SVG · bez frameworków</small></div>
+        </div>
+        <div class="flow-col"><h4>Otwarte archiwa (CORS) <span class="arr">⇄</span></h4>
+          <div class="node key"><b>Sentinel-2 L2A COG</b><small>AWS Open Data · odczyt fragmentów (HTTP Range)</small></div>
+          <div class="node"><b>Katalog scen STAC</b><small>Earth Search · jedno zapytanie zamiast setek</small></div>
+          <div class="node"><b>JRC Global Surface Water</b><small>Google Cloud Storage</small></div>
+        </div>
+        <div class="flow-col"><h4>Cloudflare Worker (plan darmowy)</h4>
+          <div class="node key"><b>Strona + pośrednik API</b><small>statyczne pliki · /api/geocode · /api/reverse</small></div>
+          <div class="node"><b>Archiwa bez CORS</b><small>/api/proxy · ESA WorldCover, Copernicus DEM</small></div>
+          <div class="node"><b>Zapasowy STAC</b><small>/api/stac</small></div>
+        </div>
+      </div>
+    </div>
+    <div class="kpis" style="margin-top:16px">
+      <div class="kpi"><b>~20 s</b><span>nowy raport (pomiar na produkcji)</span></div>
+      <div class="kpi"><b>~30 MB</b><span>danych satelitarnych na raport</span></div>
+      <div class="kpi"><b>0 zł</b><span>koszt przy dowolnym ruchu</span></div>
+      <div class="kpi"><b>0</b><span>serwerów obliczeniowych</span></div>
+    </div>
+    <p style="color:var(--ink-2);margin-top:14px;max-width:60em">Dlaczego w przeglądarce: każdy użytkownik przynosi własną moc obliczeniową i łącze, więc koszt nie rośnie z ruchem. Plan pobierania jest oszczędny: maska chmur w 20 m, roślinność z przeglądu 20 m, do dwóch bezchmurnych scen na lato, zdjęcie 10 m tylko dla ostatniego roku. Silnik referencyjny w Pythonie (pełna rozdzielczość) służy do raportów demo i porównań jakości.</p>
+  </section>
+
   <section class="wrap" id="arch-flow">
-    <h2 class="sub">Schemat wysokiego poziomu</h2>
+    <h2 class="sub">Architektura docelowa (MVP z kontami i płatnościami)</h2>
     <div class="panel" style="padding:22px 8px">
       <div class="flow">
         <div class="flow-col"><h4>Źródła <span class="arr">→</span></h4>
