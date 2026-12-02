@@ -1,4 +1,4 @@
-"""Krok 2: warstwy i wskaźniki dla raportu Nadir (dla każdej lokalizacji z katalogu)."""
+"""Krok 2: warstwy i wskaźniki dla raportu Landsight (dla każdej lokalizacji z katalogu)."""
 import sys, json, os, math, datetime as dt
 import numpy as np
 from PIL import Image

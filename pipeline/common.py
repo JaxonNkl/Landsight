@@ -1,4 +1,4 @@
-"""Wspólne narzędzia pipeline'u Nadir: lokalizacje, AOI, dostęp do COG-ów."""
+"""Wspólne narzędzia pipeline'u Landsight: lokalizacje, AOI, dostęp do COG-ów."""
 import os, json, re, concurrent.futures as cf
 import numpy as np, requests, mgrs, rasterio
 from requests.adapters import HTTPAdapter, Retry
