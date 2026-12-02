@@ -2,6 +2,10 @@
 
 **[▶ Zobacz demo na żywo](https://jaxonnkl.github.io/Landsight/)** · **See the land before you sign.** Landsight zamienia otwarte dane satelitarne w czytelny raport ryzyk dla konkretnej nieruchomości: powódź, upał, zieleń, zmiany w okolicy i stabilność terenu, z oceną 0–100.
 
+<p align="center"><img src="docs/demo.webp" width="520" alt="Landsight: oś czasu Wilanowa 2018–2025, warstwa zmian i powódź w Nysie we wrześniu 2024"></p>
+
+**Na żywo:** [landsight.jaceknykiel.workers.dev](https://landsight.jaceknykiel.workers.dev) (raport dla dowolnego adresu) · [demo na GitHub Pages](https://jaxonnkl.github.io/Landsight/) · [English](https://jaxonnkl.github.io/Landsight/?lang=en)
+
 ![Landsight — strona produktu](docs/hero.jpg)
 
 ## Co tu jest
@@ -17,7 +21,7 @@ To działający prototyp na **prawdziwych danych**. Dla 4 lokalizacji w Polsce p
 
 ![Demo — raport dla Nysy z warstwą powodzi 2024](docs/demo.jpg)
 
-**Funkcje aplikacji:** mapa z 9 warstwami (RGB, NDVI, zmiany, pokrycie terenu, strefa zalewowa, historia wód, upał, rzeźba terenu, zdarzenie powodziowe), oś czasu z odtwarzaniem, porównanie przed/po, inspektor pikseli, ocena 0–100 z 5 składowymi, wykresy NDVI i utraty zieleni, lista wykrytych zmian, asystent AI odpowiadający na podstawie danych raportu oraz pełna proweniencja (ID każdej sceny źródłowej).
+**Funkcje aplikacji:** raport dla dowolnego adresu lub działki (liczony w przeglądarce), porównanie dwóch lokalizacji, nazwy ulic na zdjęciu satelitarnym, mapa z 9 warstwami (RGB, NDVI, zmiany, pokrycie terenu, strefa zalewowa, historia wód, upał, rzeźba terenu, zdarzenie powodziowe), oś czasu z odtwarzaniem, porównanie przed/po, inspektor pikseli, ocena 0–100 z 5 składowymi, wykresy NDVI i utraty zieleni, lista wykrytych zmian, asystent AI odpowiadający na podstawie danych raportu oraz pełna proweniencja (ID każdej sceny źródłowej).
 
 Strona zawiera też **dokument architektury** i **plan MVP** (roadmapa, sprinty, model biznesowy, ryzyka).
 
