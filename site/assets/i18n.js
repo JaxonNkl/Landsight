@@ -6,7 +6,7 @@ window.LS_I18N = {
     "meta.locale": "pl-PL",
     "nav.product": "Produkt", "nav.demo": "Demo", "nav.arch": "Architektura", "nav.plan": "Plan i MVP", "nav.cta": "Sprawdź adres",
     "nav.home": "Landsight, strona główna", "nav.lang": "Język",
-    "footer.attr": "Landsight · prototyp · Zawiera zmodyfikowane dane Copernicus Sentinel (2017–2025), ESA WorldCover 2021 (CC BY 4.0), Copernicus DEM GLO-30, JRC Global Surface Water (Pekel i in., 2016).",
+    "footer.attr": "Landsight · prototyp · Zawiera zmodyfikowane dane Copernicus Sentinel (2017–2025), ESA WorldCover 2021 (CC BY 4.0), Copernicus DEM GLO-30, JRC Global Surface Water (Pekel i in., 2016), ortofotomapa © GUGiK.",
     "footer.disclaimer": "Raport ma charakter informacyjny i nie zastępuje ekspertyzy.",
     "load.error": "Nie udało się wczytać danych demo. Odśwież stronę.",
 
@@ -47,8 +47,9 @@ window.LS_I18N = {
 
     "ro.point": "Punkt", "ro.cursor": "Kursor", "ro.elev": "Wysokość", "ro.cover": "Pokrycie", "ro.water": "Woda 1984–2021", "ro.heat": "Upał", "ro.asl": "m n.p.m.", "ro.time": "% czasu",
 
-    "ly.rgb": "Zdjęcie", "ly.ndvi": "Roślinność", "ly.change": "Zmiany", "ly.landcover": "Pokrycie terenu", "ly.flood": "Strefa zalewowa", "ly.water": "Historia wód", "ly.heat": "Upał", "ly.relief": "Rzeźba terenu", "ly.event": "Powódź 09.2024",
-    "ln.rgb": "Kolory naturalne (pasma B04, B03, B02). Każdy rok to najczystsza scena z lata, najbliższa 15 lipca.",
+    "ly.aerial": "Zdjęcie lotnicze", "ly.rgb": "Satelita", "ly.ndvi": "Roślinność", "ly.change": "Zmiany", "ly.landcover": "Pokrycie terenu", "ly.flood": "Strefa zalewowa", "ly.water": "Historia wód", "ly.heat": "Upał", "ly.relief": "Rzeźba terenu", "ly.event": "Powódź 09.2024",
+    "ln.aerial": "Ortofotomapa GUGiK: najnowsze zdjęcie lotnicze z państwowego zasobu (ok. 25 cm na piksel). Do śledzenia zmian w latach 2018–2025 służą warstwy satelitarne.",
+    "ln.rgb": "Sentinel-2, kolory naturalne (pasma B04, B03, B02). Każdy rok to najczystsza scena z lata, najbliższa 15 lipca.",
     "ln.ndvi": "NDVI: mediana ze wszystkich bezchmurnych scen z czerwca–sierpnia danego roku. Ciemna zieleń to gęsta, zdrowa roślinność.",
     "ln.change": "Czerwone: roślinność zniknęła (budowa, droga, wycinka). Turkusowe: przybyło zieleni. Porównanie z rokiem bazowym, numery to największe płaty.",
     "ln.landcover": "Klasyfikacja ESA WorldCover 2021 w rozdzielczości 10 m.",
@@ -57,7 +58,7 @@ window.LS_I18N = {
     "ln.heat": "Ekspozycja na miejską wyspę ciepła: udział powierzchni uszczelnionych i brak zieleni. W MVP: temperatura powierzchni z Landsat.",
     "ln.relief": "Copernicus DEM GLO-30 z cieniowaniem. Kolor oznacza wysokość względną w obrębie obszaru.",
     "ln.event": "Scena z {d}, kilka dni po kulminacji fali. Na niebiesko: woda poza stałym korytem (MNDWI > 0,05, wcześniej ląd). W trybie porównania: {p} i {d}.",
-    "lg.scene": "Scena: {s}", "lg.loss": "Utrata zieleni", "lg.gain": "Przyrost zieleni", "lg.low": "niskie", "lg.highExp": "wysokie narażenie", "lg.perm": "stała woda",
+    "lg.scene": "Scena: {s}", "lg.aerial": "© GUGiK, geoportal.gov.pl", "lg.aerialLoading": "wczytywanie…", "lg.loss": "Utrata zieleni", "lg.gain": "Przyrost zieleni", "lg.low": "niskie", "lg.highExp": "wysokie narażenie", "lg.perm": "stała woda",
     "lg.rare": "sporadycznie", "lg.always": "zawsze woda", "lg.cool": "chłodniej", "lg.hot": "wyspa ciepła", "lg.eventHa": "Woda poza korytem: {ha} ha",
 
     "wc.10": "Las", "wc.20": "Zarośla", "wc.30": "Łąki i trawy", "wc.40": "Uprawy", "wc.50": "Zabudowa", "wc.60": "Grunt odsłonięty", "wc.70": "Śnieg i lód", "wc.80": "Woda", "wc.90": "Mokradła", "wc.95": "Namorzyny", "wc.100": "Mchy i porosty",
@@ -90,7 +91,7 @@ window.LS_I18N = {
     "loc.krakow.name": "Kraków, Kazimierz", "loc.krakow.kind": "Kamienica w centrum",
     "loc.szczyrk.name": "Szczyrk, stok Skrzycznego", "loc.szczyrk.kind": "Działka budowlana w górach",
     "img.sat": "Zdjęcie satelitarne: {n}",
-    "pdf.btn": "Zapisz raport", "pdf.busy": "Tworzę PDF…", "pdf.err": "Nie udało się utworzyć PDF. Spróbuj ponownie.", "pdf.subtitle": "Raport satelitarny nieruchomości", "pdf.scenes": "{n} scen Sentinel-2 ({a}–{b})", "pdf.generated": "wygenerowano {d}", "pdf.ring": "okrąg: 500 m od punktu", "pdf.layers": "Warstwy satelitarne", "pdf.dots": "kropki", "pdf.online": "Otwórz interaktywny raport online", "sum.eventNear": ", także w promieniu 500 m od nieruchomości",
+    "pdf.btn": "Zapisz raport", "pdf.busy": "Tworzę PDF…", "pdf.err": "Nie udało się utworzyć PDF. Spróbuj ponownie.", "pdf.subtitle": "Raport satelitarny nieruchomości", "pdf.scenes": "{n} scen Sentinel-2 ({a}–{b})", "pdf.generated": "wygenerowano {d}", "pdf.ring": "okrąg: 500 m od punktu", "pdf.aerialSrc": "Ortofotomapa © GUGiK", "pdf.layers": "Warstwy satelitarne", "pdf.dots": "kropki", "pdf.online": "Otwórz interaktywny raport online", "sum.eventNear": ", także w promieniu 500 m od nieruchomości",
     "dyn.kind": "Raport na żądanie", "dyn.addresses": "Adresy i działki", "dyn.recent": "Twoje raporty", "dyn.demo": "Raporty demo", "dyn.searching": "Szukam adresu…",
     "dyn.noResults": "Nie znaleziono adresu w Polsce. Spróbuj z nazwą miejscowości albo podaj numer działki (np. 146518_8.0108.27).",
     "dyn.hint": "Wpisz adres albo numer działki TERYT. Nowy raport liczy się w Twojej przeglądarce zwykle w 20–40 s i pobiera ok. 30 MB danych satelitarnych.",
@@ -109,7 +110,7 @@ window.LS_I18N = {
     "meta.locale": "en-GB",
     "nav.product": "Product", "nav.demo": "Demo", "nav.arch": "Architecture", "nav.plan": "Plan & MVP", "nav.cta": "Check an address",
     "nav.home": "Landsight home", "nav.lang": "Language",
-    "footer.attr": "Landsight · prototype · Contains modified Copernicus Sentinel data (2017–2025), ESA WorldCover 2021 (CC BY 4.0), Copernicus DEM GLO-30, JRC Global Surface Water (Pekel et al., 2016).",
+    "footer.attr": "Landsight · prototype · Contains modified Copernicus Sentinel data (2017–2025), ESA WorldCover 2021 (CC BY 4.0), Copernicus DEM GLO-30, JRC Global Surface Water (Pekel et al., 2016), orthophoto © GUGiK.",
     "footer.disclaimer": "The report is for information only and does not replace an expert opinion.",
     "load.error": "The demo data could not be loaded. Refresh the page.",
 
@@ -150,8 +151,9 @@ window.LS_I18N = {
 
     "ro.point": "Point", "ro.cursor": "Cursor", "ro.elev": "Elevation", "ro.cover": "Land cover", "ro.water": "Water 1984–2021", "ro.heat": "Heat", "ro.asl": "m a.s.l.", "ro.time": "% of time",
 
-    "ly.rgb": "Image", "ly.ndvi": "Vegetation", "ly.change": "Change", "ly.landcover": "Land cover", "ly.flood": "Flood zone", "ly.water": "Water history", "ly.heat": "Heat", "ly.relief": "Relief", "ly.event": "Flood 09.2024",
-    "ln.rgb": "Natural colour (bands B04, B03, B02). Each year shows the clearest summer scene closest to 15 July.",
+    "ly.aerial": "Aerial photo", "ly.rgb": "Satellite", "ly.ndvi": "Vegetation", "ly.change": "Change", "ly.landcover": "Land cover", "ly.flood": "Flood zone", "ly.water": "Water history", "ly.heat": "Heat", "ly.relief": "Relief", "ly.event": "Flood 09.2024",
+    "ln.aerial": "GUGiK orthophoto: the latest aerial photo from the Polish national archive (about 25 cm per pixel). Use the satellite layers to track changes from 2018 to 2025.",
+    "ln.rgb": "Sentinel-2, natural colour (bands B04, B03, B02). Each year shows the clearest summer scene closest to 15 July.",
     "ln.ndvi": "NDVI: the median of all cloud-free scenes from June–August of each year. Dark green means dense, healthy vegetation.",
     "ln.change": "Red: vegetation has gone (construction, roads, clearing). Teal: greenery has grown. Compared with the base year; the numbers mark the largest patches.",
     "ln.landcover": "ESA WorldCover 2021 classification at 10 m resolution.",
@@ -160,7 +162,7 @@ window.LS_I18N = {
     "ln.heat": "Urban heat island exposure: the share of sealed surfaces and missing greenery. In the MVP: land surface temperature from Landsat.",
     "ln.relief": "Copernicus DEM GLO-30 with hillshading. Colour shows relative elevation within the area.",
     "ln.event": "Scene from {d}, a few days after the flood peak. Blue: water outside the permanent channel (MNDWI > 0.05, land before). In compare mode: {p} and {d}.",
-    "lg.scene": "Scene: {s}", "lg.loss": "Greenery lost", "lg.gain": "Greenery gained", "lg.low": "low", "lg.highExp": "high exposure", "lg.perm": "permanent water",
+    "lg.scene": "Scene: {s}", "lg.aerial": "© GUGiK, geoportal.gov.pl", "lg.aerialLoading": "loading…", "lg.loss": "Greenery lost", "lg.gain": "Greenery gained", "lg.low": "low", "lg.highExp": "high exposure", "lg.perm": "permanent water",
     "lg.rare": "occasional", "lg.always": "always water", "lg.cool": "cooler", "lg.hot": "heat island", "lg.eventHa": "Water outside the channel: {ha} ha",
 
     "wc.10": "Tree cover", "wc.20": "Shrubland", "wc.30": "Grassland", "wc.40": "Cropland", "wc.50": "Built-up", "wc.60": "Bare ground", "wc.70": "Snow and ice", "wc.80": "Water", "wc.90": "Wetland", "wc.95": "Mangroves", "wc.100": "Moss and lichen",
@@ -193,7 +195,7 @@ window.LS_I18N = {
     "loc.krakow.name": "Kraków, Kazimierz", "loc.krakow.kind": "Tenement in the city centre",
     "loc.szczyrk.name": "Szczyrk, Skrzyczne slope", "loc.szczyrk.kind": "Building plot in the mountains",
     "img.sat": "Satellite image: {n}",
-    "pdf.btn": "Save report", "pdf.busy": "Creating PDF…", "pdf.err": "The PDF could not be created. Try again.", "pdf.subtitle": "Satellite property report", "pdf.scenes": "{n} Sentinel-2 scenes ({a}–{b})", "pdf.generated": "generated {d}", "pdf.ring": "circle: 500 m from the point", "pdf.layers": "Satellite layers", "pdf.dots": "dots", "pdf.online": "Open the interactive report online", "sum.eventNear": ", including within 500 m of the property",
+    "pdf.btn": "Save report", "pdf.busy": "Creating PDF…", "pdf.err": "The PDF could not be created. Try again.", "pdf.subtitle": "Satellite property report", "pdf.scenes": "{n} Sentinel-2 scenes ({a}–{b})", "pdf.generated": "generated {d}", "pdf.ring": "circle: 500 m from the point", "pdf.aerialSrc": "Orthophoto © GUGiK", "pdf.layers": "Satellite layers", "pdf.dots": "dots", "pdf.online": "Open the interactive report online", "sum.eventNear": ", including within 500 m of the property",
     "dyn.kind": "On-demand report", "dyn.addresses": "Addresses and plots", "dyn.recent": "Your reports", "dyn.demo": "Demo reports", "dyn.searching": "Searching…",
     "dyn.noResults": "No address found in Poland. Try a town name or a plot number (e.g. 146518_8.0108.27).",
     "dyn.hint": "Enter an address or a TERYT plot number. A new report is computed in your browser, usually in 20–40 s, and downloads about 30 MB of satellite data.",

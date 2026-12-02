@@ -21,7 +21,7 @@ To działający prototyp na **prawdziwych danych**. Dla 4 lokalizacji w Polsce p
 
 ![Demo — raport dla Nysy z warstwą powodzi 2024](docs/demo.jpg)
 
-**Funkcje aplikacji:** raport dla dowolnego adresu lub działki (liczony w przeglądarce), eksport raportu do PDF jednym kliknięciem, nazwy ulic na zdjęciu satelitarnym, mapa z 9 warstwami (RGB, NDVI, zmiany, pokrycie terenu, strefa zalewowa, historia wód, upał, rzeźba terenu, zdarzenie powodziowe), oś czasu z odtwarzaniem, porównanie przed/po, inspektor pikseli, ocena 0–100 z 5 składowymi, wykresy NDVI i utraty zieleni, lista wykrytych zmian, asystent AI odpowiadający na podstawie danych raportu oraz pełna proweniencja (ID każdej sceny źródłowej).
+**Funkcje aplikacji:** raport dla dowolnego adresu lub działki (liczony w przeglądarce), ostre zdjęcie lotnicze GUGiK (~25 cm/px) jako podkład, eksport raportu do PDF jednym kliknięciem, nazwy ulic na zdjęciu satelitarnym, mapa z 9 warstwami (RGB, NDVI, zmiany, pokrycie terenu, strefa zalewowa, historia wód, upał, rzeźba terenu, zdarzenie powodziowe), oś czasu z odtwarzaniem, porównanie przed/po, inspektor pikseli, ocena 0–100 z 5 składowymi, wykresy NDVI i utraty zieleni, lista wykrytych zmian, asystent AI odpowiadający na podstawie danych raportu oraz pełna proweniencja (ID każdej sceny źródłowej).
 
 Strona zawiera też **dokument architektury** i **plan MVP** (roadmapa, sprinty, model biznesowy, ryzyka).
 
@@ -89,4 +89,4 @@ Wersja na GitHub Pages (gałąź `gh-pages`) powstaje skryptem `./scripts/build_
 
 ## Atrybucja
 
-Zawiera zmodyfikowane dane Copernicus Sentinel (2017–2025). ESA WorldCover 2021 (CC BY 4.0). Copernicus DEM GLO-30. JRC Global Surface Water (Pekel i in., 2016, *Nature*). Raport ma charakter informacyjny i nie zastępuje ekspertyzy.
+Zawiera zmodyfikowane dane Copernicus Sentinel (2017–2025). ESA WorldCover 2021 (CC BY 4.0). Copernicus DEM GLO-30. JRC Global Surface Water (Pekel i in., 2016, *Nature*). Ortofotomapa: © GUGiK (geoportal.gov.pl). Raport ma charakter informacyjny i nie zastępuje ekspertyzy.
