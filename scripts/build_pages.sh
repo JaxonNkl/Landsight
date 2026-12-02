@@ -7,7 +7,7 @@ cp -r site/data site/assets site/content _site/
 cp docs/hero.jpg _site/og.jpg
 # LANDSIGHT_API=1: wersja z backendem (Cloudflare Worker); bez tego sama strona demo (GitHub Pages)
 if [ "${LANDSIGHT_API:-0}" = "1" ]; then API=true; else API=false; fi
-printf 'window.LS_CONFIG = { api: %s };\n' "$API" > _site/assets/config.js
+printf 'window.LS_CONFIG = { api: %s, print: true };\n' "$API" > _site/assets/config.js
 {
   printf '%s' '<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
   printf '%s' '<meta name="description" content="Landsight: satellite property risk report. Flood, heat, greenery and nearby change from Sentinel-2 data.">'

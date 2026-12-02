@@ -642,7 +642,20 @@ async function openDynamic(h) {
   const [la, lo] = h.slice(2).split("-").map(v => +v / 1e4);
   startDynamic(la, lo, "");
 }
+function bindPrint() {
+  // druk działa poza podglądem Claude (tam window.print jest zablokowane); build ustawia LS_CONFIG.print
+  if (!(window.LS_CONFIG && window.LS_CONFIG.print)) return;
+  $("pdf").hidden = false;
+  $("pdf").addEventListener("click", () => {
+    const r = R[state.loc];
+    $("print-meta").textContent = `${t("pdf.meta", { d: new Date().toLocaleDateString(loc()) })} · ${location.href}`;
+    if (r) document.title = `Landsight · ${locName(r.id)}`;
+    window.print();
+    setTimeout(() => { document.title = "Landsight"; }, 1000);
+  });
+}
 function bindDynamic() {
+  bindPrint();
   $("dyn-retry").addEventListener("click", () => lastReq && startDynamic(lastReq.lat, lastReq.lon, lastReq.label));
   $("dyn-close").addEventListener("click", () => { dynToken++; if (engine) { engine.terminate(); engine = null; } hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
   $("share").addEventListener("click", async () => {
