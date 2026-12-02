@@ -56,6 +56,7 @@ async function setLang(l) {
   if (!DICT[l] || l === LANG) return; LANG = l; ls.set("landsight.lang", l);
   applyStatic(); await loadContent();
   if (mapReady) { renderChips(); bindAskChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); }
+  const h = location.hash.slice(1); if (/^cmp-/.test(h)) { const [x, y] = h.slice(4).split("--"); renderCompare(x, y); }
 }
 document.addEventListener("click", e => {
   const b = e.target.closest(".lang button"); if (b) setLang(b.dataset.lang);
@@ -72,6 +73,7 @@ function route() {
   if (VIEWS.includes(h)) view = h;
   else if (LOCS.includes(h)) { view = "demo"; if (state.loc !== h) selectLoc(h); }
   else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (mapReady) openDynamic(h); }
+  else if (/^cmp-[a-z0-9-]+--[a-z0-9-]+$/.test(h)) { view = "compare"; const [x, y] = h.slice(4).split("--"); renderCompare(x, y); }
   else if (h.startsWith("arch-")) view = "architektura";
   else if (h.startsWith("plan-")) view = "plan";
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
@@ -183,7 +185,7 @@ function initDemo() {
   mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
   renderChips();
   $("loc-chips").addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
-  bindSearch(); bindMap(); bindAsk(); bindDynamic();
+  bindSearch(); bindMap(); bindAsk(); bindDynamic(); bindComparePicker();
   new ResizeObserver(resizeMap).observe($("stage"));
   const h = location.hash.slice(1);
   const saved = ls.get("landsight.loc");
@@ -584,7 +586,8 @@ const idb = (() => {
   const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open("landsight", 1); r.onupgradeneeded = () => r.result.createObjectStore("reports"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
   const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t_ = db.transaction("reports", mode), q = fn(t_.objectStore("reports")); t_.oncomplete = () => res(q && q.result); t_.onerror = () => rej(t_.error); }); };
   return { get: async k => { try { return await tx("readonly", st => st.get(k)); } catch (e) { return null; } },
-           put: async (k, v) => { try { await tx("readwrite", st => st.put(v, k)); } catch (e) {} } };
+           put: async (k, v) => { try { await tx("readwrite", st => st.put(v, k)); } catch (e) {} },
+           keys: async () => { try { return (await tx("readonly", st => st.getAllKeys())) || []; } catch (e) { return []; } } };
 })();
 function showProgress(label, st) {
   const d = $("dyn"); d.hidden = false; d.classList.remove("err");
@@ -648,6 +651,73 @@ function bindDynamic() {
     catch (e) { const sel = getSelection(), rng = document.createRange(); $("share-url").textContent = url; $("share-url").hidden = false; rng.selectNodeContents($("share-url")); sel.removeAllRanges(); sel.addRange(rng); }
     setTimeout(() => { $("share").textContent = t("dyn.share"); }, 2200);
   });
+}
+
+// ---------- porównanie dwóch lokalizacji ----------
+async function getReport(id) {
+  if (R[id]) return R[id];
+  if (!isDyn(id)) return null;
+  const b = await idb.get(id);
+  return b && b.report ? useBundle(b) : null;
+}
+function bindComparePicker() {
+  const btn = $("cmp-btn"), pick = $("cmp-pick");
+  btn.addEventListener("click", async () => {
+    if (!pick.hidden) { pick.hidden = true; return; }
+    const saved = (await idb.keys()).filter(k => /^r-\d+-\d+$/.test(k) && k !== state.loc);
+    for (const k of saved) await getReport(k);
+    const ids = LOCS.filter(id => id !== state.loc).concat(saved.filter(k => R[k]));
+    pick.innerHTML = `<div class="sg-h">${esc(t("cmp.with"))}</div>` + ids.map(id => `<button type="button" data-cmp="${id}"><span>${esc(locName(id))}<small>${esc(locKind(id))} · ${R[id].scores.total}/100</small></span></button>`).join("");
+    pick.hidden = false;
+  });
+  pick.addEventListener("click", e => { const b = e.target.closest("[data-cmp]"); if (b) { pick.hidden = true; location.hash = `cmp-${state.loc}--${b.dataset.cmp}`; } });
+  document.addEventListener("click", e => { if (!pick.hidden && !e.target.closest(".cmp-wrap")) pick.hidden = true; });
+}
+async function renderCompare(ia, ib) {
+  const root = $("cmp-root");
+  const [A, B] = await Promise.all([getReport(ia), getReport(ib)]);
+  if (!A || !B) {
+    const miss = !A ? ia : ib;
+    root.innerHTML = `<div class="cmp-empty"><h1>${esc(t("cmp.title"))}</h1><p>${esc(t("cmp.missing"))}</p><a class="btn btn-primary" href="#${esc(miss)}">${esc(t("cmp.open"))}</a></div>`;
+    return;
+  }
+  const rows = [
+    ["total", t("cmp.total"), r => r.scores.total, true],
+    ["flood", t("cat.flood"), r => r.scores.flood, true],
+    ["heat", t("cat.heat"), r => r.scores.heat, true],
+    ["green", t("cat.green"), r => r.scores.green, true],
+    ["terrain", t("cat.terrain"), r => r.scores.terrain, true],
+    ["stability", t("cat.stability"), r => r.scores.stability, true],
+  ];
+  const facts = [
+    [t("cmp.f.green"), r => `${fmt(r.metrics.green500)}%`],
+    [t("cmp.f.heat"), r => `${fmt(r.metrics.heat * 100, 0)}/100`],
+    [t("cmp.f.water"), r => r.metrics.water_dist >= 4000 ? t("cmp.f.noWater") : `${fmt0(r.metrics.water_dist)} m`],
+    [t("cmp.f.event"), r => r.event ? t("cmp.f.eventYes", { ha: fmt(r.event.ha) }) : t("cmp.f.eventNo")],
+    [t("cmp.f.slope"), r => `${fmt(r.metrics.slope)}°`],
+    [t("cmp.f.elev"), r => `${fmt0(r.dem.at)} ${t("ro.asl")}`],
+    [t("cmp.f.loss"), r => `${fmt(r.metrics.loss_ha)} ha`],
+  ];
+  const card = (r, id) => `<a class="cmp-card" href="#${esc(id)}"><div class="cmp-img"><img src="${asset(r, `rgb_${r.last}.jpg`)}" alt="${esc(t("img.sat", { n: locName(id) }))}"><i style="left:${r.pin[0] * 100}%;top:${r.pin[1] * 100}%"></i></div>
+    <div class="cmp-h"><span class="eyebrow">${esc(locKind(id))}</span><b>${esc(locName(id))}</b><span class="cmp-total" style="color:${gradeColor(r.scores.total)}">${r.scores.total}<small>/100</small></span><span class="cmp-grade">${esc(grade(r.scores.total))}</span></div></a>`;
+  const winsA = [], winsB = [];
+  const tr = rows.map(([k, name, f]) => { const a = f(A), b = f(B), wa = a > b + 2, wb = b > a + 2;
+    if (k !== "total") { if (wa) winsA.push(name.toLowerCase()); if (wb) winsB.push(name.toLowerCase()); }
+    const cell = (v, w) => { const [cl] = lvl(v); return `<td class="${w ? "win" : ""}"><span class="cmp-bar"><i style="width:${v}%;background:var(--${cl})"></i></span><b>${v}</b></td>`; };
+    return `<tr class="${k === "total" ? "tot" : ""}"><th>${esc(name)}</th>${cell(a, wa)}${cell(b, wb)}</tr>`; }).join("");
+  const ft = facts.map(([name, f]) => `<tr><th>${esc(name)}</th><td>${esc(f(A))}</td><td>${esc(f(B))}</td></tr>`).join("");
+  const nA = locName(ia), nB = locName(ib);
+  let verdict = A.scores.total === B.scores.total ? t("cmp.v.tie") : t("cmp.v.better", { n: A.scores.total > B.scores.total ? nA : nB, d: Math.abs(A.scores.total - B.scores.total) });
+  if (winsA.length) verdict += " " + t("cmp.v.wins", { n: nA, l: winsA.join(", ") });
+  if (winsB.length) verdict += " " + t("cmp.v.wins", { n: nB, l: winsB.join(", ") });
+  if (A.event || B.event) verdict += " " + t("cmp.v.event", { n: A.event ? nA : nB });
+  root.innerHTML = `<div class="cmp-top"><div><div class="eyebrow">${esc(t("cmp.eyebrow"))}</div><h1>${esc(t("cmp.title"))}</h1></div><button type="button" class="btn btn-ghost share" id="cmp-share">${esc(t("cmp.share"))}</button></div>
+    <div class="cmp-cards">${card(A, ia)}<span class="cmp-vs">vs</span>${card(B, ib)}</div>
+    <p class="cmp-verdict">${esc(verdict)}</p>
+    <div class="tbl-wrap"><table class="t cmp-t"><thead><tr><th>${esc(t("cmp.cat"))}</th><th>${esc(nA)}</th><th>${esc(nB)}</th></tr></thead><tbody>${tr}</tbody></table></div>
+    <h2 class="sub">${esc(t("cmp.facts"))}</h2>
+    <div class="tbl-wrap"><table class="t cmp-t"><thead><tr><th></th><th>${esc(nA)}</th><th>${esc(nB)}</th></tr></thead><tbody>${ft}</tbody></table></div>`;
+  $("cmp-share").addEventListener("click", async () => { try { await navigator.clipboard.writeText(location.href); $("cmp-share").textContent = t("dyn.copied"); } catch (e) {} setTimeout(() => { const el = $("cmp-share"); if (el) el.textContent = t("cmp.share"); }, 2200); });
 }
 
 // ---------- start ----------

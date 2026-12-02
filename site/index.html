@@ -40,7 +40,10 @@
       </div>
       <div class="d-side">
         <div class="mono" style="font-size:12px;color:var(--ink-3);text-align:right" id="d-meta"></div>
-        <button type="button" class="btn btn-ghost share" id="share" hidden data-i18n="dyn.share">Kopiuj link do raportu</button>
+        <div class="d-actions">
+          <div class="cmp-wrap"><button type="button" class="btn btn-ghost share" id="cmp-btn" data-i18n="cmp.btn">Porównaj z…</button><div class="sugg cmp-pick" id="cmp-pick" hidden></div></div>
+          <button type="button" class="btn btn-ghost share" id="share" hidden data-i18n="dyn.share">Kopiuj link do raportu</button>
+        </div>
         <span class="mono share-url" id="share-url" hidden></span>
       </div>
     </div>
@@ -132,6 +135,7 @@
   <div style="height:56px"></div>
 </main>
 
+<main id="v-compare" class="view"><div class="wrap cmp-page" id="cmp-root"></div></main>
 <main id="v-architektura" class="view"></main>
 <main id="v-plan" class="view"></main>
 
