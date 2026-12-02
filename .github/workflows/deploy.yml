@@ -1,61 +1,32 @@
-name: Deploy backend
-# Push na main: backend/ -> Hugging Face Space, strona + API -> Cloudflare Worker.
-# Wymagane sekrety repozytorium: HF_TOKEN, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
-# Opcjonalna zmienna repozytorium: HF_SPACE (np. "uzytkownik/landsight-api").
+name: Deploy Cloudflare
+# Push na main: strona + pośrednik API -> Cloudflare Worker (plan darmowy).
+# Wymagane sekrety repozytorium: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 concurrency:
-  group: deploy-backend
+  group: deploy-cloudflare
   cancel-in-progress: false
 jobs:
-  space:
-    runs-on: ubuntu-latest
-    outputs:
-      url: ${{ steps.sync.outputs.url }}
-      ready: ${{ steps.check.outputs.ok }}
-    steps:
-      - id: check
-        env: { HF_TOKEN: "${{ secrets.HF_TOKEN }}" }
-        run: if [ -n "$HF_TOKEN" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::warning::Brak sekretu HF_TOKEN, pomijam wdrożenie backendu."; fi
-      - if: steps.check.outputs.ok == 'true'
-        uses: actions/checkout@v4
-      - if: steps.check.outputs.ok == 'true'
-        uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - id: sync
-        if: steps.check.outputs.ok == 'true'
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_SPACE: ${{ vars.HF_SPACE }}
-        run: |
-          pip install -q huggingface_hub==0.27.0
-          export LANDSIGHT_API_KEY=$(printf '%s' "$HF_TOKEN:landsight-api" | sha256sum | cut -c1-40)
-          python scripts/deploy_space.py
-
   worker:
-    needs: space
     runs-on: ubuntu-latest
     steps:
       - id: check
         env: { CF: "${{ secrets.CLOUDFLARE_API_TOKEN }}" }
-        run: if [ -n "$CF" ] && [ "${{ needs.space.outputs.ready }}" = "true" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::warning::Brak sekretów Cloudflare lub HF, pomijam wdrożenie Workera."; fi
+        run: if [ -n "$CF" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::warning::Brak sekretu CLOUDFLARE_API_TOKEN, pomijam wdrożenie."; fi
       - if: steps.check.outputs.ok == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - if: steps.check.outputs.ok == 'true'
-        uses: actions/setup-node@v4
-        with: { node-version: "20" }
+        uses: actions/setup-node@v5
+        with: { node-version: "22" }
       - if: steps.check.outputs.ok == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           python3 scripts/check_i18n.py
           LANDSIGHT_API=1 ./scripts/build_pages.sh
           cd worker
           npm ci --no-audit --no-fund
-          npx wrangler r2 bucket create landsight-reports 2>/dev/null || echo "Bucket R2 już istnieje."
-          npx wrangler deploy --var "SPACE_URL:${{ needs.space.outputs.url }}"
-          printf '%s' "$(printf '%s' "$HF_TOKEN:landsight-api" | sha256sum | cut -c1-40)" | npx wrangler secret put API_KEY
+          npx wrangler deploy

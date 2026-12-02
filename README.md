@@ -45,15 +45,15 @@ Strona jest dwujęzyczna (PL / EN): przełącznik w nawigacji albo `?lang=en` w 
 
 ## Raport dla dowolnego adresu (beta)
 
-Wersja z backendem liczy raport na żądanie dla każdego adresu lub numeru działki w Polsce, w ok. 30–40 s. Cały stos działa na darmowych planach:
+Wersja na Cloudflare liczy raport dla każdego adresu lub numeru działki w Polsce **bezpośrednio w przeglądarce użytkownika**: Web Worker czyta fragmenty scen Sentinel-2 (Cloud-Optimized GeoTIFF) prosto z AWS Open Data, liczy wskaźniki i zapisuje gotowy raport w IndexedDB. Nowy raport trwa ok. 1 minuty i pobiera ok. 40–60 MB; ponowne otwarcie jest natychmiastowe. Nie ma serwera obliczeniowego, więc projekt kosztuje 0 zł niezależnie od ruchu.
 
-| Element | Gdzie | Katalog |
+| Element | Gdzie | Plik |
 |---|---|---|
-| Strona + API (limit dzienny, cache) | Cloudflare Workers + R2 | `worker/` |
-| Silnik obliczeń (FastAPI, kolejka) | Hugging Face Spaces (Docker) | `backend/` |
-| Geokodowanie | OpenStreetMap Nominatim, ULDK GUGiK | `backend/api.py` |
+| Silnik raportu | przeglądarka (Web Worker, geotiff.js + proj4) | `site/assets/engine.worker.js` |
+| Strona + pośrednik API (geokodowanie, archiwa bez CORS) | Cloudflare Workers, plan darmowy | `worker/src/index.js` |
+| Silnik referencyjny (pełna rozdzielczość, demo) | Python | `backend/landsight_engine.py` |
 
-Wdrożenie jest automatyczne (`.github/workflows/deploy.yml`) po dodaniu sekretów `HF_TOKEN`, `CLOUDFLARE_API_TOKEN` i `CLOUDFLARE_ACCOUNT_ID`.
+Wdrożenie jest automatyczne (`.github/workflows/deploy.yml`) po dodaniu sekretów `CLOUDFLARE_API_TOKEN` i `CLOUDFLARE_ACCOUNT_ID`.
 
 ## Dane i metodyka
 

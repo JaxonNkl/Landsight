@@ -66,6 +66,7 @@ document.addEventListener("click", e => {
 // ---------- routing ----------
 let state = { loc: "wilanow", layer: "rgb", yi: -1, cmp: false, split: 0.5, zoom: 1, cx: 200, cy: 200 };
 function route() {
+  if (!reportsLoaded) return;                      // pierwsze wywołanie następuje po wczytaniu raportów demo
   const h = (location.hash || "#start").slice(1);
   let view = "start";
   if (VIEWS.includes(h)) view = h;
@@ -107,7 +108,7 @@ function catsFor(r) {
   const m = r.metrics, s = r.scores, noWater = m.water_dist >= 4000;
   return [
     { k: "flood", s: s.flood, layer: r.event ? "event" : "flood",
-      why: r.event ? t("why.floodEvent", { d: dateFmt(r.event.date), p: fmt(r.event.near_pct), h: fmt(m.hand) }) : noWater ? t("why.floodNone") : m.water_dist > 1000 ? t("why.floodFar", { d: fmt0(m.water_dist) }) : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) }) },
+      why: r.event ? (r.event.near_pct > 0 ? t("why.floodEvent", { d: dateFmt(r.event.date), p: fmt(r.event.near_pct), h: fmt(m.hand) }) : t("why.floodEventFar", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), h: fmt(m.hand) })) : noWater ? t("why.floodNone") : m.water_dist > 1000 ? t("why.floodFar", { d: fmt0(m.water_dist) }) : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) }) },
     { k: "heat", s: s.heat, layer: "heat", why: t("why.heat", { v: fmt(m.heat * 100, 0), a: fmt(m.heat_aoi * 100, 0) }) },
     { k: "green", s: s.green, layer: "ndvi", inv: true, why: t("why.green", { g: fmt(m.green500), y: r.first, g0: fmt(m.green_first) }) },
     { k: "terrain", s: s.terrain, layer: "relief", why: t("why.terrain", { s: fmt(m.slope), e: fmt0(r.dem.at) }) + (m.slope > 12 ? t("why.terrainSteep") : "") },
@@ -384,7 +385,7 @@ function renderReport(r) {
   $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
   $("ring").innerHTML = `<svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true"><circle cx="66" cy="66" r="58" fill="none" stroke="var(--sunk)" stroke-width="9"/><circle cx="66" cy="66" r="58" fill="none" stroke="${gradeColor(v)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}"/></svg><div class="v"><b class="num">${v}</b><span>${t("score.label")}</span></div>`;
   $("grade").textContent = grade(v); $("grade").style.color = gradeColor(v);
-  $("grade-note").textContent = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event ? "score.noteEvent" : "score.noteBad")}`;
+  $("grade-note").textContent = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event && r.scores.flood < 40 ? "score.noteEvent" : "score.noteBad")}`;
   $("alert-slot").innerHTML = r.event ? `<div class="alert"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t("alert.title"))}</b>${esc(t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
   const se = $("see-event"); if (se) se.onclick = () => { setLayer("event"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
   $("cats").innerHTML = catsFor(r).map(c => { const [cl, lb] = lvl(c.s), label = c.inv ? t({ good: "lvl.good", warn: "lvl.avg", bad: "lvl.poor" }[cl]) : lb;
@@ -525,21 +526,28 @@ async function ask(question) {
 }
 
 
-// ---------- raporty na żądanie (gdy strona działa z API, np. na Cloudflare) ----------
+// ---------- raporty na żądanie: liczone w przeglądarce (engine.worker.js), pośrednik API na Cloudflare ----------
 let API = false;
 const apiReady = (async () => {
   if (!(window.LS_CONFIG && window.LS_CONFIG.api)) return;       // API tylko w wersji z backendem (build z LANDSIGHT_API=1)
   try { const res = await fetch("api/health", { cache: "no-store" }); API = res.ok && (res.headers.get("content-type") || "").includes("json"); } catch (e) { API = false; }
   document.documentElement.classList.toggle("has-api", API);
 })();
-let dynToken = 0, lastReq = null;
-const sleep = ms => new Promise(res => setTimeout(res, ms));
+let dynToken = 0, lastReq = null, engine = null;
+// zapis gotowych raportów w przeglądarce (IndexedDB); przy braku dostępu działa tylko pamięć strony
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open("landsight", 1); r.onupgradeneeded = () => r.result.createObjectStore("reports"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t_ = db.transaction("reports", mode), q = fn(t_.objectStore("reports")); t_.oncomplete = () => res(q && q.result); t_.onerror = () => rej(t_.error); }); };
+  return { get: async k => { try { return await tx("readonly", st => st.get(k)); } catch (e) { return null; } },
+           put: async (k, v) => { try { await tx("readwrite", st => st.put(v, k)); } catch (e) {} } };
+})();
 function showProgress(label, st) {
   const d = $("dyn"); d.hidden = false; d.classList.remove("err");
   if (label && !/^…?$/.test(label)) { $("d-name").textContent = shortLabel(label); $("d-kind").textContent = t("dyn.kind"); $("d-addr").textContent = ""; $("d-meta").textContent = ""; $("share").hidden = true; }
   $("dyn-t").textContent = t("dyn.computing", { n: shortLabel(label) || "…" });
   const stage = st.stage && t("dyn.st." + st.stage) !== "dyn.st." + st.stage ? t("dyn.st." + st.stage) : t("dyn.wake");
-  $("dyn-s").textContent = st.status === "queued" && st.position > 1 ? t("dyn.queue", { n: st.position }) : stage;
+  $("dyn-s").textContent = stage + (st.mb ? " · " + t("dyn.mb", { mb: fmt(st.mb, 0) }) : "");
   $("dyn-bar").style.width = Math.round((st.pct || 0) * 100) + "%";
   $("dyn-actions").hidden = true;
   document.querySelector(".demo-grid").classList.add("pending");
@@ -549,55 +557,47 @@ function showError(code) {
   const d = $("dyn"); d.hidden = false; d.classList.add("err");
   $("dyn-s").textContent = t("err." + code) !== "err." + code ? t("err." + code) : t("err.generic");
   $("dyn-bar").style.width = "0"; $("dyn-actions").hidden = false;
-  $("dyn-retry").hidden = !(lastReq && ["generic", "queue_full", "compute_unavailable", "internal", "job_lost"].includes(code) || code === "generic");
+  $("dyn-retry").hidden = !lastReq || ["outside_poland", "too_few_scenes", "no_api"].includes(code);
 }
+const keyOf = (lat, lon) => `r-${Math.round(lat * 1e4)}-${Math.round(lon * 1e4)}`;
+function useBundle(b) { const r = b.report; r.layers = b.layers; R[r.id] = r; return r; }
 async function startDynamic(lat, lon, label) {
-  await apiReady; if (!API) return;
-  const token = ++dynToken; lastReq = { lat, lon, label };
-  const disp = label || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-  showProgress(disp, { stage: "queued", pct: 0.02 });
-  let res;
-  try { res = await (await fetch("api/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lat, lon, label }) })).json(); }
-  catch (e) { return token === dynToken && showError("generic"); }
+  await apiReady;
+  lastReq = { lat, lon, label };
+  if (!API) return showError("no_api");
+  const token = ++dynToken, id = keyOf(lat, lon);
+  const cached = await idb.get(id);
   if (token !== dynToken) return;
-  if (res.error === "waking") {                     // uśpiony serwer: czekamy i ponawiamy (do ~4 min)
-    for (let i = 0; i < 16 && token === dynToken; i++) {
-      $("dyn-s").textContent = t("dyn.waking"); $("dyn-bar").style.width = Math.min(90, 5 + i * 6) + "%";
-      await sleep(15000); if (token !== dynToken) return;
-      try { res = await (await fetch("api/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lat, lon, label }) })).json(); } catch (e) { continue; }
-      if (res.error !== "waking") break;
-    }
-  }
-  if (res.error) return showError(res.error);
-  if (res.status === "done") return finishDynamic(res.key, token);
-  showProgress(disp, res);
-  for (let wait = 1500; token === dynToken; wait = Math.min(wait * 1.25, 4000)) {
-    await sleep(wait);
-    let st; try { st = await (await fetch(`api/job/${res.job}?key=${res.key}`, { cache: "no-store" })).json(); } catch (e) { continue; }
+  if (cached && cached.report) { const r = useBundle(cached); hideProgress(); if (location.hash.slice(1) !== r.id) location.hash = r.id; else selectLoc(r.id, true); return; }
+  if (!label) { try { const g = await (await fetch(`api/reverse?lang=${LANG}&lat=${lat}&lon=${lon}`)).json(); if (g && g.label) { label = g.label; lastReq.label = label; } } catch (e) {} }
+  if (token !== dynToken) return;
+  const disp = label || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  showProgress(disp, { stage: "list", pct: 0.01 });
+  if (engine) engine.terminate();
+  engine = new Worker("assets/engine.worker.js");
+  engine.onmessage = async e => {
     if (token !== dynToken) return;
-    if (st.status === "done") return finishDynamic(res.key, token);
-    if (st.error) return showError(st.error === "job_lost" ? "generic" : st.error);
-    showProgress(disp, st);
-  }
-}
-async function finishDynamic(key, token) {
-  let b;
-  try { b = await (await fetch(`api/report/${key}`)).json(); } catch (e) { return token === dynToken && showError("generic"); }
-  if (token !== dynToken || !b.report) return;
-  const r = b.report; r.layers = b.layers; R[r.id] = r;
-  hideProgress();
-  if (location.hash.slice(1) !== r.id) location.hash = r.id; else selectLoc(r.id, true);
+    const m = e.data;
+    if (m.type === "progress") showProgress(disp, m);
+    else if (m.type === "error") { engine.terminate(); engine = null; showError(m.code); }
+    else if (m.type === "done") {
+      engine.terminate(); engine = null;
+      await idb.put(m.bundle.report.id, m.bundle);
+      const r = useBundle(m.bundle); hideProgress();
+      if (location.hash.slice(1) !== r.id) location.hash = r.id; else selectLoc(r.id, true);
+    }
+  };
+  engine.onerror = () => { if (token === dynToken) showError("generic"); };
+  engine.postMessage({ lat, lon, label, api: new URL("api/", location.href).href });
 }
 async function openDynamic(h) {
   if (R[h]) return selectLoc(h);
-  await apiReady;
-  const key = h.slice(2).replace("-", "_"), [la, lo] = key.split("_").map(v => +v / 1e4);
-  if (!API) { lastReq = null; return showError("generic"); }
+  const [la, lo] = h.slice(2).split("-").map(v => +v / 1e4);
   startDynamic(la, lo, "");
 }
 function bindDynamic() {
   $("dyn-retry").addEventListener("click", () => lastReq && startDynamic(lastReq.lat, lastReq.lon, lastReq.label));
-  $("dyn-close").addEventListener("click", () => { dynToken++; hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
+  $("dyn-close").addEventListener("click", () => { dynToken++; if (engine) { engine.terminate(); engine = null; } hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
   $("share").addEventListener("click", async () => {
     const url = location.href;
     try { await navigator.clipboard.writeText(url); $("share").textContent = t("dyn.copied"); }
@@ -609,5 +609,5 @@ function bindDynamic() {
 // ---------- start ----------
 applyStatic();
 Promise.all([loadReports(), loadContent()]).then(() => { renderLocCards(); route(); })
-  .catch(() => { const el = $("v-start"); el.innerHTML = `<p class="wrap" style="padding-block:40px;color:var(--ink-2)">${esc(t("load.error"))}</p>`; route(); });
+  .catch(() => { const el = $("v-start"); el.classList.add("on"); el.innerHTML = `<p class="wrap" style="padding-block:40px;color:var(--ink-2)">${esc(t("load.error"))}</p>`; route(); });
 })();

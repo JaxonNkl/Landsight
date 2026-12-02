@@ -1,5 +1,5 @@
-# Landsight: strona + API na Cloudflare Workers (plan darmowy).
-# SPACE_URL i sekret API_KEY ustawia workflow .github/workflows/deploy.yml.
+# Landsight: strona + mały pośrednik API na Cloudflare Workers (plan darmowy).
+# Raporty liczy przeglądarka (site/assets/engine.worker.js); Worker nie potrzebuje R2 ani sekretów.
 name = "landsight"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
@@ -8,11 +8,3 @@ workers_dev = true
 [assets]
 directory = "../_site"
 binding = "ASSETS"
-
-[[r2_buckets]]
-binding = "REPORTS"
-bucket_name = "landsight-reports"
-
-[vars]
-SPACE_URL = "http://127.0.0.1:7860"
-DAILY_LIMIT = "5"
