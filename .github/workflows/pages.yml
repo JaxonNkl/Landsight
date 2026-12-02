@@ -1,0 +1,31 @@
+name: Deploy Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Sprawdź tłumaczenia
+        run: python3 scripts/check_i18n.py
+      - name: Zbuduj stronę
+        run: ./scripts/build_pages.sh
+      - name: Opublikuj na gh-pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin gh-pages
+          git worktree add pub origin/gh-pages -B gh-pages
+          find pub -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -r _site/. pub/
+          cd pub && git add -A
+          git diff --cached --quiet || (git commit -m "Wdrożenie ${GITHUB_SHA::7}" && git push origin gh-pages)

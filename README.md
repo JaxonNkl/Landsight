@@ -26,16 +26,22 @@ Strona zawiera też **dokument architektury** i **plan MVP** (roadmapa, sprinty,
 ## Struktura
 
 ```
-pipeline/            przetwarzanie danych (Python)
-  locations.json     lokalizacje demo
-  common.py          AOI 4×4 km, odczyt fragmentów COG przez HTTP range requests
-  extract_s2.py      katalog scen Sentinel-2 (AWS Open Data), maska chmur SCL dla AOI
-  products.py        warstwy, wskaźniki, oceny → site/data/<id>/
+pipeline/                 przetwarzanie danych (Python)
+  locations.json          lokalizacje demo
+  common.py               AOI 4×4 km, odczyt fragmentów COG przez HTTP range requests
+  extract_s2.py           katalog scen Sentinel-2 (AWS Open Data), maska chmur SCL
+  products.py             warstwy, wskaźniki, oceny → site/data/<id>/
 site/
-  index.html         aplikacja (vanilla JS + Canvas, bez frameworków)
-  data/              wyniki pipeline'u: obrazy warstw i report.json
-docs/                zrzuty ekranu
+  index.html              szkielet aplikacji
+  assets/app.js           logika (vanilla JS + Canvas, bez frameworków)
+  assets/i18n.js          słowniki PL / EN
+  assets/styles.css       style i tokeny kolorów (tryb jasny i ciemny)
+  content/{pl,en}/        treści podstron: start, architektura, plan
+  data/                   wyniki pipeline'u: warstwy i report.json
+scripts/                  build, wdrożenie, test tłumaczeń, test dymny
 ```
+
+Strona jest dwujęzyczna (PL / EN): przełącznik w nawigacji albo `?lang=en` w adresie, np. [wersja angielska](https://jaxonnkl.github.io/Landsight/?lang=en).
 
 ## Dane i metodyka
 
@@ -58,12 +64,12 @@ pip install rasterio mgrs pyproj scipy pillow requests numpy
 cd pipeline
 python3 extract_s2.py      # katalog i maska chmur (~1–2 min / lokalizację)
 python3 products.py        # warstwy i raporty → site/data/
-cd ../site && python3 -m http.server 8000
+cd .. && ./scripts/build_pages.sh && cd _site && python3 -m http.server 8000
 ```
 
 Otwórz `http://localhost:8000/#demo`.
 
-Wersja na GitHub Pages (gałąź `gh-pages`) powstaje skryptem `./scripts/build_pages.sh`, który tworzy katalog `_site/`.
+Wersja na GitHub Pages (gałąź `gh-pages`) powstaje skryptem `./scripts/build_pages.sh` (katalog `_site/`). Każdy push na `main` wdraża ją automatycznie przez GitHub Actions; ręcznie: `./scripts/deploy_pages.sh`. Zasady pracy w repo: [CLAUDE.md](CLAUDE.md).
 
 ## Atrybucja
 

@@ -1,0 +1,73 @@
+<section class="hero wrap">
+    <div class="hero-grid">
+      <div>
+        <div class="eyebrow">Satellite property report · Poland</div>
+        <h1 style="margin-top:14px">Before you sign, look at the place <em>from&nbsp;orbit</em>.</h1>
+        <p class="lead">Landsight turns hundreds of satellite images from recent years into one clear report. In a minute you can see whether the plot has flooded, how hot the area gets, how much greenery has gone and what has been built nearby.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#nysa">See the Nysa report
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+          <a class="btn btn-ghost" href="#plan">Product plan</a>
+        </div>
+        <div class="hero-meta">
+          <div><b class="num" id="m-scenes">557</b><span>Sentinel-2 scenes in the demo</span></div>
+          <div><b class="num">10 m</b><span>pixel resolution</span></div>
+          <div><b class="num">2017–2025</b><span>change history</span></div>
+        </div>
+      </div>
+      <figure class="sensor" style="margin:0">
+        <div class="sensor-head"><span>SENTINEL-2 MSI · L2A · 33UXR</span><span>NYSA · 4 × 4 KM</span></div>
+        <div class="compare scanning" id="hero-compare" style="--split:50%" role="slider" aria-label="Before and after the flood" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+          <img src="data/nysa/rgb_2024.jpg" alt="Nysa, July 2024, satellite image before the flood">
+          <img class="after" src="data/nysa/rgb_event.jpg" alt="Nysa, 18 September 2024, three days after the flood peak">
+          <div class="scanline"></div>
+          <div class="handle"></div>
+          <span class="tag l">05.07.2024</span><span class="tag r">18.09.2024</span>
+        </div>
+        <figcaption class="sensor-foot"><span>The Nysa Kłodzka river before and <b>3 days after the flood peak</b></span><span>drag ⟷</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="section wrap">
+      <div class="section-head">
+        <h2>Six questions to ask before you buy. The satellite knows the answers.</h2>
+        <p>Every indicator is computed from open Copernicus and NASA data, with the source scene listed. You can check every number.</p>
+      </div>
+      <div class="indicators">
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2 13c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity=".5"/><path d="M10 2v7M7 6l3 3 3-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Does it flood here?</h3><p>Actual water extents from flood days, surface water history since 1984 and the height of the ground above the nearest river.</p><span class="src">Sentinel-2 · Sentinel-1 · JRC GSW · DEM</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5M4 4l1.8 1.8M14.2 14.2 16 16M4 16l1.8-1.8M14.2 5.8 16 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>How hot does it get in summer?</h3><p>The urban heat island: how much warmer it is outside your window than the local average.</p><span class="src">Landsat 8/9 TIRS · Sentinel-2</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 18V9M10 9c0-4 3-6.5 7-7 0 4-3 7-7 7ZM10 12c0-3-2.5-5-6-5.5 0 3 2.5 5.5 6 5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>How much greenery is there, and is it disappearing?</h3><p>The share of active vegetation within 500 m and its trend across more than a hundred cloud-free scenes.</p><span class="src">Sentinel-2 NDVI · ESA WorldCover</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="8" width="5" height="9.5" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="3" width="7.5" height="14.5" stroke="currentColor" stroke-width="1.7"/><path d="M12.5 7h2.5M12.5 10.5h2.5M12.5 14h2.5" stroke="currentColor" stroke-width="1.5"/></svg></div><h3>What is being built nearby?</h3><p>Automatic detection of new construction, roads and clearing. Every change is marked on the map with its date.</p><span class="src">Sentinel-2 · change detection</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M1.5 17 7 8l3.5 5L13 9.5 18.5 17Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Is the ground stable?</h3><p>Slope, landslide risk and ground subsidence measured by radar to the millimetre.</p><span class="src">Copernicus DEM · EGMS (InSAR)</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2 7h10a2.5 2.5 0 1 0-2.5-2.5M2 11h13a2.5 2.5 0 1 1-2.5 2.5M2 15h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>What are you breathing?</h3><p>Average NO₂ and aerosol levels across the year, including the heating season.</p><span class="src">Sentinel-5P TROPOMI · CAMS</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section wrap">
+    <div class="section-head">
+      <h2>Four real reports from the prototype</h2>
+      <p>Computed from original Sentinel-2 L2A scenes from 2017–2025. Click to open the full report with the map.</p>
+    </div>
+    <div class="loc-cards" id="loc-cards"></div>
+  </section>
+
+  <section class="band">
+    <div class="section wrap">
+      <div class="section-head"><h2>How a report is made</h2></div>
+      <div class="steps">
+        <div class="step"><span class="n">01 · 2 s</span><h3>You enter an address or plot number</h3><p>We locate the plot in the Polish land register (ULDK GUGiK) and set a 4 × 4 km analysis area.</p></div>
+        <div class="step"><span class="n">02 · ~40 s</span><h3>We process years of observations</h3><p>We read only the needed part of each scene, discard clouds and compute indicators for every 10 × 10 m pixel.</p></div>
+        <div class="step"><span class="n">03 · 5 s</span><h3>You get a report in plain language</h3><p>A 0–100 score, a layered map, charts and a summary that explains what it means for you.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section wrap">
+    <div class="cta-band">
+      <div><h2>See what a full report looks like</h2><p>A map with 9 layers, a 2017–2025 timeline and a risk score for 4 locations.</p></div>
+      <a class="btn btn-primary" href="#demo">Open the demo</a>
+    </div>
+  </section>

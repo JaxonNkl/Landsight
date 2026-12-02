@@ -1,0 +1,148 @@
+<div class="wrap doc-hero">
+    <div class="eyebrow">Technical document · version 0.3 · December 2026</div>
+    <h1 style="margin-top:12px">Landsight system architecture</h1>
+    <p>How to turn petabytes of open satellite data into a report for a single address in under a minute, at a compute cost of a few cents. The prototype already uses the first four sources and the same data access method as the target system.</p>
+    <div class="toc">
+      <a class="chip" href="#arch-flow" data-scroll>Diagram</a><a class="chip" href="#arch-req" data-scroll>Request path</a><a class="chip" href="#arch-data" data-scroll>Data sources</a><a class="chip" href="#arch-method" data-scroll>Methodology</a><a class="chip" href="#arch-stack" data-scroll>Stack</a><a class="chip" href="#arch-cost" data-scroll>Costs</a>
+    </div>
+  </div>
+
+  <section class="wrap" id="arch-flow">
+    <h2 class="sub">High-level diagram</h2>
+    <div class="panel" style="padding:22px 8px">
+      <div class="flow">
+        <div class="flow-col"><h4>Sources <span class="arr">→</span></h4>
+          <div class="node"><b>Copernicus</b><small>Sentinel-1/2/3/5P · EGMS · DEM</small></div>
+          <div class="node"><b>NASA / USGS</b><small>Landsat 8/9 · VIIRS · FIRMS</small></div>
+          <div class="node"><b>Global layers</b><small>WorldCover · JRC GSW</small></div>
+          <div class="node"><b>Polish registers</b><small>ULDK · BDOT10k · ISOK</small></div>
+        </div>
+        <div class="flow-col"><h4>Ingest and catalog <span class="arr">→</span></h4>
+          <div class="node key"><b>STAC catalog</b><small>pgSTAC · scenes, clouds, MGRS tiles</small></div>
+          <div class="node"><b>Harvester</b><small>cron every 6 h · new scenes from AWS/CDSE</small></div>
+          <div class="node"><b>Geocoder</b><small>address → plot → AOI</small></div>
+        </div>
+        <div class="flow-col"><h4>Processing <span class="arr">→</span></h4>
+          <div class="node key"><b>Indicator engine</b><small>Python · xarray · odc-stac · Dask</small></div>
+          <div class="node"><b>Job queue</b><small>Redis + arq · priorities</small></div>
+          <div class="node"><b>ML models</b><small>Prithvi / Clay · change detection, SAR flood</small></div>
+          <div class="node"><b>Poland pre-compute</b><small>5 km chunks · heat, water</small></div>
+        </div>
+        <div class="flow-col"><h4>Data and API <span class="arr">→</span></h4>
+          <div class="node"><b>Raster store</b><small>COG / Zarr on S3 (Cloudflare R2)</small></div>
+          <div class="node"><b>PostGIS</b><small>reports, AOIs, users</small></div>
+          <div class="node key"><b>Report API</b><small>FastAPI · REST + webhooks</small></div>
+          <div class="node"><b>Tile server</b><small>TiTiler · dynamic colour maps</small></div>
+          <div class="node"><b>AI layer</b><small>Claude · summaries, Q&amp;A</small></div>
+        </div>
+        <div class="flow-col"><h4>Products</h4>
+          <div class="node key"><b>Web app</b><small>Next.js · MapLibre GL · deck.gl</small></div>
+          <div class="node"><b>PDF report</b><small>Typst · signature and data hash</small></div>
+          <div class="node"><b>B2B API</b><small>banks, insurers, portals</small></div>
+          <div class="node"><b>Alerts</b><small>address monitoring · e-mail / push</small></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="arch-req">
+    <h2 class="sub">The path of one request</h2>
+    <div class="cols2">
+      <ol class="seq" style="padding:0;margin:0">
+        <li data-n="1"><b>Geocoding</b><span>The address or TERYT plot ID goes to ULDK. We get the plot geometry and the centre of the analysis area.</span> <span class="mono">~300 ms</span></li>
+        <li data-n="2"><b>Cache check</b><span>If the 5 × 5 km chunk has fresh results (&lt; 7 days), the report is assembled straight from stored rasters.</span> <span class="mono">~80% hits after 6 months</span></li>
+        <li data-n="3"><b>STAC query</b><span>We pick scenes from 2017 to now with tile cloud cover &lt; 60%, then apply the exact SCL cloud mask to the area itself.</span> <span class="mono">~2 s</span></li>
+        <li data-n="4"><b>Reading COG fragments</b><span>HTTP range requests fetch only the pixels of the area (≈ 0.3 MB per band instead of a 200 MB scene).</span> <span class="mono">~25 s, 16 threads</span></li>
+        <li data-n="5"><b>Indicators and scores</b><span>NDVI, MNDWI, HAND, heat island, change detection, slope. A 0–100 score with weights calibrated on ISOK data and damage history.</span> <span class="mono">~4 s</span></li>
+        <li data-n="6"><b>AI summary</b><span>The language model receives only the numbers from the report and returns a plain-language description with references to map layers.</span> <span class="mono">~3 s</span></li>
+        <li data-n="7" style="padding-bottom:0"><b>Report and PDF</b><span>Stored in PostGIS, tiles via TiTiler, a PDF with a hash of the scenes used so the report can be reproduced.</span> <span class="mono">~2 s</span></li>
+      </ol>
+      <div class="card">
+        <h3>Design principles</h3>
+        <ul>
+          <li><b>Fetch pixels, not files.</b> Cloud-Optimized GeoTIFF and STAC let us read parts of scenes straight from public buckets without copying the archive.</li>
+          <li><b>Reproducibility.</b> Every number carries a source scene ID and an algorithm version. A 2026 report can be recomputed identically in 2030.</li>
+          <li><b>Many sensors, one answer.</b> Clouds cover Poland on ~65% of days, so Sentinel-1 radar fills the gaps in optical flood analysis.</li>
+          <li><b>Explainable, not a black box.</b> The 0–100 score breaks down into components, each with its own map layer.</li>
+          <li><b>Pre-compute where demand is.</b> The largest cities are computed weekly in advance, the rest of the country on demand.</li>
+        </ul>
+        <div class="formula">AOI 4×4 km · 160,000 px · ~150 scenes · ~2 bands = ~48 M pixel reads per report</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="arch-data">
+    <h2 class="sub">Data sources</h2>
+    <div class="tbl-wrap"><table class="t">
+      <thead><tr><th>Source</th><th>What it measures</th><th>Resolution</th><th>Revisit</th><th>Licence</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td><b>Sentinel-2 L2A</b></td><td>Reflectance in 13 bands: vegetation, water, built-up areas, change</td><td class="m">10–20 m</td><td class="m">2–5 days</td><td>Copernicus, free</td><td><span class="tag live">in prototype</span></td></tr>
+        <tr><td><b>ESA WorldCover</b></td><td>Land cover classes (11 classes)</td><td class="m">10 m</td><td class="m">2020, 2021</td><td>CC BY 4.0</td><td><span class="tag live">in prototype</span></td></tr>
+        <tr><td><b>Copernicus DEM GLO-30</b></td><td>Elevation, slope, HAND</td><td class="m">30 m</td><td class="m">static</td><td>Copernicus DEM</td><td><span class="tag live">in prototype</span></td></tr>
+        <tr><td><b>JRC Global Surface Water</b></td><td>Water occurrence 1984–2021</td><td class="m">30 m</td><td class="m">yearly</td><td>Free, with attribution</td><td><span class="tag live">in prototype</span></td></tr>
+        <tr><td><b>Sentinel-1 GRD</b></td><td>Radar: water under clouds and at night</td><td class="m">10 m</td><td class="m">6–12 days</td><td>Copernicus, free</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>Landsat 8/9 TIRS</b></td><td>Land surface temperature (LST)</td><td class="m">100 m → 30 m</td><td class="m">8 days</td><td>Public domain</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>EGMS (InSAR)</b></td><td>Subsidence and ground motion, mm/year</td><td class="m">points ~20 m</td><td class="m">yearly</td><td>Copernicus, free</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>ISOK (Polish Waters)</b></td><td>Official flood hazard maps Q1%, Q10%</td><td class="m">vector</td><td class="m">6-year cycle</td><td>Public data</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>ULDK / BDOT10k</b></td><td>Plot boundaries, buildings, water network</td><td class="m">vector</td><td class="m">current</td><td>Public data</td><td><span class="tag">MVP</span></td></tr>
+        <tr><td><b>Sentinel-5P TROPOMI</b></td><td>NO₂, aerosols, CO, CH₄</td><td class="m">5.5 × 3.5 km</td><td class="m">daily</td><td>Copernicus, free</td><td><span class="tag">v1.1</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="wrap" id="arch-method">
+    <h2 class="sub">Indicator methodology</h2>
+    <div class="cols3">
+      <div class="card"><h3>Greenery</h3><p>NDVI from every scene after the SCL cloud mask (we accept only scenes with ≥ 97% clear pixels in the area). The summer composite is the June–August median.</p><div class="formula">NDVI = (B08 − B04) / (B08 + B04)</div></div>
+      <div class="card"><h3>Water and flooding</h3><p>MNDWI detects water even when it is muddy. A flood is any water pixel after the event that was land before it and is not part of JRC permanent water.</p><div class="formula">MNDWI = (B03 − B11) / (B03 + B11) &gt; 0.05</div></div>
+      <div class="card"><h3>Height above the river</h3><p>HAND (Height Above Nearest Drainage): the difference between ground elevation and the surface of the nearest permanent water. Below 3 m is a real hazard zone.</p><div class="formula">HAND = DEM(p) − DEM(nearest water)</div></div>
+      <div class="card"><h3>Changes nearby</h3><p>A drop in the summer NDVI median of more than 0.22 where vegetation used to be (&gt; 0.45). Morphological opening removes noise; we report patches ≥ 0.4 ha.</p><div class="formula">ΔNDVI = NDVI(year) − NDVI(base year) &lt; −0.22</div></div>
+      <div class="card"><h3>Heat island</h3><p>In the prototype, an approximation from the share of sealed surfaces and missing greenery within ~150 m. In the MVP, land surface temperature from Landsat TIRS on the hottest summer days.</p><div class="formula">H = 0.55 · sealing + 0.45 · built-up(250 m)</div></div>
+      <div class="card"><h3>0–100 score</h3><p>A weighted average of five components. A high flood risk caps the overall score at 55, whatever the rest.</p><div class="formula">32% water · 20% heat · 20% greenery · 16% terrain · 12% change</div></div>
+    </div>
+  </section>
+
+  <section class="wrap" id="arch-stack">
+    <h2 class="sub">Technology stack</h2>
+    <div class="tbl-wrap"><table class="t">
+      <thead><tr><th>Layer</th><th>Technology</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td><b>Frontend</b></td><td><span class="tag">Next.js 15</span><span class="tag">MapLibre GL</span><span class="tag">deck.gl</span><span class="tag">Tailwind</span></td><td>SSR for location page SEO, vector maps without a Mapbox licence, raster layers on the GPU.</td></tr>
+        <tr><td><b>API</b></td><td><span class="tag">FastAPI</span><span class="tag">Pydantic</span><span class="tag">TiTiler</span></td><td>The same language as the compute engine, dynamic tiles from COGs without pre-rendering.</td></tr>
+        <tr><td><b>Compute</b></td><td><span class="tag">xarray</span><span class="tag">odc-stac</span><span class="tag">rasterio</span><span class="tag">Dask</span><span class="tag">scipy</span></td><td>The EO industry standard: lazy loading of scene stacks, scaling from a laptop to a cluster.</td></tr>
+        <tr><td><b>ML</b></td><td><span class="tag">PyTorch</span><span class="tag">TorchGeo</span><span class="tag">Prithvi-EO-2.0</span></td><td>NASA/IBM foundation models fine-tuned on Polish data (2024 floods, BDOT10k).</td></tr>
+        <tr><td><b>Data</b></td><td><span class="tag">PostgreSQL 17 + PostGIS</span><span class="tag">pgSTAC</span><span class="tag">Redis</span><span class="tag">R2 / S3</span></td><td>One database for the catalog and reports; R2 has no egress fees for tiles.</td></tr>
+        <tr><td><b>Infrastructure</b></td><td><span class="tag">Hetzner + AWS eu-central-1</span><span class="tag">Kubernetes (k3s)</span><span class="tag">Terraform</span></td><td>Cheap CPU for compute, an AWS region close to Sentinel data on AWS Open Data.</td></tr>
+        <tr><td><b>Payments and accounts</b></td><td><span class="tag">Stripe</span><span class="tag">Przelewy24 / BLIK</span><span class="tag">Clerk</span></td><td>In Poland, BLIK is a must for one-off payment conversion.</td></tr>
+        <tr><td><b>Observability</b></td><td><span class="tag">OpenTelemetry</span><span class="tag">Grafana</span><span class="tag">Sentry</span></td><td>Report time and cost per report as the main operational metrics.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="wrap" id="arch-cost">
+    <h2 class="sub">Cost estimate (MVP, 3,000 reports a month)</h2>
+    <div class="cols2">
+      <div class="tbl-wrap"><table class="t" style="min-width:0">
+        <thead><tr><th>Item</th><th style="text-align:right">PLN / month</th></tr></thead>
+        <tbody>
+          <tr><td>Compute workers (4 × 16 vCPU, Hetzner)</td><td class="m r">1,100</td></tr>
+          <tr><td>API, frontend, managed database</td><td class="m r">650</td></tr>
+          <tr><td>R2 raster storage (2 TB) + transfer</td><td class="m r">140</td></tr>
+          <tr><td>Language model (summaries and Q&amp;A)</td><td class="m r">400</td></tr>
+          <tr><td>Monitoring, e-mail, domains</td><td class="m r">210</td></tr>
+          <tr><td><b>Total</b></td><td class="m r"><b>2,500</b></td></tr>
+        </tbody>
+      </table></div>
+      <div class="card">
+        <h3>Unit economics</h3>
+        <p>Satellite data is free. We pay only for compute and for storing results.</p>
+        <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:6px">
+          <div class="kpi"><b>~PLN 0.83</b><span>cost of one report</span></div>
+          <div class="kpi"><b>PLN 39</b><span>price of a full report (~€9)</span></div>
+          <div class="kpi"><b>~94%</b><span>gross margin after payment fees</span></div>
+          <div class="kpi"><b>~65</b><span>reports a month to cover infrastructure</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div style="height:64px"></div>
