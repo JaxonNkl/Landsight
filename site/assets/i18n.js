@@ -15,7 +15,7 @@ window.LS_I18N = {
     "search.more": "Wersja MVP obsłuży każdy adres i numer działki w Polsce.",
     "demo.report": "Raport", "demo.loading": "Wczytywanie scen…", "demo.layers": "Warstwy", "demo.map": "Mapa warstw satelitarnych",
     "demo.zoomIn": "Przybliż", "demo.zoomOut": "Oddal", "demo.zoomReset": "Pokaż cały obszar",
-    "demo.play": "Odtwórz oś czasu", "demo.pause": "Zatrzymaj", "demo.year": "Rok", "demo.compare": "Porównaj",
+    "demo.play": "Odtwórz oś czasu", "demo.pause": "Zatrzymaj", "demo.year": "Rok", "demo.compare": "Porównaj", "demo.labels": "Ulice i nazwy",
     "demo.scenes": "scen", "demo.dataTo": "Dane do {d}",
 
     "score.title": "Ocena lokalizacji", "score.label": "LANDSIGHT SCORE", "score.summary": "Podsumowanie",
@@ -118,7 +118,7 @@ window.LS_I18N = {
     "search.more": "The MVP will cover every address and plot number in Poland.",
     "demo.report": "Report", "demo.loading": "Loading scenes…", "demo.layers": "Layers", "demo.map": "Satellite layer map",
     "demo.zoomIn": "Zoom in", "demo.zoomOut": "Zoom out", "demo.zoomReset": "Show the whole area",
-    "demo.play": "Play the timeline", "demo.pause": "Pause", "demo.year": "Year", "demo.compare": "Compare",
+    "demo.play": "Play the timeline", "demo.pause": "Pause", "demo.year": "Year", "demo.compare": "Compare", "demo.labels": "Streets and names",
     "demo.scenes": "scenes", "demo.dataTo": "Data to {d}",
 
     "score.title": "Location score", "score.label": "LANDSIGHT SCORE", "score.summary": "Summary",
