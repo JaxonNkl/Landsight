@@ -93,9 +93,14 @@ async function handleApi(req, url, ctx, env) {
     if (bbox.length !== 4 || bbox.some(v => !Number.isFinite(v)) || ![2048, 4096].includes(px) || bbox[2] - bbox[0] > 20000 || bbox[3] - bbox[1] > 20000) return json({ error: "bad_request" }, 400);
     const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
       `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
-    const r = await fetch(u, { headers: { "user-agent": UA }, cf: { cacheEverything: true, cacheTtl: 2592000 } });
+    const key = new Request(`${url.origin}/api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}`);
+    const hit = await caches.default.match(key);
+    if (hit) return hit;
+    const r = await fetch(u, { headers: { "user-agent": UA } });
     if (!r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) return json({ error: "ortho_unavailable" }, 502);
-    return new Response(r.body, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=2592000" } });
+    const res = new Response(r.body, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=2592000" } });
+    ctx.waitUntil(caches.default.put(key, res.clone()));
+    return res;
   }
 
   if (p === "/api/stac" && req.method === "POST") {
