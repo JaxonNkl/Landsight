@@ -520,8 +520,6 @@ function bindSearch() {
     let h = hits.map((id, i) => `<button type="button" data-loc="${id}" class="${i === hl ? "hl" : ""}">${pin}<span>${esc(locName(id))}<small>${esc(R[id].addr)}</small></span></button>`).join("");
     if (API) {
       h = (hits.length ? `<div class="sg-h">${esc(t("dyn.demo"))}</div>` + h : "");
-      const mine = recent.get().filter(x => x.id !== state.loc && /^r-\d+-\d+$/.test(x.id) && (!v || norm(x.name).includes(v))).slice(0, 5);
-      if (mine.length) h = `<div class="sg-h">${esc(t("dyn.recent"))}</div>` + mine.map(x => `<button type="button" data-loc="${esc(x.id)}">${pin}<span>${esc(shortLabel(x.name))}<small>${esc(t("dyn.kind"))} · ${x.total}/100</small></span></button>`).join("") + h;
       if (v.length >= 3) {
         h += `<div class="sg-h">${esc(t("dyn.addresses"))}</div>`;
         const g = geo.q === q.value.trim() ? geo.res : null;
@@ -609,12 +607,7 @@ function showError(code) {
   $("dyn-retry").hidden = !lastReq || ["outside_poland", "too_few_scenes", "no_api"].includes(code);
 }
 const keyOf = (lat, lon) => `r-${Math.round(lat * 1e4)}-${Math.round(lon * 1e4)}`;
-// krótka lista ostatnich raportów (same nazwy i oceny; pełne raporty są w IndexedDB)
-const recent = {
-  get() { try { const l = JSON.parse(ls.get("landsight.recent") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } },
-  add(r) { const l = recent.get().filter(x => x.id !== r.id); l.unshift({ id: r.id, name: r.name, total: r.scores.total }); ls.set("landsight.recent", JSON.stringify(l.slice(0, 8))); },
-};
-function useBundle(b) { const r = b.report; r.layers = b.layers; R[r.id] = r; recent.add(r); return r; }
+function useBundle(b) { const r = b.report; r.layers = b.layers; R[r.id] = r; return r; }
 async function startDynamic(lat, lon, label) {
   await apiReady;
   lastReq = { lat, lon, label };
@@ -649,20 +642,7 @@ async function openDynamic(h) {
   const [la, lo] = h.slice(2).split("-").map(v => +v / 1e4);
   startDynamic(la, lo, "");
 }
-function bindPrint() {
-  // druk działa poza podglądem Claude (tam window.print jest zablokowane); build ustawia LS_CONFIG.print
-  if (!(window.LS_CONFIG && window.LS_CONFIG.print)) return;
-  $("pdf").hidden = false;
-  $("pdf").addEventListener("click", () => {
-    const r = R[state.loc];
-    $("print-meta").textContent = `${t("pdf.meta", { d: new Date().toLocaleDateString(loc()) })} · ${location.href}`;
-    if (r) document.title = `Landsight · ${locName(r.id)}`;
-    window.print();
-    setTimeout(() => { document.title = "Landsight"; }, 1000);
-  });
-}
 function bindDynamic() {
-  bindPrint();
   $("dyn-retry").addEventListener("click", () => lastReq && startDynamic(lastReq.lat, lastReq.lon, lastReq.label));
   $("dyn-close").addEventListener("click", () => { dynToken++; if (engine) { engine.terminate(); engine = null; } hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
   $("share").addEventListener("click", async () => {

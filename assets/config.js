@@ -1,1 +1,1 @@
-window.LS_CONFIG = { api: false, print: true };
+window.LS_CONFIG = { api: false };
