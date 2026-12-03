@@ -58,7 +58,7 @@ window.LS_I18N = {
     "ln.heat": "Ekspozycja na miejską wyspę ciepła: udział powierzchni uszczelnionych i brak zieleni. W MVP: temperatura powierzchni z Landsat.",
     "ln.relief": "Model terenu z cieniowaniem (LiDAR GUGiK, grunt bez budynków i drzew; zapasowo Copernicus GLO-30). Kolor oznacza wysokość względną w obrębie obszaru.", "prov.dem": "Model terenu: {s}",
     "ln.event": "Scena z {d}, kilka dni po kulminacji fali. Na niebiesko: woda poza stałym korytem (MNDWI > 0,05, wcześniej ląd). W trybie porównania: {p} i {d}.",
-    "lg.scene": "Scena: {s}", "lg.aerial": "© GUGiK, geoportal.gov.pl", "lg.aerialLoading": "wczytywanie…", "lg.aerialWait": "Wczytuję ostre zdjęcie lotnicze…", "lg.loss": "Utrata zieleni", "lg.gain": "Przyrost zieleni", "lg.low": "niskie", "lg.highExp": "wysokie narażenie", "lg.perm": "stała woda",
+    "lg.scene": "Scena: {s}", "lg.aerial": "© GUGiK, geoportal.gov.pl", "lg.aerialLoading": "wczytywanie…", "lg.aerialWait": "Wczytuję ostre zdjęcie lotnicze…", "lg.detailWait": "Wczytuję szczegółową mapę…", "lg.loss": "Utrata zieleni", "lg.gain": "Przyrost zieleni", "lg.low": "niskie", "lg.highExp": "wysokie narażenie", "lg.perm": "stała woda",
     "lg.rare": "sporadycznie", "lg.always": "zawsze woda", "lg.cool": "chłodniej", "lg.hot": "wyspa ciepła", "lg.eventHa": "Woda poza korytem: {ha} ha",
 
     "wc.10": "Las", "wc.20": "Zarośla", "wc.30": "Łąki i trawy", "wc.40": "Uprawy", "wc.50": "Zabudowa", "wc.60": "Grunt odsłonięty", "wc.70": "Śnieg i lód", "wc.80": "Woda", "wc.90": "Mokradła", "wc.95": "Namorzyny", "wc.100": "Mchy i porosty",
@@ -172,7 +172,7 @@ window.LS_I18N = {
     "ln.heat": "Urban heat island exposure: the share of sealed surfaces and missing greenery. In the MVP: land surface temperature from Landsat.",
     "ln.relief": "Terrain model with hillshading (GUGiK LiDAR, bare ground without buildings or trees; Copernicus GLO-30 as a fallback). Colour shows relative elevation within the area.", "prov.dem": "Terrain model: {s}",
     "ln.event": "Scene from {d}, a few days after the flood peak. Blue: water outside the permanent channel (MNDWI > 0.05, land before). In compare mode: {p} and {d}.",
-    "lg.scene": "Scene: {s}", "lg.aerial": "© GUGiK, geoportal.gov.pl", "lg.aerialLoading": "loading…", "lg.aerialWait": "Loading the sharp aerial photo…", "lg.loss": "Greenery lost", "lg.gain": "Greenery gained", "lg.low": "low", "lg.highExp": "high exposure", "lg.perm": "permanent water",
+    "lg.scene": "Scene: {s}", "lg.aerial": "© GUGiK, geoportal.gov.pl", "lg.aerialLoading": "loading…", "lg.aerialWait": "Loading the sharp aerial photo…", "lg.detailWait": "Loading the detailed map…", "lg.loss": "Greenery lost", "lg.gain": "Greenery gained", "lg.low": "low", "lg.highExp": "high exposure", "lg.perm": "permanent water",
     "lg.rare": "occasional", "lg.always": "always water", "lg.cool": "cooler", "lg.hot": "heat island", "lg.eventHa": "Water outside the channel: {ha} ha",
 
     "wc.10": "Tree cover", "wc.20": "Shrubland", "wc.30": "Grassland", "wc.40": "Cropland", "wc.50": "Built-up", "wc.60": "Bare ground", "wc.70": "Snow and ice", "wc.80": "Water", "wc.90": "Wetland", "wc.95": "Mangroves", "wc.100": "Moss and lichen",
