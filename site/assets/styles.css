@@ -402,3 +402,4 @@ table.t td.r{text-align:right}
 .aer-load{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:rgba(4,6,10,.82);color:#E6EBF4;font-size:13px;padding:9px 14px;border-radius:999px;z-index:2;pointer-events:none;white-space:nowrap}
 .aer-load i{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.25);border-top-color:#8C9EFF;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+.parcel{font-size:12px;color:var(--ink-2);margin-top:4px}

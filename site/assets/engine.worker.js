@@ -260,8 +260,13 @@ async function compute({ lat, lon, label, api }) {
   let cat = await stacSearch(a, api);
   if (!cat || !cat.length) cat = await s3Catalog(a);
   if (!cat.length) throw new EngineError("too_few_scenes");
+  // jedna scena na dzień; preferujemy kafel MGRS ze środkiem obszaru (dzięki zakładkom zawsze obejmuje całe 4×4 km),
+  // potem mniej braków danych w kaflu, potem nowsze przetworzenie (_1_ przed _0_)
+  const homeTile = mgrs.forward([a.lon, a.lat], 0);
+  const rank = c => { const [, tile, , ver] = c.id.split("_"); return [tile === homeTile ? 0 : 1, c.nodata, -Number(ver || 0)]; };
+  const better = (x, y) => { const p = rank(x), q = rank(y); for (let k = 0; k < p.length; k++) if (p[k] !== q[k]) return p[k] < q[k]; return false; };
   const byDate = new Map();
-  for (const c of cat) { const d = c.id.split("_")[2]; const prev = byDate.get(d); if (!prev || c.nodata < prev.nodata || (c.nodata === prev.nodata && c.id > prev.id)) byDate.set(d, c); }
+  for (const c of cat) { const d = c.id.split("_")[2]; const prev = byDate.get(d); if (!prev || better(c, prev)) byDate.set(d, c); }
   const scenes = [...byDate.values()].filter(c => c.nodata < 85).map(c => ({ ...c, date: c.id.split("_")[2], prefix: prefixOf(c.id) }));
   say("list", 0.08);
 

@@ -98,7 +98,7 @@ function loadGray(key, src) {
   return ARR[key];
 }
 let reportsLoaded = false;
-const loadReports = () => Promise.all(LOCS.map(async id => { R[id] = await (await fetch(`data/${id}/report.json`)).json(); })).then(() => { reportsLoaded = true; });
+const loadReports = () => Promise.all(LOCS.map(async id => { R[id] = applyGov(await (await fetch(`data/${id}/report.json`)).json()); })).then(() => { reportsLoaded = true; });
 
 // ---------- oceny i teksty raportu ----------
 const lvl = s => s >= 75 ? ["good", t("lvl.low")] : s >= 45 ? ["warn", t("lvl.mid")] : ["bad", t("lvl.high")];
@@ -107,8 +107,8 @@ const gradeColor = v => v >= 70 ? "var(--good)" : v >= 55 ? "var(--warn)" : "var
 function catsFor(r) {
   const m = r.metrics, s = r.scores, noWater = m.water_dist >= 4000;
   return [
-    { k: "flood", s: s.flood, layer: r.event ? "event" : "flood",
-      why: r.event ? (r.event.near_pct > 0 ? t("why.floodEvent", { d: dateFmt(r.event.date), p: fmt(r.event.near_pct), h: fmt(m.hand) }) : t("why.floodEventFar", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), h: fmt(m.hand) })) : noWater ? t("why.floodNone") : m.water_dist > 1000 ? t("why.floodFar", { d: fmt0(m.water_dist) }) : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) }) },
+    { k: "flood", s: s.flood, layer: r.isok ? "isok" : r.event ? "event" : "flood",
+      why: (r.isok ? isokWhy(r) + " " : "") + (r.event ? (r.event.near_pct > 0 ? t("why.floodEvent", { d: dateFmt(r.event.date), p: fmt(r.event.near_pct), h: fmt(m.hand) }) : t("why.floodEventFar", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), h: fmt(m.hand) })) : noWater ? t("why.floodNone") : m.water_dist > 1000 ? t("why.floodFar", { d: fmt0(m.water_dist) }) : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) })) },
     { k: "heat", s: s.heat, layer: "heat", why: t("why.heat", { v: fmt(m.heat * 100, 0), a: fmt(m.heat_aoi * 100, 0) }) },
     { k: "green", s: s.green, layer: "ndvi", inv: true, why: t("why.green", { g: fmt(m.green500), y: r.first, g0: fmt(m.green_first) }) },
     { k: "terrain", s: s.terrain, layer: "relief", why: t("why.terrain", { s: fmt(m.slope), e: fmt0(r.dem.at) }) + (m.slope > 12 ? t("why.terrainSteep") : "") },
@@ -117,7 +117,10 @@ function catsFor(r) {
 }
 function summaryFor(r) {
   const m = r.metrics, s = r.scores, P = [], g = fmt(m.green500, 0);
+  const i = r.isok;
+  if (i && (i.hist_pt || i.haz_pt || i.hist_near > 5)) P.push(i.hist_pt ? t("sum.isokHistPt", { d: histDate(i) || "—" }) : i.haz_pt ? t("sum.isokHazPt") : t("sum.isokHistNear", { p: fmt(i.hist_near, 0), d: histDate(i) || "—" }));
   if (r.event) P.push(t("sum.event", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), near: r.event.near_pct > 0 ? t("sum.eventNear") : "" }));
+  else if (i && (i.hist_pt || i.haz_pt || i.hist_near > 5)) { /* ocena powodzi już opisana danymi urzędowymi */ }
   else if (s.flood >= 80) P.push(m.water_dist >= 4000 ? t("sum.floodNone") : m.water_dist > 1000 ? t("sum.floodFar", { d: fmt0(m.water_dist) }) : t("sum.floodLow", { h: fmt(m.hand) }));
   else P.push(t("sum.floodMid", { h: fmt(m.hand) }));
   P.push(t(s.heat < 40 ? "sum.heatHigh" : s.heat >= 70 ? "sum.heatLow" : "sum.heatMid", { g }));
@@ -125,6 +128,83 @@ function summaryFor(r) {
   if (m.slope > 12) P.push(t("sum.slope", { s: fmt(m.slope, 0) }));
   return P;
 }
+
+
+// ---------- dane urzędowe: ISOK/WORP (Wody Polskie) i działka (ULDK GUGiK) ----------
+// Ta sama logika co scripts/gov_data.py (raporty demo mają te pola policzone z góry).
+function applyGov(r) {
+  if (!r.scores_raw) r.scores_raw = { ...r.scores };
+  const s = { ...r.scores_raw }, i = r.isok;
+  if (i) {
+    const cap = i.hist_pt ? 20 : i.haz_pt ? 50 : i.hist_near > 5 ? 55 : i.haz_near > 20 ? 70 : 100;
+    s.flood = Math.min(s.flood, cap);
+  }
+  let total = Math.round(s.flood * 0.32 + s.heat * 0.2 + s.green * 0.2 + s.terrain * 0.16 + s.stability * 0.12);
+  if (s.flood < 40) total = Math.min(total, 55);
+  s.total = total; r.scores = s; return r;
+}
+const histDate = i => i && i.hist_dates && i.hist_dates.length ? i.hist_dates.map(d => monthYear(d)).join(", ") : "";
+const monthYear = ym => { const [y, m] = ym.split("-").map(Number); return new Date(y, m - 1, 15).toLocaleDateString(loc(), { month: "long", year: "numeric" }); };
+function isokWhy(r) {
+  const i = r.isok; if (!i) return "";
+  if (i.hist_pt) return t("why.isokHistPt", { d: histDate(i) || "—" });
+  if (i.haz_pt) return t("why.isokHazPt") + (i.hist_near > 0 ? " " + t("why.isokHistNear", { p: fmt(i.hist_near, 0), d: histDate(i) || "—" }) : "");
+  if (i.hist_near > 0) return t("why.isokHistNear", { p: fmt(i.hist_near, 0), d: histDate(i) || "—" });
+  if (i.haz_near > 0) return t("why.isokHazNear", { p: fmt(i.haz_near, 0) });
+  return t("why.isokNone");
+}
+const WORP = "https://wody.isok.gov.pl/wss/INSPIRE/INSPIRE_NZ_HY_WORP_WMS?SERVICE=WMS&VERSION=1.3.0&";
+async function ensureGov(r) {
+  if (r.isok && r.parcel !== undefined) return false;
+  const n = r.px, epsg = 25800 + r.epsg % 100, b = r.bounds.join(","), px = Math.min(n - 1, Math.floor(r.pin[0] * n)), py = Math.min(n - 1, Math.floor(r.pin[1] * n));
+  const c = document.createElement("canvas"); c.width = c.height = n; const x = c.getContext("2d", { willReadFrequently: true });
+  const mask = async layer => {
+    const blob = await (await fetch(`${WORP}REQUEST=GetMap&LAYERS=${layer}&STYLES=&CRS=EPSG:${epsg}&BBOX=${b}&WIDTH=${n}&HEIGHT=${n}&FORMAT=image/png&TRANSPARENT=TRUE`)).blob();
+    const bmp = await createImageBitmap(blob); x.clearRect(0, 0, n, n); x.drawImage(bmp, 0, 0);
+    const d = x.getImageData(0, 0, n, n).data, m = new Uint8Array(n * n);
+    for (let k = 0; k < m.length; k++) m[k] = d[k * 4 + 3] > 0 ? 1 : 0;
+    const out = x.createImageData(n, n); for (let k = 0; k < m.length; k++) { const v = m[k] * 255; out.data[k * 4] = out.data[k * 4 + 1] = out.data[k * 4 + 2] = v; out.data[k * 4 + 3] = 255; }
+    x.putImageData(out, 0, 0); return { m, uri: c.toDataURL("image/png") };
+  };
+  try {
+    if (!r.isok) {
+      const [haz, hist] = await Promise.all([mask("NZ.HazardArea"), mask("NZ.ObservedEvent")]);
+      let nd = 0, hz = 0, hs = 0, best = -1, bd = 1e9;
+      for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) { const d2 = (yy - py) ** 2 + (xx - px) ** 2; if (d2 * 100 > 250 * 250) continue;
+        const k = yy * n + xx; nd++; hz += haz.m[k]; hs += hist.m[k]; if (hist.m[k] && d2 < bd) { bd = d2; best = k; } }
+      let dates = [];
+      if (best >= 0) { try { const tx = await (await fetch(`${WORP}REQUEST=GetFeatureInfo&LAYERS=NZ.ObservedEvent&QUERY_LAYERS=NZ.ObservedEvent&STYLES=&CRS=EPSG:${epsg}&BBOX=${b}&WIDTH=${n}&HEIGHT=${n}&I=${best % n}&J=${Math.floor(best / n)}&INFO_FORMAT=text/plain&FEATURE_COUNT=5`)).text();
+        dates = [...new Set([...tx.matchAll(/validfrom = (\d{4}-\d{2})/g)].map(m => m[1]))].sort(); } catch (e) {} }
+      r.isok = { haz_pt: !!haz.m[py * n + px], hist_pt: !!hist.m[py * n + px], haz_near: +(hz / nd * 100).toFixed(1), hist_near: +(hs / nd * 100).toFixed(1), hist_dates: dates, source: "WORP 2025, Wody Polskie (INSPIRE)" };
+      r.layers["isok_haz.png"] = haz.uri; r.layers["isok_hist.png"] = hist.uri;
+    }
+    if (r.parcel === undefined) r.parcel = await fetchParcel(r);
+  } catch (e) { console.warn("dane urzędowe niedostępne", e); return false; }
+  applyGov(r);
+  const { layers, ...report } = r; await idb.put(r.id, { report, layers }); recent.add(r);
+  return true;
+}
+async function fetchParcel(r) {
+  try {
+    const tx = await (await fetch(`https://uldk.gugik.gov.pl/?request=GetParcelByXY&xy=${r.lon},${r.lat},4326&result=geom_wkt,id,voivodeship,county,commune,region,parcel&srid=4326`)).text();
+    const lines = tx.trim().split("\n"); if (lines[0].trim() !== "0" || lines.length < 2) return null;
+    const parts = lines[1].split("|"), crs = "EPSG:" + r.epsg;
+    if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+    const tr = proj4("EPSG:4326", crs), [bx0, , , by1] = r.bounds;
+    const utm = [...parts[0].matchAll(/(-?\d+\.\d+) (-?\d+\.\d+)/g)].map(m => tr.forward([+m[1], +m[2]]));
+    let a = 0; for (let k = 0; k < utm.length; k++) { const [x0, y0] = utm[k], [x1, y1] = utm[(k + 1) % utm.length]; a += x0 * y1 - x1 * y0; }
+    return { id: parts[1] || "", commune: parts[4] || "", region: parts[5] || "", number: parts[6] || "", area_m2: Math.round(Math.abs(a) / 2),
+      ring: utm.map(([X, Y]) => [+((X - bx0) / 10).toFixed(2), +((by1 - Y) / 10).toFixed(2)]), source: "ULDK GUGiK" };
+  } catch (e) { return null; }
+}
+function drawParcel(r, ox, oy, s, g = ctx) {
+  const ring = r.parcel && r.parcel.ring; if (!ring || ring.length < 3) return;
+  g.beginPath(); ring.forEach(([x, y], k) => (k ? g.lineTo : g.moveTo).call(g, ox + x * s, oy + y * s)); g.closePath();
+  g.lineJoin = "round"; g.lineWidth = Math.max(3, s * 0.5); g.strokeStyle = "rgba(0,0,0,.55)"; g.stroke();
+  g.lineWidth = Math.max(1.6, s * 0.25); g.strokeStyle = "#FFD60A"; g.stroke();
+  g.fillStyle = "rgba(255,214,10,.12)"; g.fill();
+}
+const parcelLine = p => p ? t("parcel.line", { id: p.id, a: p.area_m2 >= 10000 ? fmt(p.area_m2 / 10000, 2) + " ha" : fmt0(p.area_m2) + " m²", r: [p.region, p.commune].filter(Boolean).join(", ") }) : "";
 
 // ---------- start ----------
 function renderLocCards() {
@@ -173,7 +253,8 @@ const LAYERS = [
   { id: "relief", sw: "linear-gradient(90deg,#2F5D3A,#C8B77A,#F2EEE6)" },
 ];
 const EVENT_LAYER = { id: "event", event: true };
-const layerDef = id => id === "event" ? EVENT_LAYER : LAYERS.find(l => l.id === id);
+const ISOK_LAYER = { id: "isok", sw: "linear-gradient(90deg,#9ED8F5,#1F4FD1)" };
+const layerDef = id => id === "isok" ? ISOK_LAYER : id === "event" ? EVENT_LAYER : LAYERS.find(l => l.id === id);
 
 // ---------- demo ----------
 let mapReady = false, cv, ctx, dpr = 1, size = 600, comp = {}, playing = null, hover = null;
@@ -204,7 +285,7 @@ async function selectLoc(id, force) {
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
   renderReport(r); renderLayers(r); loadAerial(r, 1024);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
-  const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : []);
+  const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
   const [g] = await Promise.all([
     Promise.all(grays.map(n => gl(n + ".png"))),
@@ -216,11 +297,17 @@ async function selectLoc(id, force) {
   if (state.loc !== id) return;
   grays.forEach((n, i) => comp[n] = g[i]);
   comp.hill = hillshade(comp.dem, r);
+  if (isDyn(id) && !(r.isok && r.parcel !== undefined)) ensureGov(r).then(async ok => {
+    if (!ok || state.loc !== id) return;
+    await Promise.all(["isok_haz", "isok_hist"].map(async nm => { comp[nm] = await loadGray(AK(r, nm + ".png"), asset(r, nm + ".png")); }));
+    renderReport(r); renderLayers(r); draw();
+  });
   loadLabels(r);
   $("loading").hidden = true; resizeMap(); updateReadout(null);
 }
 function renderLayers(r) {
   const L = LAYERS.slice(); if (r.event) L.splice(1, 0, EVENT_LAYER);
+  if (r.isok) L.splice(r.event ? 2 : 1, 0, ISOK_LAYER);
   $("layers").innerHTML = L.map(l => `<button class="lyr${l.event ? " event" : ""}" data-layer="${l.id}" aria-pressed="${state.layer === l.id}">${l.event ? '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>' : `<span class="sw" style="background:${l.sw}"></span>`}${esc(t("ly." + l.id))}</button>`).join("");
   const yi = $("year"); yi.max = r.years.length - 1; yi.value = state.yi;
   $("ticks").innerHTML = r.years.map((y, i) => `<span data-i="${i}">’${String(y.year).slice(2)}</span>`).join("");
@@ -240,7 +327,8 @@ function renderLegend(id) {
   const g = (lut, a = 0, b = 255) => { const s = []; for (let i = a; i <= b; i += (b - a) / 8) { const k = Math.round(i) * 4; s.push(`rgb(${LUT[lut][k]},${LUT[lut][k + 1]},${LUT[lut][k + 2]})`); } return `linear-gradient(90deg,${s.join(",")})`; };
   const r = R[state.loc]; let h = "";
   const cls = (c, txt) => `<span class="cls"><i style="background:${c}"></i>${esc(txt)}</span>`;
-  if (id === "rgb") h = `<span class="mono">${esc(t("lg.scene", { s: r.years[state.yi].scene }))}</span>`;
+  if (id === "isok") h = `<span class="cls"><i style="background:#9ED8F5"></i>${esc(t("lg.isokHaz"))}</span><span class="cls"><i style="background:#1F4FD1"></i>${esc(t("lg.isokHist"))}${r.isok && histDate(r.isok) ? " (" + esc(histDate(r.isok)) + ")" : ""}</span><span class="cls"><i style="background:#FFD60A"></i>${esc(t("lg.parcel"))}</span>`;
+  else if (id === "rgb") h = `<span class="mono">${esc(t("lg.scene", { s: r.years[state.yi].scene }))}</span>`;
   else if (id === "aerial") h = `<span>${esc(t("lg.aerial"))}</span>`;
   else if (id === "ndvi") h = `<span>${fmt(0)}</span><span class="ramp" style="background:${g("ndvi", 128, 255)}"></span><span>${fmt(0.9)} NDVI</span>`;
   else if (id === "change") h = cls("#FF4D3D", t("lg.loss")) + cls("#3FD6C2", t("lg.gain")) + `<span class="mono">${r.first} → ${r.last}</span>`;
@@ -304,6 +392,8 @@ function composite(layer, yi) {
     case "heat": c = over(tinted(get(r.last), n, 0.1, 0.55), comp.heat, lut(LUT.heat)); break;
     case "relief": c = over(canvasN(n), comp.dem, (v, p, k, i) => { const s = 0.35 + 0.75 * comp.hill[i]; for (let j = 0; j < 3; j++) p[k + j] = Math.min(255, LUT.relief[v * 4 + j] * s); p[k + 3] = 255; }); break;
     case "event": c = over(get("event"), comp.event, (v, p, k) => { if (v > 127) { p[k] = 91; p[k + 1] = 200; p[k + 2] = 245; p[k + 3] = 200; } }); break;
+    case "isok": c = over(tinted(get(r.last), n, 0.25, 0.62), comp.isok_haz, (v, p, k, i2) => {
+      if (comp.isok_hist[i2] > 127) { p[k] = 31; p[k + 1] = 79; p[k + 2] = 209; p[k + 3] = 200; } else if (v > 127) { p[k] = 158; p[k + 1] = 216; p[k + 2] = 245; p[k + 3] = 120; } }); break;
     case "event-pre": c = canvasN(n); c.getContext("2d").drawImage(IMGS[`${id}/rgb_event_pre.jpg`] || get(2024), 0, 0, n, n); break;
   }
   cache.set(key, c); return c;
@@ -327,6 +417,7 @@ function draw() {
     ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
     left = layer === "event" ? evPre(r) : String(r.years[0].year); right = layer === "event" ? dateFmt(r.event.date) : String(r.years[state.yi].year);
   } else if (layer !== "aerial") ctx.drawImage(A, ox, oy, n * s, n * s);
+  drawParcel(r, ox, oy, s);
   const px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, rad = 50 * s;
   ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
   ctx.font = "500 10.5px 'IBM Plex Mono', monospace"; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText("500 m", px + rad * 0.72 + 4, py - rad * 0.72);
@@ -496,6 +587,7 @@ function renderReport(r) {
   const v = r.scores.total, C = 2 * Math.PI * 58;
   $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share");
   $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
+  $("d-parcel").textContent = parcelLine(r.parcel); $("d-parcel").hidden = !r.parcel;
   $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>MGRS ${esc(r.tile)} · EPSG:${r.epsg} · ${fmt0(r.metrics.n_scenes)} ${t("demo.scenes")}`;
   $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
   $("ring").innerHTML = `<svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true"><circle cx="66" cy="66" r="58" fill="none" stroke="var(--sunk)" stroke-width="9"/><circle cx="66" cy="66" r="58" fill="none" stroke="${gradeColor(v)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}"/></svg><div class="v"><b class="num">${v}</b><span>${t("score.label")}</span></div>`;
@@ -682,7 +774,7 @@ const recent = {
   get() { try { const l = JSON.parse(ls.get("landsight.recent") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } },
   add(r) { const l = recent.get().filter(x => x.id !== r.id); l.unshift({ id: r.id, name: r.name, total: r.scores.total }); ls.set("landsight.recent", JSON.stringify(l.slice(0, 8))); },
 };
-function useBundle(b) { const r = b.report; r.layers = b.layers; R[r.id] = r; recent.add(r); return r; }
+function useBundle(b) { const r = b.report; r.layers = b.layers; applyGov(r); R[r.id] = r; recent.add(r); return r; }
 async function startDynamic(lat, lon, label) {
   await apiReady;
   lastReq = { lat, lon, label };
@@ -729,6 +821,7 @@ function mapImage(r, layer, yi, px, labels = false) {   // obraz warstwy z pinez
   x.imageSmoothingQuality = "high"; x.drawImage(composite(layer, yi), 0, 0, px, px);
   const s = px / r.px, cx = r.pin[0] * r.px * s, cy = r.pin[1] * r.px * s;
   if (layer === "aerial") drawAerial(r, 0, 0, s, x, 1);
+  drawParcel(r, 0, 0, s, x);
   if (labels && LBL.key === r.id) drawLabels(0, 0, s, x, 1);
   x.lineWidth = px / 160; x.strokeStyle = "rgba(0,0,0,.45)"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke();
   x.setLineDash([px / 70, px / 90]); x.lineWidth = px / 260; x.strokeStyle = "#fff"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke(); x.setLineDash([]);
@@ -761,6 +854,7 @@ async function exportPdf() {
     y = 22; font(8, "bold", C.ink3); doc.text(locKind(r.id).toUpperCase(), M, y);
     y += 2; para(locName(r.id), M, W, 20, C.ink, "bold");
     para(r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`, M, W, 10, C.ink2);
+    if (r.parcel) para(parcelLine(r.parcel), M, W, 8.5, C.ink2);
     para(`${r.lat.toFixed(5)}°N ${r.lon.toFixed(5)}°E · MGRS ${r.tile} · EPSG:${r.epsg} · ${t("pdf.scenes", { n: r.metrics.n_scenes, a: r.first, b: r.last })} · ${t("pdf.generated", { d: new Date().toLocaleDateString(loc()) })}`, M, W, 7.5, C.ink3);
     y += 3;
 
@@ -850,6 +944,7 @@ async function exportPdf() {
     heading(t("prov.title"), 20);
     para(`${t("prov.scenes")}: ${r.years.map(x => `${x.year} ${x.scene}`).join("; ")}.`, M, W, 7.5, C.ink2);
     if (r.event) para(`${t("prov.event")}: ${(r.event.scenes || [r.event.scene]).join(", ")} vs ${r.event.pre}.`, M, W, 7.5, C.ink2);
+    para(t("prov.gov"), M, W, 7.5, C.ink2);
     para(`${t("prov.other")}: ESA WorldCover 10 m v200 (2021, CC BY 4.0); Copernicus DEM GLO-30; JRC Global Surface Water v1.4 (1984–2021). ${t("prov.series", { n: r.metrics.n_scenes })}.`, M, W, 7.5, C.ink2);
     para(t("prov.limits").replace(/<[^>]+>/g, ""), M, W, 7.5, C.ink2);
     y += 2; para(`${t("footer.attr")} ${t("footer.disclaimer")}`, M, W, 7, C.ink3);
