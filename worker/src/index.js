@@ -3,7 +3,7 @@
 // Raporty liczy przeglądarka użytkownika (site/assets/engine.worker.js). Worker robi tylko to, czego
 // przeglądarka nie może sama:
 //   GET  /api/health             test, czy wersja z API jest dostępna
-//   GET  /api/geocode?q=&lang=   adres (OpenStreetMap Nominatim) albo działka TERYT (ULDK GUGiK), cache 7 dni
+//   GET  /api/geocode?q=&lang=   adres (OpenStreetMap Nominatim) albo działka: identyfikator lub obręb + numer (ULDK GUGiK), cache 7 dni
 //   GET  /api/reverse?lat=&lon=  nazwa miejsca dla raportu otwartego z linku
 //   GET  /api/proxy?u=<url>      odczyt fragmentów (Range) z archiwów bez CORS: ESA WorldCover, Copernicus DEM
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
@@ -32,8 +32,8 @@ async function uldkParcels(q, lang, filter) {
     const pts = [...(wkt || "").matchAll(/(-?\d+\.\d+) (-?\d+\.\d+)/g)].map(m => [+m[1], +m[2]]);
     if (!pts.length) continue;
     const lon = pts.reduce((s2, p2) => s2 + p2[0], 0) / pts.length, lat = pts.reduce((s2, p2) => s2 + p2[1], 0) / pts.length;
-    const nr = (id || "").split(".").pop();
-    const place = [region && (lang === "en" ? "precinct " : "obręb ") + region, commune, county].filter(Boolean).join(", ");
+    const nr = (id || "").split(".").pop(), sheet = (id || "").match(/\.AR_(\w+)\./);   // ten sam numer może być na kilku arkuszach mapy
+    const place = [region && (lang === "en" ? "precinct " : "obręb ") + region, sheet && (lang === "en" ? "sheet " : "arkusz ") + sheet[1], commune, county].filter(Boolean).join(", ");
     out.push({ label: `${lang === "en" ? "Plot" : "Działka"} ${nr}, ${place}`, lat, lon, kind: "parcel", id });
     if (out.length >= 8) break;
   }
@@ -55,7 +55,7 @@ async function geocode(q, lang) {
     m ? uldkParcels(main, lang, filter).catch(() => []) : Promise.resolve([]),
     nominatim(q, lang).catch(e => (m ? [] : Promise.reject(e))),
   ]);
-  return parcels.concat(places);
+  return parcels.length ? parcels : places;           // znaleziona działka: adresy z OSM byłyby przypadkowe
 }
 
 async function handleApi(req, url, ctx, env) {
@@ -65,7 +65,7 @@ async function handleApi(req, url, ctx, env) {
   if (p === "/api/geocode" && req.method === "GET") {
     const q = (url.searchParams.get("q") || "").trim().slice(0, 200), lang = url.searchParams.get("lang") === "en" ? "en" : "pl";
     if (q.length < 3) return json([]);
-    const key = new Request(`https://cache.landsight/geocode?lang=${lang}&q=${encodeURIComponent(q.toLowerCase())}`);
+    const key = new Request(`https://cache.landsight/geocode?v=2&lang=${lang}&q=${encodeURIComponent(q.toLowerCase())}`);
     const hit = await caches.default.match(key);
     if (hit) return hit;
     let out;
