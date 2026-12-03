@@ -5,6 +5,8 @@ name: Deploy Cloudflare
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "41 4 * * *"   # codziennie (GUNB publikuje rejestr ok. 3:00): świeży indeks budów w okolicy
   workflow_dispatch:
 concurrency:
   group: deploy-cloudflare
