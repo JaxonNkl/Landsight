@@ -266,6 +266,7 @@ const LAYERS = [
   { id: "relief", sw: "linear-gradient(90deg,#2F5D3A,#C8B77A,#F2EEE6)" },
   { id: "mpzp", sw: "linear-gradient(135deg,#F4D35E,#E76F51 55%,#7FB069)" },
   { id: "slide", sw: "linear-gradient(135deg,#E63946 0 45%,#FFB703 45%)", more: true },
+  { id: "media", sw: "linear-gradient(90deg,#2F6BFF 0 33%,#E63946 33% 66%,#F2B705 66%)" },
   { id: "view", sw: "conic-gradient(from 150deg at 50% 100%,#58A6FF 0 60deg,#3B4252 60deg)" },
   { id: "permits", sw: "radial-gradient(circle at 35% 40%,#2F9E6E 0 22%,transparent 24%),radial-gradient(circle at 70% 65%,#E8590C 0 22%,transparent 24%),#3B4252" },
 ];
@@ -302,7 +303,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r); loadSlide(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r); loadSlide(r); loadMedia(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -325,7 +326,7 @@ async function selectLoc(id, force) {
   $("loading").hidden = true; resizeMap(); updateReadout(null);
 }
 function renderLayers(r) {
-  const L = LAYERS.slice(); if (r.event) L.splice(1, 0, EVENT_LAYER);
+  const L = LAYERS.filter(l => API || l.id !== "media"); if (r.event) L.splice(1, 0, EVENT_LAYER);
   if (r.isok) L.splice(r.event ? 2 : 1, 0, ISOK_LAYER);
   // główne warstwy zawsze widoczne, specjalistyczne pod "Więcej warstw" (chyba że jedna z nich jest właśnie włączona)
   const showMore = state.moreLayers || L.some(l => l.more && l.id === state.layer);
@@ -337,6 +338,8 @@ function renderLayers(r) {
 }
 function setLayer(id) {
   if (layerDef(id) && layerDef(id).more && !document.querySelector(`#layers [data-layer="${id}"]`) && R[state.loc]) { state.layer = id; state.moreLayers = true; return renderLayers(R[state.loc]); }
+  if (id === "media" && state.layer !== "media" && R[state.loc] && state.zoom < 8) { const r0 = R[state.loc]; state.zoom = 10; state.cx = r0.pin[0] * r0.px; state.cy = r0.pin[1] * r0.px; }   // okno sieci ma tylko 200 m
+  if (id !== "media" && state.zoom > 6) state.zoom = 6;   // większe przybliżenie tylko dla okna sieci
   state.layer = id;
   document.querySelectorAll("#layers .lyr").forEach(b => b.setAttribute("aria-pressed", b.dataset.layer === id));
   const timed = !!layerDef(id).time, cmpOK = timed || id === "event";
@@ -364,6 +367,7 @@ function renderLegend(id) {
   else if (id === "permits") { const P = PERMITS[r.id]; h = PM_GROUPS.map(g => cls(g[1], t("pm.g." + g[0]))).join("") + (P && P.items ? `<span class="mono">${esc(t("pm.legendSrc", { d: P.d ? dateFmt(P.d) : "—" }))}</span>` : ""); }
   else if (id === "slide") { const st = SLIDE[r.id]; h = cls("#E63946", t("lg.slideEv")) + cls("#FFB703", t("lg.slideHz")) + (st && st.ok ? `<span class="mono">${esc(t("lg.slideN", { a: st.nEv, b: st.nHz }))}</span>` : st && st.failed ? `<span>${esc(t("vd.slideNa"))}</span>` : ""); }
   else if (id === "view") { const st = VIEW[r.id]; h = st && st.ok && st.main ? cls("#58A6FF", t("lg.vwSector")) + cls("#D6336C", t("lg.vwFull")) + cls("#E8590C", t("lg.vwPart")) + `<span>${esc(t("lg.vwEye", { e: fmt(st.eye, 1) }))}</span>` : `<span>${esc(t(st && st.busy ? "vw.wait" : st && st.ok ? "vw.noneVisible" : st && st.none ? "vw.noneRange" : "vw.wait"))}</span>`; }
+  else if (id === "media") { const st = MEDIA[r.id]; h = MD_KEYS.map(k => cls(MD_COL[k], t("md.n." + k))).join("") + `<span class="mono">${esc(st && st.busy ? t("md.wait") : st && !st.ok ? t("vd.mdNa") : t("lg.md"))}</span>`; }
   else if (id === "mpzp") { const st = MPT[r.id]; h = `<span>${esc(t(st && st.empty ? "lg.mpzpEmpty" : "lg.mpzp"))}</span>`; }
   else if (id === "event") h = cls("#5BC8F5", t("lg.eventHa", { ha: fmt(r.event.ha) })) + `<span class="mono">${esc(r.event.scene)}</span>`;
   $("legend").innerHTML = h;
@@ -518,6 +522,10 @@ function paintLayer(g, k, r, layer, yi, ox, oy, s) {
   if (layer === "view") {                          // widok na góry: klin kierunku i wysokości zasłaniające na zdjęciu lotniczym
     if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
     dim(g, [0.25, 0.6], ox, oy, W); drawView(g, r, ox, oy, s); return;
+  }
+  if (layer === "media") {                         // sieci uzbrojenia w oknie 200 × 200 m na przygaszonym zdjęciu lotniczym
+    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    dim(g, [0.3, 0.75], ox, oy, W); drawParcel(r, ox, oy, s, g); drawMedia(g, r, ox, oy, s, k); return;
   }
   if (layer === "mpzp") {                          // rysunek planu gminy na przygaszonym zdjęciu lotniczym
     if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
@@ -1116,6 +1124,87 @@ function drawSlide(g, r, ox, oy, s) {             // granice wektorowo: ostre pr
 }
 // ---------- łączna ocena: czy to dobre miejsce do budowy i zamieszkania ----------
 // lista kontrolna z wyników raportu i danych urzędowych; status: good / warn / bad / wait (jeszcze się wczytuje) / na (brak danych)
+// ---------- media przy działce: sieci uzbrojenia terenu z powiatowego GESUT przez KIUT GUGiK ----------
+// KIUT rysuje sieci tylko w skali ≤ 1:1000, więc bierzemy okno 200 × 200 m wokół pinezki (0,25 m/px) dla każdej sieci osobno,
+// czytamy z obrazu, gdzie są linie (kanał alfa), i liczymy odległość od działki (albo od pinezki, gdy działki nie ma).
+const MEDIA = {}, MD_KEYS = ["wod", "kan", "gaz", "ele", "tel", "cie"], MD_HALF = 100, MD_PX = 800, MD_NEAR = 50;
+const MD_LAYER = { wod: "przewod_wodociagowy", kan: "przewod_kanalizacyjny", gaz: "przewod_gazowy", ele: "przewod_elektroenergetyczny", tel: "przewod_telekomunikacyjny", cie: "przewod_cieplowniczy" };
+const MD_COL = { wod: "#2F6BFF", kan: "#9C6B3C", gaz: "#F2B705", ele: "#E63946", tel: "#2F9E6E", cie: "#C2185B" };
+async function loadMedia(r) {
+  if (!API || !window.proj4 || MEDIA[r.id]) return state.loc === r.id && renderMedia(r);
+  const st = MEDIA[r.id] = { busy: true, nets: {} }; if (state.loc === r.id) renderMedia(r);
+  try {
+    // raport na żądanie dociąga działkę z ULDK równolegle: chwilę na nią czekamy, żeby liczyć odległość od granicy działki
+    for (let i = 0; i < 40 && r.parcel === undefined && isDyn(r.id); i++) await new Promise(f => setTimeout(f, 250));
+    const crs = utmCrs(r), P = def2180(), [b0, b1, b2, b3] = r.bounds, n = r.px;
+    const fwd = proj4(crs, P), back = proj4(P, crs);
+    const [px, py] = fwd.forward([b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)]);
+    const bb = [px - MD_HALF, py - MD_HALF, px + MD_HALF, py + MD_HALF].map(Math.round);
+    const gs = (b2 - b0) / n;                       // metry na piksel siatki raportu
+    st.c = [[bb[0], bb[3]], [bb[2], bb[3]], [bb[0], bb[1]]].map(q => { const [x, y] = back.forward(q); return [(x - b0) / gs, (b3 - y) / gs]; });
+    const toImg = ([gx, gy]) => { const [x, y] = fwd.forward([b0 + gx * gs, b3 - gy * gs]); return [(x - bb[0]) / (bb[2] - bb[0]) * MD_PX, (bb[3] - y) / (bb[3] - bb[1]) * MD_PX]; };
+    const ring = r.parcel && r.parcel.ring && r.parcel.ring.length >= 3 ? r.parcel.ring.map(toImg) : null;
+    st.parcel = !!ring;
+    // maska działki (albo punkt pinezki) do liczenia odległości
+    const pinI = toImg([r.pin[0] * n, r.pin[1] * n]), mpp = (2 * MD_HALF) / MD_PX;
+    let inside = null;
+    if (ring) { const c = new OffscreenCanvas(MD_PX, MD_PX), g = c.getContext("2d"); g.beginPath(); ring.forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill();
+      inside = g.getImageData(0, 0, MD_PX, MD_PX).data; }
+    const segD = (x, y) => { let m = Infinity; for (let i = 0; i < ring.length; i++) { const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % ring.length], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+      const tt = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)) : 0, ex = ax + tt * dx - x, ey = ay + tt * dy - y; m = Math.min(m, ex * ex + ey * ey); } return Math.sqrt(m); };
+    const one = async k => {
+      let res = await fetch(`api/kiut?layer=${MD_LAYER[k]}&bbox=${bb.join(",")}&px=${MD_PX}`);
+      if (!res.ok) {               // zapasowo prosto z KIUT (CORS): zadziała, jeśli serwer powiatu też ma CORS
+        let e = {}; try { e = await res.json(); } catch (x) {} st.host = st.host || e.host;
+        try { res = await fetch(`https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaUzbrojeniaTerenu?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=${MD_LAYER[k]}&STYLES=&SRS=EPSG:2180&BBOX=${bb.join(",")}&WIDTH=${MD_PX}&HEIGHT=${MD_PX}&FORMAT=image/png&TRANSPARENT=TRUE`, { signal: AbortSignal.timeout(20000) }); } catch (x) { res = null; }
+        if (!res || !res.ok || !(res.headers.get("content-type") || "").startsWith("image/")) return st.nets[k] = { ok: false, host: e.host };
+      } else st.host = res.headers.get("x-kiut-host") || st.host;
+      const bm = await createImageBitmap(await res.blob()), c = new OffscreenCanvas(MD_PX, MD_PX), g = c.getContext("2d"); g.drawImage(bm, 0, 0, MD_PX, MD_PX);
+      const d = g.getImageData(0, 0, MD_PX, MD_PX).data; let best = Infinity, cnt = 0;
+      for (let y = 0; y < MD_PX; y += 2) for (let x = 0; x < MD_PX; x += 2) { const i = (y * MD_PX + x) * 4; if (d[i + 3] < 40) continue; cnt++;
+        if (best === 0) continue;
+        const dd = inside ? (inside[i + 3] ? 0 : segD(x, y)) : Math.hypot(x - pinI[0], y - pinI[1]); if (dd < best) best = dd; }
+      // własny kolor zamiast stylu powiatu; linie pogrubione, żeby były widoczne po pomniejszeniu
+      const col = new OffscreenCanvas(MD_PX, MD_PX), cg = col.getContext("2d"); cg.drawImage(c, 0, 0); cg.globalCompositeOperation = "source-in"; cg.fillStyle = MD_COL[k]; cg.fillRect(0, 0, MD_PX, MD_PX);
+      st.nets[k] = { ok: true, d: cnt > 3 ? Math.round(best * mpp) : null, img: col };
+    };
+    await Promise.all(MD_KEYS.map(k => one(k).catch(() => (st.nets[k] = { ok: false }))));
+    st.ok = MD_KEYS.some(k => st.nets[k].ok);
+    if (st.ok) { const c = new OffscreenCanvas(MD_PX, MD_PX), g = c.getContext("2d");
+      for (const k of MD_KEYS) { const im = st.nets[k].img; if (!im) continue; for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [2, 0], [0, 2]]) g.drawImage(im, dx, dy); }
+      st.img = await createImageBitmap(c); MD_KEYS.forEach(k => delete (st.nets[k] || {}).img); }
+  } catch (e) { console.warn("media", e); st.failed = true; }
+  st.busy = false;
+  if (state.loc === r.id) { renderMedia(r); renderVerdict(r); if (state.layer === "media") { renderLegend("media"); draw(); } }
+}
+function drawMedia(g, r, ox, oy, s, k) {
+  const st = MEDIA[r.id]; if (!st || !st.c) return;
+  const [p0, p1, , ] = st.c.map(([x, y]) => [ox + x * s, oy + y * s]), p2 = [ox + st.c[2][0] * s, oy + st.c[2][1] * s];
+  g.save(); g.strokeStyle = "rgba(255,255,255,.8)"; g.setLineDash([5, 4]); g.lineWidth = 1.2; g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]);
+  g.lineTo(p1[0] + p2[0] - p0[0], p1[1] + p2[1] - p0[1]); g.lineTo(p2[0], p2[1]); g.closePath(); g.stroke(); g.restore();
+  if (st.img) drawAffine(g, k, st.img, st.c, ox, oy, s);
+}
+const mdDist = (st, d) => d === 0 ? t(st.parcel ? "md.at" : "md.atPin") : t(st.parcel ? "md.d" : "md.dPin", { d });
+function renderMedia(r) {
+  const el = $("media"); if (!el) return;
+  if (!API) { el.hidden = true; return; }
+  el.hidden = false; const st = MEDIA[r.id], b = $("media-b");
+  if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(t("md.wait"))}</p>`; return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("md.allNa", { h: st.host || "KIUT" }))}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`; return; }
+  b.innerHTML = `<ul class="md-list">` + MD_KEYS.map(k => { const q = st.nets[k], cl = !q.ok ? "na" : q.d === null ? "none" : q.d <= MD_NEAR ? "near" : "far";
+    return `<li class="${cl}"><i style="background:${MD_COL[k]}"></i><b>${esc(t("md.n." + k))}</b><span>${esc(!q.ok ? t("md.na") : q.d === null ? t("md.none") : mdDist(st, q.d))}</span></li>`; }).join("") +
+    `</ul><p class="md-src"><a href="#" data-goto="media">${esc(t("cat.layer"))}</a>${st.host ? ` · <span class="mono">${esc(t("md.src", { h: st.host }))}</span>` : ""}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`;
+  b.querySelector("[data-goto]").onclick = e => { e.preventDefault(); setLayer("media"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+function mediaVerdict(r) {
+  const st = MEDIA[r.id];
+  if (!st || st.busy) return { k: "media", st: "wait", txt: t("md.wait") };
+  if (!st.ok) return { k: "media", st: "na", txt: t("vd.mdNa") };
+  const ok = MD_KEYS.filter(k => st.nets[k].ok), near = ok.filter(k => st.nets[k].d !== null && st.nets[k].d <= MD_NEAR), miss = ok.filter(k => !near.includes(k) && k !== "cie" && k !== "tel");
+  const nm = a => a.map(k => t("md.n." + k).toLowerCase()).join(", ");
+  const key = ["wod", "ele"].every(k => near.includes(k)), txt = [near.length ? t("vd.mdNear", { list: nm(near) }) : "", miss.length ? t("vd.mdMiss", { list: nm(miss) }) : ""].filter(Boolean).join(" ");
+  return { k: "media", st: key ? "good" : "warn", txt: txt || t("vd.mdNone"), go: "media" };
+}
 function verdictItems(r) {
   const s = r.scores, m = r.metrics, I = [], cat = k => catsFor(r).find(c => c.k === k), lv = v => v >= 75 ? "good" : v >= 45 ? "warn" : "bad";
   const fl = cat("flood"); I.push({ k: "flood", st: lv(s.flood), txt: fl.why, go: fl.layer });
@@ -1139,6 +1228,7 @@ function verdictItems(r) {
       I.push(big && big.dist <= 200 ? { k: "permits", st: "warn", txt: t("vd.pmBig", { what: pmCat(big), d: big.dist }), go: "permits" }
         : { k: "permits", st: "good", txt: P.items.length ? t("vd.pmSome", { n: P.items.length }) : t("vd.pmNone"), go: "permits" });
     } else I.push({ k: "permits", st: "na", txt: t("pm.error") });
+    I.push(mediaVerdict(r));
   }
   const te = cat("terrain"); I.push({ k: "terrain", st: lv(s.terrain), txt: te.why, go: "relief" });
   const L = LST[r.id];
@@ -1168,10 +1258,10 @@ function draw() {
   const r = R[state.loc]; clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
-  else if (layer === "permits") loadPermits(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r);
+  else if (layer === "permits") loadPermits(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && !aerBest(r) && !(AER.id === r.id && AER.failed);
-  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy);
-  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait" }[layer] || "lg.detailWait") : "lg.aerialWait");
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
@@ -1194,7 +1284,7 @@ function draw() {
   drawLabels(ox, oy, s);
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
@@ -1316,7 +1406,7 @@ function bindMap() {
   $("cmp").addEventListener("change", e => { state.cmp = e.target.checked; state.split = 0.5; draw(); });
   $("play").addEventListener("click", () => playing ? stopPlay() : startPlay());
   const zoomAt = (f, sx = size / 2, sy = size / 2) => { const { s, ox, oy } = view(), dx = (sx - ox) / s, dy = (sy - oy) / s;
-    state.zoom = Math.max(1, Math.min(6, state.zoom * f)); const s2 = size / R[state.loc].px * state.zoom;
+    state.zoom = Math.max(1, Math.min(state.layer === "media" ? 10 : 6, state.zoom * f)); const s2 = size / R[state.loc].px * state.zoom;
     state.cx = dx - (sx - size / 2) / s2; state.cy = dy - (sy - size / 2) / s2; draw(); };
   $("z-in").onclick = () => zoomAt(1.6); $("z-out").onclick = () => zoomAt(1 / 1.6); $("z-0").onclick = () => { state.zoom = 1; draw(); };
   cv.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const b = cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
@@ -1512,6 +1602,7 @@ async function ask(question) {
   const facts = { location: locName(r.id), type: locKind(r.id), scores_0_100: r.scores, metrics: r.metrics, elevation_m: r.dem, flood_2024: r.event, land_cover_pct: r.landcover, greenery_lost_ha_by_year: r.sealed, years: `${r.first}-${r.last}` };
   const lsf = LST[r.id], clf = CLIM[r.id];
   facts.checklist = verdictItems(r).filter(i => i.st !== "wait").map(i => ({ item: t("vd.k." + i.k), status: i.st, detail: i.txt }));
+  const mdf = MEDIA[r.id]; if (mdf && mdf.ok) facts.utilities_gesut = { distance_from: mdf.parcel ? "plot" : "point", window_m: 200, ...Object.fromEntries(MD_KEYS.map(k => [MD_LAYER[k].replace("przewod_", ""), !mdf.nets[k].ok ? "no_data" : mdf.nets[k].d === null ? "none_within_100m" : mdf.nets[k].d + " m"])) };
   const slf = SLIDE[r.id]; if (slf && slf.ok) facts.landslides_sopo = { on_registered_landslide: slf.evPt, in_hazard_area: slf.hzPt, nearest_landslide_m: slf.evD, landslides_within_500m: slf.near };
   const vwf = VIEW[r.id];
   if (vwf && vwf.ok) facts.mountain_view = { eye_height_m: vwf.eye, visible_peaks: vwf.vis.slice(0, 12).map(v => ({ name: v.name, ele_m: v.ele, km: +(v.d / 1000).toFixed(1), azimuth_deg: Math.round(v.az / D2R) })),
@@ -1609,21 +1700,24 @@ async function fontB64(url) {
   for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
   return btoa(s);
 }
-function mapImage(r, layer, yi, px, labels = false) {   // obraz warstwy z pinezką i okręgiem 500 m (+ nazwy ulic z naszej domeny)
+function mapImage(r, layer, yi, px, labels = false, zoom = 1) {   // obraz warstwy z pinezką i okręgiem 500 m (+ nazwy ulic z naszej domeny); zoom > 1: wycinek wokół pinezki
   const c = document.createElement("canvas"); c.width = c.height = px; const x = c.getContext("2d");
   x.imageSmoothingQuality = "high";
-  const s = px / r.px, cx = r.pin[0] * r.px * s, cy = r.pin[1] * r.px * s;
-  paintLayer(x, 1, r, layer, yi, 0, 0, s);
-  drawParcel(r, 0, 0, s, x);
-  if (labels && LBL.key === r.id) drawLabels(0, 0, s, x, 1);
-  x.lineWidth = px / 160; x.strokeStyle = "rgba(0,0,0,.45)"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke();
-  x.setLineDash([px / 70, px / 90]); x.lineWidth = px / 260; x.strokeStyle = "#fff"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke(); x.setLineDash([]);
+  const s = px / r.px * zoom, ox = zoom > 1 ? px / 2 - r.pin[0] * r.px * s : 0, oy = zoom > 1 ? px / 2 - r.pin[1] * r.px * s : 0, cx = ox + r.pin[0] * r.px * s, cy = oy + r.pin[1] * r.px * s;
+  x.fillStyle = "#000"; x.fillRect(0, 0, px, px);
+  paintLayer(x, 1, r, layer, yi, ox, oy, s);
+  drawParcel(r, ox, oy, s, x);
+  if (labels && LBL.key === r.id) drawLabels(ox, oy, s, x, 1);
+  if (zoom === 1) { x.lineWidth = px / 160; x.strokeStyle = "rgba(0,0,0,.45)"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke();
+    x.setLineDash([px / 70, px / 90]); x.lineWidth = px / 260; x.strokeStyle = "#fff"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke(); x.setLineDash([]); }
   x.beginPath(); x.arc(cx, cy, px / 70, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = px / 200; x.strokeStyle = "#2440D6"; x.stroke();
   try { return c.toDataURL("image/jpeg", 0.9); } catch (e) { return labels ? mapImage(r, layer, yi, px, false) : ""; }
 }
 async function exportPdf() {
   const btn = $("pdf"), r = R[state.loc]; if (!r || comp.id !== r.id) return;
   btn.disabled = true; btn.textContent = t("pdf.busy");
+  if (API) { loadMpzpMap(r); if (r.isok) loadIsokHi(r);
+    for (let i = 0; i < 80 && [MPT[r.id], ISOKHI[r.id], MEDIA[r.id]].some(q => q && q.busy); i++) await new Promise(f => setTimeout(f, 250)); }
   try {
     await loadScript("assets/vendor/jspdf-3.0.1.js");
     const [reg, bold] = await Promise.all([fontB64("assets/vendor/fonts/Inter-Regular.ttf"), fontB64("assets/vendor/fonts/Inter-Bold.ttf")]);
@@ -1705,6 +1799,16 @@ async function exportPdf() {
       r.event ? ["event", r.years.length - 1, t("ly.event")] : ["heat", r.years.length - 1, t("ly.heat")]];
     thumbs.forEach(([l, yi, cap], i) => { const x = M + i * (tw + 4); doc.addImage(mapImage(r, l, yi, 520), "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
     y += tw + 8;
+    // mapy z rejestrów urzędowych: tylko te, które są już wczytane
+    const md = MEDIA[r.id], sl = SLIDE[r.id], mt = MPT[r.id];
+    const off = [r.isok && ["isok", 1, t("ly.isok")], API && mt && !mt.busy && !mt.empty && mt.tiles.length && ["mpzp", 1, t("ly.mpzp")], sl && sl.ok && ["slide", 1, t("ly.slide")],
+      md && md.ok && md.img && ["media", 10, `${t("ly.media")} · 200 × 200 m`]].filter(Boolean)
+      .map(([l, z, cap]) => [mapImage(r, l, r.years.length - 1, 520, false, z), cap]).filter(([im]) => im);
+    if (off.length) {
+      heading(t("pdf.official"), tw + 8);
+      off.forEach(([im, cap], i) => { const x = M + i * (tw + 4); doc.addImage(im, "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
+      y += tw + 8;
+    }
 
     // wykres NDVI
     heading(t("ch.ndviTitle"), 48);

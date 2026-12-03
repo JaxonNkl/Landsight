@@ -10,7 +10,7 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
     const p = await b.newPage({ viewport: { width: w, height: 900 } });
     // zewnętrzne kafelki etykiet podmieniamy na pusty PNG, żeby test nie zależał od sieci
     // obrazy z zewnętrznych serwisów (kafelki ulic, zdjęcie lotnicze) podmieniamy na pusty PNG, żeby test nie zależał od sieci
-    await p.route(/basemaps\.cartocdn\.com|\/api\/(tiles|ortho)|mapy\.geoportal\.gov\.pl/, r => r.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: PNG1 }));
+    await p.route(/basemaps\.cartocdn\.com|\/api\/(tiles|ortho|kiut)|mapy\.geoportal\.gov\.pl|integracja\.gugik\.gov\.pl/, r => r.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: PNG1 }));
     p.on("pageerror", e => errs.push(`${lang}/${name}: ${e.message}`));
     p.on("console", m => { if (m.type() === "error") errs.push(`${lang}/${name}: ${m.text()}`); });
     await p.goto(`${base}?lang=${lang}${hash}`); await p.waitForTimeout(1800);

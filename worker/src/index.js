@@ -241,8 +241,10 @@ async function handleApi(req, url, ctx, env) {
     let r, at = u, host = "integracja.gugik.gov.pl";
     const t0 = Date.now();
     try {
-      for (let hop = 0; hop < 6; hop++) {
+      for (let hop = 0, retry = 1; hop < 7; hop++) {
         r = await fetch(at, { headers: { "user-agent": UA }, redirect: "manual", signal: AbortSignal.timeout(Math.max(2000, 25000 - (Date.now() - t0))) });
+        // serwery powiatów bywają chwilowo przeciążone (522/503 z sieci Cloudflare): jedna ponowna próba, jeśli starczy czasu
+        if ([502, 503, 504, 520, 521, 522, 523, 524].includes(r.status) && retry-- > 0 && Date.now() - t0 < 12000) { await new Promise(f => setTimeout(f, 800)); continue; }
         const loc = r.status >= 300 && r.status < 400 && r.headers.get("location");
         if (!loc) break;
         at = new URL(loc, at).toString(); host = new URL(at).hostname;
