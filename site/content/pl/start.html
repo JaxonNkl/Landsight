@@ -1,73 +1,88 @@
 <section class="hero wrap">
     <div class="hero-grid">
       <div>
-        <div class="eyebrow">Raport satelitarny nieruchomości · Polska</div>
-        <h1 style="margin-top:14px">Zanim podpiszesz akt, spójrz na&nbsp;to&nbsp;miejsce <em>z&nbsp;orbity</em>.</h1>
-        <p class="lead">Landsight łączy kilkaset zdjęć satelitarnych z ostatnich lat w jeden czytelny raport. W minutę zobaczysz, czy działkę zalewało, jak bardzo nagrzewa się okolica, ile zieleni ubyło i co budowano obok.</p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="#nysa">Zobacz raport z Nysy
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-          <a class="btn btn-ghost" href="#plan">Plan produktu</a>
+        <span class="beta-badge">Beta · bezpłatnie</span>
+        <h1 style="margin-top:14px">Sprawdź działkę lub mieszkanie, <em>zanim kupisz</em>.</h1>
+        <p class="lead">Raport o okolicy w niecałą minutę: ryzyko powodzi, upał, zieleń, zmiany w sąsiedztwie i ukształtowanie terenu. Z danych satelitarnych i państwowych rejestrów.</p>
+        <div class="search hero-search" role="search" id="szukaj">
+          <svg width="22" height="22" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <input id="hq" type="text" autocomplete="off" placeholder="Adres lub numer działki" aria-label="Wyszukaj adres" role="combobox" aria-expanded="false" aria-controls="hsugg">
+          <div class="sugg" id="hsugg" hidden></div>
         </div>
-        <div class="hero-meta">
-          <div><b class="num" id="m-scenes">557</b><span>scen Sentinel-2 w demo</span></div>
-          <div><b class="num">10 m</b><span>rozdzielczość piksela</span></div>
-          <div><b class="num">2017–2025</b><span>historia zmian</span></div>
+        <div class="examples">
+          <span>Zobacz przykład:</span>
+          <a href="#nysa">Nysa, dom przy rzece</a>
+          <a href="#krakow">Kraków, Kazimierz</a>
+          <a href="#wilanow">Warszawa, Wilanów</a>
+          <a href="#szczyrk">Szczyrk, działka w górach</a>
         </div>
+        <p class="hero-note" data-api-only hidden>Wpisz adres, wybierz go z listy i gotowe. Bez rejestracji.</p>
       </div>
       <figure class="sensor" style="margin:0">
-        <div class="sensor-head"><span>SENTINEL-2 MSI · L2A · 33UXR</span><span>NYSA · 4 × 4 KM</span></div>
+        <div class="sensor-head"><span>NYSA · WRZESIEŃ 2024</span><span>PRZED / PO POWODZI</span></div>
         <div class="compare scanning" id="hero-compare" style="--split:50%" role="slider" aria-label="Porównanie przed i po powodzi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
           <img src="data/nysa/rgb_2024.jpg" alt="Nysa, lipiec 2024, zdjęcie satelitarne przed powodzią">
           <img class="after" src="data/nysa/rgb_event.jpg" alt="Nysa, 18 września 2024, trzy dni po kulminacji fali powodziowej">
           <div class="scanline"></div>
           <div class="handle"></div>
-          <span class="tag l">05.07.2024</span><span class="tag r">18.09.2024</span>
+          <span class="tag l">lipiec 2024</span><span class="tag r">18.09.2024</span>
         </div>
-        <figcaption class="sensor-foot"><span>Nysa Kłodzka przed i <b>3 dni po kulminacji powodzi</b></span><span>przeciągnij ⟷</span></figcaption>
+        <figcaption class="sensor-foot"><span>Rzeka po powodzi, wykryta automatycznie z satelity</span><span>przeciągnij ⟷</span></figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="band">
+  <section class="band" id="co-sprawdzamy">
     <div class="section wrap">
       <div class="section-head">
-        <h2>Sześć pytań, które warto zadać przed zakupem. Satelita zna odpowiedzi.</h2>
-        <p>Każdy wskaźnik liczymy z otwartych danych programu Copernicus i NASA, z podaną sceną źródłową. Możesz sprawdzić każdą liczbę.</p>
+        <h2>Co znajdziesz w raporcie</h2>
+        <p>Sześć tematów, o które warto zapytać przed zakupem. Każda liczba ma podane źródło.</p>
       </div>
       <div class="indicators">
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2 13c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity=".5"/><path d="M10 2v7M7 6l3 3 3-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Czy tu zalewa?</h3><p>Rzeczywiste zasięgi wody z dni powodzi, historia wód od 1984 r. i wysokość terenu nad najbliższą rzeką.</p><span class="src">Sentinel-2 · Sentinel-1 · JRC GSW · DEM</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5M4 4l1.8 1.8M14.2 14.2 16 16M4 16l1.8-1.8M14.2 5.8 16 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>Jak gorąco jest latem?</h3><p>Miejska wyspa ciepła: o ile cieplej jest pod Twoim oknem niż w średniej dla okolicy.</p><span class="src">Landsat 8/9 TIRS · Sentinel-2</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 18V9M10 9c0-4 3-6.5 7-7 0 4-3 7-7 7ZM10 12c0-3-2.5-5-6-5.5 0 3 2.5 5.5 6 5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Ile jest zieleni i czy znika?</h3><p>Udział aktywnej roślinności w promieniu 500 m i jej trend z ponad stu bezchmurnych scen.</p><span class="src">Sentinel-2 NDVI · ESA WorldCover</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="8" width="5" height="9.5" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="3" width="7.5" height="14.5" stroke="currentColor" stroke-width="1.7"/><path d="M12.5 7h2.5M12.5 10.5h2.5M12.5 14h2.5" stroke="currentColor" stroke-width="1.5"/></svg></div><h3>Co budują obok?</h3><p>Automatyczne wykrywanie nowych budów, dróg i wycinek. Każdą zmianę oznaczamy na mapie z datą.</p><span class="src">Sentinel-2 · detekcja zmian</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M1.5 17 7 8l3.5 5L13 9.5 18.5 17Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Czy grunt jest stabilny?</h3><p>Nachylenie stoku, ryzyko osuwisk i osiadanie terenu mierzone radarem z dokładnością do milimetrów.</p><span class="src">Copernicus DEM · EGMS (InSAR)</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2 7h10a2.5 2.5 0 1 0-2.5-2.5M2 11h13a2.5 2.5 0 1 1-2.5 2.5M2 15h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>Czym oddychasz?</h3><p>Średnie stężenia NO₂ i aerozoli w ciągu roku, z sezonowością grzewczą.</p><span class="src">Sentinel-5P TROPOMI · CAMS</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2 13c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity=".5"/><path d="M10 2v7M7 6l3 3 3-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Ryzyko powodzi</h3><p>Czy miejsce leży w oficjalnym obszarze zagrożenia, czy było kiedyś zalane (np. 1997, 2024) i jak wysoko jest nad rzeką.</p><span class="src">Wody Polskie · Sentinel-2 · LiDAR GUGiK</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5M4 4l1.8 1.8M14.2 14.2 16 16M4 16l1.8-1.8M14.2 5.8 16 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>Upał latem</h3><p>Czy okolica nagrzewa się jak miejska wyspa ciepła, czy chłodzi ją zieleń.</p><span class="src">Sentinel-2 · ESA WorldCover</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 18V9M10 9c0-4 3-6.5 7-7 0 4-3 7-7 7ZM10 12c0-3-2.5-5-6-5.5 0 3 2.5 5.5 6 5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Zieleń w okolicy</h3><p>Ile jest parków, lasów i drzew w promieniu 500 m i czy ich przybywa, czy ubywa.</p><span class="src">Sentinel-2, 2018–2025</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="8" width="5" height="9.5" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="3" width="7.5" height="14.5" stroke="currentColor" stroke-width="1.7"/><path d="M12.5 7h2.5M12.5 10.5h2.5M12.5 14h2.5" stroke="currentColor" stroke-width="1.5"/></svg></div><h3>Co budują obok</h3><p>Nowe osiedla, drogi i wycinki od 2018 r., zaznaczone na mapie z odległością od Twojego adresu.</p><span class="src">Sentinel-2 · wykrywanie zmian</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M1.5 17 7 8l3.5 5L13 9.5 18.5 17Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Teren i stok</h3><p>Wysokość, nachylenie i ukształtowanie terenu z dokładnego skanowania laserowego kraju.</p><span class="src">LiDAR GUGiK</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 4h14v12H3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M6 13l3-4 2.5 3L13 10l2 3" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></div><h3>Działka i zdjęcie lotnicze</h3><p>Granice działki z rejestru i ostre zdjęcie lotnicze. Gotowy raport zapiszesz jako PDF.</p><span class="src">ULDK · ortofotomapa GUGiK</span></div>
       </div>
     </div>
   </section>
 
-  <section class="section wrap">
-    <div class="section-head">
-      <h2>Cztery prawdziwe raporty z prototypu</h2>
-      <p>Policzone z oryginalnych scen Sentinel-2 L2A z lat 2017–2025. Kliknij, aby otworzyć pełny raport z mapą.</p>
+  <section class="section wrap" id="jak-to-dziala">
+    <div class="section-head"><h2>Jak to działa</h2></div>
+    <div class="steps">
+      <div class="step"><span class="n">Krok 1</span><h3>Wpisz adres lub numer działki</h3><p>Wybierz właściwy adres z podpowiedzi. Numer działki znajdziesz w ogłoszeniu albo w akcie notarialnym.</p></div>
+      <div class="step"><span class="n">Krok 2</span><h3>Poczekaj ok. pół minuty</h3><p>Twoja przeglądarka przegląda kilkadziesiąt zdjęć satelitarnych z ostatnich lat i dane z rejestrów państwowych.</p></div>
+      <div class="step"><span class="n">Krok 3</span><h3>Przeczytaj i zapisz raport</h3><p>Ocena 0–100, mapa i krótkie podsumowanie, co z tego wynika. Raport zapiszesz jako PDF albo udostępnisz linkiem.</p></div>
     </div>
-    <div class="loc-cards" id="loc-cards"></div>
   </section>
 
-  <section class="band">
+  <section class="band" id="przyklady">
     <div class="section wrap">
-      <div class="section-head"><h2>Jak powstaje raport</h2></div>
-      <div class="steps">
-        <div class="step"><span class="n">01 · 2 s</span><h3>Wpisujesz adres lub numer działki</h3><p>Lokalizujemy działkę w rejestrze ewidencji gruntów (ULDK GUGiK) i wyznaczamy obszar analizy 4 × 4 km.</p></div>
-        <div class="step"><span class="n">02 · ~40 s</span><h3>Przeliczamy lata obserwacji</h3><p>Pobieramy tylko potrzebny fragment każdej sceny, odrzucamy chmury i liczymy wskaźniki dla każdego piksela 10 × 10 m.</p></div>
-        <div class="step"><span class="n">03 · 5 s</span><h3>Dostajesz raport po ludzku</h3><p>Ocena 0–100, mapa warstw, wykresy i podsumowanie, które wyjaśnia, co z tego wynika dla Ciebie.</p></div>
+      <div class="section-head">
+        <h2>Przykładowe raporty</h2>
+        <p>Cztery różne miejsca i cztery różne historie. Kliknij, aby zobaczyć pełny raport.</p>
       </div>
+      <div class="loc-cards" id="loc-cards"></div>
+    </div>
+  </section>
+
+  <section class="section wrap" id="pytania">
+    <div class="section-head"><h2>Najczęstsze pytania</h2></div>
+    <div class="faq">
+      <details open><summary>Ile to kosztuje?</summary><p>W wersji beta nic. Raporty są bezpłatne i nie wymagają zakładania konta.</p></details>
+      <details><summary>Skąd pochodzą dane?</summary><p>Z otwartych źródeł: zdjęć satelitarnych Sentinel-2 (program Copernicus), map zagrożenia powodziowego Wód Polskich, skanowania laserowego terenu, ortofotomapy i rejestru działek GUGiK oraz map pokrycia terenu ESA. Pod każdym raportem jest pełna lista użytych scen i źródeł.</p></details>
+      <details><summary>Czy raport zastępuje opinię eksperta?</summary><p>Nie. To szybki przegląd okolicy, który pomaga zadać właściwe pytania. Przed zakupem warto sprawdzić także miejscowy plan zagospodarowania, księgę wieczystą i stan techniczny budynku.</p></details>
+      <details><summary>Jak aktualne są informacje?</summary><p>Zdjęcia satelitarne obejmują lata 2018–2025, a mapy zagrożenia powodziowego pochodzą z aktualizacji Wód Polskich z 2025 r. Data ostatniego zdjęcia jest podana w raporcie.</p></details>
+      <details><summary>Dlaczego liczenie trwa kilkadziesiąt sekund?</summary><p>Raport powstaje na bieżąco w Twojej przeglądarce z oryginalnych zdjęć satelitarnych, a to ok. 30–50 MB danych. Gotowy raport zostaje zapisany na Twoim urządzeniu, więc kolejne otwarcie jest natychmiastowe.</p></details>
+      <details><summary>Co dzieje się z wpisanym adresem?</summary><p>Adres trafia do wyszukiwarki OpenStreetMap, która zamienia go na współrzędne, a współrzędne okolicy do publicznych serwisów z mapami i danymi (m.in. GUGiK, Wody Polskie). Nie zbieramy ich i nie łączymy z Tobą. Gotowe raporty przechowuje tylko Twoja przeglądarka.</p></details>
     </div>
   </section>
 
   <section class="section wrap">
     <div class="cta-band">
-      <div><h2>Sprawdź, jak wygląda pełny raport</h2><p>Mapa z 9 warstwami, oś czasu 2017–2025 i ocena ryzyk dla 4 lokalizacji.</p></div>
-      <a class="btn btn-primary" href="#demo">Otwórz demo</a>
+      <div><h2>Sprawdź swój adres</h2><p>Bezpłatnie, bez rejestracji, w niecałą minutę.</p></div>
+      <a class="btn btn-primary" href="#szukaj">Sprawdź adres</a>
     </div>
   </section>

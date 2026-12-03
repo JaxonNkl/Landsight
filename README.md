@@ -23,9 +23,6 @@ To działający prototyp na **prawdziwych danych**. Dla 4 lokalizacji w Polsce p
 
 **Funkcje aplikacji:** raport dla dowolnego adresu lub działki (liczony w przeglądarce), ostre zdjęcie lotnicze GUGiK (~25 cm/px) jako podkład, oficjalne obszary zagrożenia powodziowego i historyczne powodzie (Wody Polskie, WORP 2025), granice działki z ULDK, eksport raportu do PDF jednym kliknięciem, nazwy ulic na zdjęciu satelitarnym, mapa z 9 warstwami (RGB, NDVI, zmiany, pokrycie terenu, strefa zalewowa, historia wód, upał, rzeźba terenu, zdarzenie powodziowe), oś czasu z odtwarzaniem, porównanie przed/po, inspektor pikseli, ocena 0–100 z 5 składowymi, wykresy NDVI i utraty zieleni, lista wykrytych zmian, asystent AI odpowiadający na podstawie danych raportu oraz pełna proweniencja (ID każdej sceny źródłowej).
 
-Strona zawiera też **dokument architektury** i **plan MVP** (roadmapa, sprinty, model biznesowy, ryzyka).
-
-![Architektura](docs/architecture.jpg)
 
 ## Struktura
 
@@ -40,7 +37,7 @@ site/
   assets/app.js           logika (vanilla JS + Canvas, bez frameworków)
   assets/i18n.js          słowniki PL / EN
   assets/styles.css       style i tokeny kolorów (tryb jasny i ciemny)
-  content/{pl,en}/        treści podstron: start, architektura, plan
+  content/{pl,en}/        treść strony głównej (PL / EN)
   data/                   wyniki pipeline'u: warstwy i report.json
 scripts/                  build, wdrożenie, test tłumaczeń, test dymny
 ```

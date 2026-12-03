@@ -2,8 +2,8 @@
 (() => {
 "use strict";
 const LOCS = ["wilanow", "nysa", "krakow", "szczyrk"];
-const VIEWS = ["start", "demo", "architektura", "plan"];
-const CONTENT_VIEWS = ["start", "architektura", "plan"];
+const VIEWS = ["start", "demo"];
+const CONTENT_VIEWS = ["start"];
 const R = {}, IMG = {}, IMGS = {}, ARR = {}, ARRV = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -51,6 +51,8 @@ async function loadContent() {
   }));
   if (reportsLoaded) renderLocCards();
   const hc = $("hero-compare"); if (hc) bindCompare(hc);
+  bindSearch($("hq"), $("hsugg"));
+  apiReady.then(() => document.querySelectorAll("[data-api-only]").forEach(el => { el.hidden = !API; }));
 }
 async function setLang(l) {
   if (!DICT[l] || l === LANG) return; LANG = l; ls.set("landsight.lang", l);
@@ -72,12 +74,11 @@ function route() {
   if (VIEWS.includes(h)) view = h;
   else if (LOCS.includes(h)) { view = "demo"; if (state.loc !== h) selectLoc(h); }
   else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (mapReady) openDynamic(h); }
-  else if (h.startsWith("arch-")) view = "architektura";
-  else if (h.startsWith("plan-")) view = "plan";
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
   document.querySelectorAll(".nav-links a").forEach(a => { if (a.dataset.route === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   const anchor = document.getElementById(h);
-  if (anchor && !anchor.classList.contains("view")) setTimeout(() => anchor.scrollIntoView({ block: "start" }), 30); else window.scrollTo({ top: 0, behavior: "instant" });
+  if (h === "szukaj") { window.scrollTo({ top: 0, behavior: "instant" }); setTimeout(() => { const q = $("hq"); if (q) q.focus(); }, 30); }
+  else if (anchor && !anchor.classList.contains("view")) setTimeout(() => anchor.scrollIntoView({ block: "start" }), 30); else window.scrollTo({ top: 0, behavior: "instant" });
   if (view === "demo") { if (!mapReady) initDemo(); else resizeMap(); }
 }
 window.addEventListener("hashchange", route);
@@ -186,7 +187,9 @@ async function ensureGov(r) {
 }
 async function fetchParcel(r) {
   try {
-    const tx = await (await fetch(`https://uldk.gugik.gov.pl/?request=GetParcelByXY&xy=${r.lon},${r.lat},4326&result=geom_wkt,id,voivodeship,county,commune,region,parcel&srid=4326`)).text();
+    const crs0 = "EPSG:" + r.epsg; if (!proj4.defs(crs0)) proj4.defs(crs0, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+    const [b0, , b2, b3] = r.bounds, [plon, plat] = proj4(crs0, "EPSG:4326", [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - r.bounds[1])]);   // działka pod pinezką
+    const tx = await (await fetch(`https://uldk.gugik.gov.pl/?request=GetParcelByXY&xy=${plon},${plat},4326&result=geom_wkt,id,voivodeship,county,commune,region,parcel&srid=4326`)).text();
     const lines = tx.trim().split("\n"); if (lines[0].trim() !== "0" || lines.length < 2) return null;
     const parts = lines[1].split("|"), crs = "EPSG:" + r.epsg;
     if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
@@ -244,11 +247,11 @@ const LUT = {
 const LAYERS = [
   { id: "aerial", sw: "linear-gradient(135deg,#8a8f7a,#d8d2bd)" },
   { id: "rgb", sw: "linear-gradient(135deg,#5b7a4a,#b9a27f)", time: true },
-  { id: "ndvi", sw: "linear-gradient(90deg,#A88B66,#D9C77F,#4E9A48,#1A5C2C)", time: true },
+  { id: "ndvi", sw: "linear-gradient(90deg,#A88B66,#D9C77F,#4E9A48,#1A5C2C)", time: true, more: true },
   { id: "change", sw: "linear-gradient(90deg,#FF4D3D,#3FD6C2)" },
-  { id: "landcover", sw: "linear-gradient(90deg,#006400,#FFFF4C,#FA0000,#0064C8)" },
-  { id: "flood", sw: "linear-gradient(90deg,#7CC6FF,#3A1FB8)" },
-  { id: "water", sw: "linear-gradient(90deg,#BFE6FF,#0A3FC4)" },
+  { id: "landcover", sw: "linear-gradient(90deg,#006400,#FFFF4C,#FA0000,#0064C8)", more: true },
+  { id: "flood", sw: "linear-gradient(90deg,#7CC6FF,#3A1FB8)", more: true },
+  { id: "water", sw: "linear-gradient(90deg,#BFE6FF,#0A3FC4)", more: true },
   { id: "heat", sw: "linear-gradient(90deg,#FFC94D,#D62828)" },
   { id: "relief", sw: "linear-gradient(90deg,#2F5D3A,#C8B77A,#F2EEE6)" },
 ];
@@ -265,7 +268,7 @@ function initDemo() {
   mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
   renderChips();
   $("loc-chips").addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
-  bindSearch(); bindMap(); bindAsk(); bindDynamic();
+  bindSearch($("q"), $("sugg")); bindMap(); bindAsk(); bindDynamic();
   new ResizeObserver(resizeMap).observe($("stage"));
   const h = location.hash.slice(1);
   const saved = ls.get("landsight.loc");
@@ -308,12 +311,16 @@ async function selectLoc(id, force) {
 function renderLayers(r) {
   const L = LAYERS.slice(); if (r.event) L.splice(1, 0, EVENT_LAYER);
   if (r.isok) L.splice(r.event ? 2 : 1, 0, ISOK_LAYER);
-  $("layers").innerHTML = L.map(l => `<button class="lyr${l.event ? " event" : ""}" data-layer="${l.id}" aria-pressed="${state.layer === l.id}">${l.event ? '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>' : `<span class="sw" style="background:${l.sw}"></span>`}${esc(t("ly." + l.id))}</button>`).join("");
+  // główne warstwy zawsze widoczne, specjalistyczne pod "Więcej warstw" (chyba że jedna z nich jest właśnie włączona)
+  const showMore = state.moreLayers || L.some(l => l.more && l.id === state.layer);
+  $("layers").innerHTML = L.filter(l => !l.more || showMore).map(l => `<button class="lyr${l.event ? " event" : ""}" data-layer="${l.id}" aria-pressed="${state.layer === l.id}">${l.event ? '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>' : `<span class="sw" style="background:${l.sw}"></span>`}${esc(t("ly." + l.id))}</button>`).join("") +
+    `<button class="lyr lyr-more" data-more="1" aria-expanded="${showMore}">${esc(t(showMore ? "ly.less" : "ly.more"))}</button>`;
   const yi = $("year"); yi.max = r.years.length - 1; yi.value = state.yi;
   $("ticks").innerHTML = r.years.map((y, i) => `<span data-i="${i}">’${String(y.year).slice(2)}</span>`).join("");
   setLayer(state.layer);
 }
 function setLayer(id) {
+  if (layerDef(id) && layerDef(id).more && !document.querySelector(`#layers [data-layer="${id}"]`) && R[state.loc]) { state.layer = id; state.moreLayers = true; return renderLayers(R[state.loc]); }
   state.layer = id;
   document.querySelectorAll("#layers .lyr").forEach(b => b.setAttribute("aria-pressed", b.dataset.layer === id));
   const timed = !!layerDef(id).time, cmpOK = timed || id === "event";
@@ -430,7 +437,7 @@ function draw() {
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : `${r.tile} · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
@@ -536,7 +543,9 @@ function drawLabels(ox, oy, s, g = ctx, k = dpr) {
 function bindMap() {
   $("lbl").checked = LBL.on; $("lbl-attr").hidden = !LBL.on;
   $("lbl").addEventListener("change", e => { LBL.on = e.target.checked; ls.set("landsight.labels", LBL.on ? "1" : "0"); $("lbl-attr").hidden = !LBL.on; draw(); });
-  $("layers").addEventListener("click", e => { const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); setLayer(b.dataset.layer); } });
+  $("layers").addEventListener("click", e => {
+    if (e.target.closest("[data-more]")) { state.moreLayers = !state.moreLayers; renderLayers(R[state.loc]); return; }
+    const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); setLayer(b.dataset.layer); } });
   $("year").addEventListener("input", e => { stopPlay(); state.yi = +e.target.value; draw(); updateReadout(hover); });
   $("cmp").addEventListener("change", e => { state.cmp = e.target.checked; state.split = 0.5; draw(); });
   $("play").addEventListener("click", () => playing ? stopPlay() : startPlay());
@@ -588,7 +597,7 @@ function renderReport(r) {
   $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share");
   $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
   $("d-parcel").textContent = parcelLine(r.parcel); $("d-parcel").hidden = !r.parcel;
-  $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>MGRS ${esc(r.tile)} · EPSG:${r.epsg} · ${fmt0(r.metrics.n_scenes)} ${t("demo.scenes")}`;
+  $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>${esc(t("demo.scenesLine", { n: fmt0(r.metrics.n_scenes), a: r.first, b: r.last }))}`;
   $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
   $("ring").innerHTML = `<svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true"><circle cx="66" cy="66" r="58" fill="none" stroke="var(--sunk)" stroke-width="9"/><circle cx="66" cy="66" r="58" fill="none" stroke="${gradeColor(v)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}"/></svg><div class="v"><b class="num">${v}</b><span>${t("score.label")}</span></div>`;
   $("grade").textContent = grade(v); $("grade").style.color = gradeColor(v);
@@ -596,8 +605,7 @@ function renderReport(r) {
   $("alert-slot").innerHTML = r.event ? `<div class="alert"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t("alert.title"))}</b>${esc(t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
   const se = $("see-event"); if (se) se.onclick = () => { setLayer("event"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
   $("cats").innerHTML = catsFor(r).map(c => { const [cl, lb] = lvl(c.s), label = c.inv ? t({ good: "lvl.good", warn: "lvl.avg", bad: "lvl.poor" }[cl]) : lb;
-    return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("") +
-    `<div class="cat locked"><span class="nm">${esc(t("cat.insar"))}</span><span class="pill soon">${esc(t("cat.inMvp"))}</span></div><div class="cat locked"><span class="nm">${esc(t("cat.air"))}</span><span class="pill soon">${esc(t("cat.v11"))}</span></div>`;
+    return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
   renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r);
@@ -671,9 +679,11 @@ function renderProv(r) {
 }
 
 // ---------- wyszukiwarka ----------
-const geo = { q: "", res: [] };
-function bindSearch() {
-  const q = $("q"), sg = $("sugg"); let hl = -1;
+// wyszukiwarka adresów: ten sam komponent na stronie głównej (#hq) i w raporcie (#q)
+const pendingLabel = new Map();          // nazwa adresu wybranego z listy, zanim raport się policzy
+function bindSearch(q, sg) {
+  if (!q || q.dataset.bound) return; q.dataset.bound = "1";
+  const geo = { q: "", res: [] }; let hl = -1;
   const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l");
   const pin = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 15s5-4.6 5-8.5A5 5 0 0 0 3 6.5C3 10.4 8 15 8 15Z" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="6.5" r="1.8" fill="currentColor"/></svg>';
   const show = () => { const v = norm(q.value.trim());
@@ -707,7 +717,9 @@ function bindSearch() {
     else if (e.key === "Enter") { const x = b[hl >= 0 ? hl : 0]; if (x) pick(x); }
     else if (e.key === "Escape") { hide(); q.blur(); } });
   const pick = b => { if (b.dataset.loc) return go(b.dataset.loc); const x = geo.res[+b.dataset.geo]; if (!x) return;
-    q.value = ""; hide(); q.blur(); startDynamic(x.lat, x.lon, x.label); };
+    q.value = ""; hide(); q.blur();
+    const id = keyOf(x.lat, x.lon); pendingLabel.set(id, x.label);
+    if (location.hash.slice(1) === id) openDynamic(id); else location.hash = id; };
   sg.addEventListener("pointerdown", e => { const b = e.target.closest("[data-loc],[data-geo]"); if (b) { e.preventDefault(); pick(b); } });
   q.addEventListener("blur", () => setTimeout(hide, 120));
 }
@@ -807,7 +819,7 @@ async function startDynamic(lat, lon, label) {
 async function openDynamic(h) {
   if (R[h]) return selectLoc(h);
   const [la, lo] = h.slice(2).split("-").map(v => +v / 1e4);
-  startDynamic(la, lo, "");
+  startDynamic(la, lo, pendingLabel.get(h) || "");
 }
 // ---------- eksport raportu do PDF (jsPDF + font Inter z polskimi znakami, ładowane dopiero po kliknięciu) ----------
 const loadScript = src => new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });

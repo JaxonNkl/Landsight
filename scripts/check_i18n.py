@@ -15,7 +15,7 @@ used |= set(re.findall(r'\bt\("([\w.]+)"', (root / "assets/app.js").read_text())
 for k in sorted(k for k in used - keys["pl"] if not k.endswith(".")):  # dynamiczne prefiksy, np. "ly." + id
     err.append(f"klucz użyty w kodzie, ale nie zdefiniowany: {k}")
 for lang in ("pl", "en"):
-    for v in ("start", "architektura", "plan"):
+    for v in ("start",):
         if not (root / f"content/{lang}/{v}.html").exists():
             err.append(f"brak pliku treści: content/{lang}/{v}.html")
 print("\n".join(err) if err else f"OK: {len(keys['pl'])} kluczy w obu językach, {len(used)} użytych statycznie.")

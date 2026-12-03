@@ -64,7 +64,9 @@ def isok_for(r):
 
 
 def parcel_for(r):
-    q = dict(request="GetParcelByXY", xy=f"{r['lon']},{r['lat']},4326", result="geom_wkt,id,voivodeship,county,commune,region,parcel", srid="4326")
+    b = r["bounds"]                                   # działka pod pinezką (nie w środku obszaru analizy)
+    plon, plat = Transformer.from_crs(r["epsg"], 4326, always_xy=True).transform(b[0] + r["pin"][0] * (b[2] - b[0]), b[3] - r["pin"][1] * (b[3] - b[1]))
+    q = dict(request="GetParcelByXY", xy=f"{plon},{plat},4326", result="geom_wkt,id,voivodeship,county,commune,region,parcel", srid="4326")
     lines = requests.get(ULDK, params=q, headers=UA, timeout=60).text.strip().splitlines()
     if not lines or lines[0].strip() != "0" or len(lines) < 2:
         return None
