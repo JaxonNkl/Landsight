@@ -461,3 +461,26 @@ table.t td.r{text-align:right}
 .pm-meta{display:block;font-size:12.5px;color:var(--ink-3);margin-top:2px;font-family:"IBM Plex Mono",monospace}
 .pm-desc{display:block;font-size:13.5px;color:var(--ink-2);margin-top:4px;overflow-wrap:anywhere}
 .pm-addr{display:block;font-size:12.5px;color:var(--ink-3);margin-top:3px;overflow-wrap:anywhere}
+
+/* temperatura */
+.tp-top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+.tp-big b{display:block;font-size:34px;font-weight:600;line-height:1.1;letter-spacing:-.02em}
+.tp-big span{display:block;margin-top:4px;font-size:13px;color:var(--ink-2)}
+.tp-diff{font-size:13px;font-weight:600;padding:5px 11px;border-radius:999px;background:var(--sunk);color:var(--ink-2)}
+.tp-diff.warm{background:var(--bad-bg);color:var(--bad)}
+.tp-diff.cool{background:var(--good-bg);color:var(--good)}
+.tp-scale{position:relative;margin:22px 0 4px}
+.tp-bar{height:10px;border-radius:999px;background:var(--sunk)}
+.tp-m{position:absolute;top:-5px;width:4px;height:20px;margin-left:-2px;border-radius:2px;background:var(--ink);box-shadow:0 0 0 2px var(--surface)}
+.tp-m.near{background:var(--ink-2);height:16px;top:-3px}
+.tp-m.aoi{background:var(--ink-3);height:14px;top:-2px}
+.tp-ends{display:flex;justify-content:space-between;margin-top:6px;font-family:var(--f-mono);font-size:11px;color:var(--ink-3)}
+.tp-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0 16px}
+.tp-stats div{background:var(--sunk);border-radius:8px;padding:9px 11px}
+.tp-stats dt{font-size:11.5px;color:var(--ink-3);line-height:1.3}
+.tp-stats dd{margin:3px 0 0;font-family:var(--f-mono);font-size:15px;font-weight:500;color:var(--ink)}
+.clegend i.tp-i{width:9px;height:9px;border-radius:50%}
+.clegend i.tp-i.pt{background:var(--bad)}
+.clegend i.tp-i.aoi{background:var(--sunk);border:1.5px solid var(--ink-3)}
+.clegend i.tp-i.band{width:14px;height:9px;border-radius:2px;background:var(--series-2);opacity:.35}
+.tp-note{margin-top:10px;font-size:13px;color:var(--ink-2)}

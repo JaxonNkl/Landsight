@@ -244,6 +244,7 @@ const LUT = {
   heat: ramp([[0, "#FFE08A", 0], [0.25, "#FFE08A", 0], [0.4, "#FFC94D", 0.55], [0.6, "#F77F00", 0.78], [0.8, "#D62828", 0.88], [1, "#6A040F", 0.95]]),
   flood: ramp([[0, "#7CC6FF", 0], [0.06, "#7CC6FF", 0], [0.2, "#7CC6FF", 0.55], [0.55, "#2F6BFF", 0.8], [1, "#3A1FB8", 0.92]]),
   water: ramp([[0, "#BFE6FF", 0], [0.004, "#BFE6FF", 0.5], [0.3, "#5AA9F0", 0.8], [1, "#0A3FC4", 0.95]]),
+  lst: ramp([[0, "#2C4BA0", 1], [0.2, "#4A8BC4", 1], [0.4, "#A6D6E0", 1], [0.52, "#FFF3B0", 1], [0.68, "#FDB863", 1], [0.84, "#EE6A3C", 1], [1, "#A3122A", 1]]),
   relief: ramp([[0, "#2F5D3A", 1], [0.25, "#6E9A55", 1], [0.5, "#C8B77A", 1], [0.75, "#B08A62", 1], [1, "#F2EEE6", 1]]),
 };
 const LAYERS = [
@@ -291,7 +292,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -347,7 +348,8 @@ function renderLegend(id) {
   else if (id === "landcover") h = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi).map(v => cls(WCC[v.code], wcName(v.code))).join("");
   else if (id === "flood") h = `<span>${t("lg.low")}</span><span class="ramp" style="background:${g("flood", 40, 255)}"></span><span>${t("lg.highExp")}</span>` + cls("#0B2A6B", t("lg.perm"));
   else if (id === "water") h = `<span>${t("lg.rare")}</span><span class="ramp" style="background:${g("water", 2, 255)}"></span><span>${t("lg.always")}</span>`;
-  else if (id === "heat") h = `<span>${t("lg.cool")}</span><span class="ramp" style="background:${g("heat", 90, 255)}"></span><span>${t("lg.hot")}</span>`;
+  else if (id === "heat") { const L = LST[r.id]; h = L && L.ok ? `<span class="mono">${esc(degC(L.lo, 0))}</span><span class="ramp" style="background:${g("lst")}"></span><span class="mono">${esc(degC(L.hi, 0))}</span><span>${esc(t("lg.lst", { n: L.scenes.length }))}</span>`
+    : `<span>${t("lg.cool")}</span><span class="ramp" style="background:${g("heat", 90, 255)}"></span><span>${t("lg.hot")}</span>`; }
   else if (id === "relief") h = `<span class="mono">${fmt0(r.dem.min)} m</span><span class="ramp" style="background:${g("relief")}"></span><span class="mono">${fmt0(r.dem.max)} ${t("ro.asl")}</span>`;
   else if (id === "permits") { const P = PERMITS[r.id]; h = PM_GROUPS.map(g => cls(g[1], t("pm.g." + g[0]))).join("") + (P && P.items ? `<span class="mono">${esc(t("pm.legendSrc", { d: P.d ? dateFmt(P.d) : "—" }))}</span>` : ""); }
   else if (id === "mpzp") { const st = MPT[r.id]; h = `<span>${esc(t(st && st.empty ? "lg.mpzpEmpty" : "lg.mpzp"))}</span>`; }
@@ -434,8 +436,8 @@ function soft(a, n) {                            // dwa rozmycia 3×3: dane wody
 const edge = v => Math.max(0, Math.min(1, (v - 100) / 55));        // miękka krawędź maski 0/255 po powiększeniu
 const OVL = { ndvi: [0, 0.7], change: [0.15, 0.62], landcover: [0.3, 0.7], flood: [0.2, 0.6], water: [0.2, 0.55], heat: [0.1, 0.55], isok: [0.25, 0.62] };   // przygaszony podkład: [nasycenie, jasność]
 function overlay(layer, yi) {                    // sama warstwa danych (przezroczysta tam, gdzie nic nie ma), 4× gęściej niż dane
-  const r = R[state.loc], id = r.id, n = r.px, N = n * UP, hi = layer === "isok" && ISOKHI[id] && ISOKHI[id].ok;
-  const key = `ov|${id}|${layer}|${yi}|${hi ? 1 : 0}`;
+  const r = R[state.loc], id = r.id, n = r.px, N = n * UP, hi = layer === "isok" && ISOKHI[id] && ISOKHI[id].ok, lt = layer === "heat" && LST[id] && LST[id].ok;
+  const key = `ov|${id}|${layer}|${yi}|${hi ? 1 : 0}|${lt ? 1 : 0}`;
   if (cache.has(key)) return cache.get(key);
   const c = canvasN(N), x = c.getContext("2d");
   if (hi) {
@@ -456,7 +458,7 @@ function overlay(layer, yi) {                    // sama warstwa danych (przezro
     case "landcover": run(comp.landcover, (v, p, k) => { const w = WCC[v]; if (!w) return; const h = hex(w); p[k] = h[0]; p[k + 1] = h[1]; p[k + 2] = h[2]; p[k + 3] = 125; }, true); break;
     case "flood": { const w = U(soft(comp.water, n)), lf = lut(LUT.flood); run(comp.flood, (v, p, k, i) => { lf(v, p, k); const e = Math.max(0, Math.min(1, (w[i] - 30) / 20)); if (e > 0) mix(p, k, [11, 42, 107], 235 * e); }); break; }
     case "water": { const lw = lut(LUT.water); run(soft(comp.water, n), (v, p, k) => lw(Math.min(255, Math.round(v * 2.55)), p, k)); break; }
-    case "heat": { const lh = lut(LUT.heat); run(comp.heat, (v, p, k) => { lh(v, p, k); p[k + 3] *= 0.78; }); break; }
+    case "heat": if (lt) { const L = LUT.lst; run(LST[id].u8, (v, p, k) => { p[k] = L[v * 4]; p[k + 1] = L[v * 4 + 1]; p[k + 2] = L[v * 4 + 2]; p[k + 3] = 165; }); break; } else { const lh = lut(LUT.heat); run(comp.heat, (v, p, k) => { lh(v, p, k); p[k + 3] *= 0.78; }); break; }
     case "isok": { const h = U(comp.isok_hist); run(comp.isok_haz, (v, p, k, i) => { const ez = edge(v), eh = edge(h[i]);
       if (ez > 0) { p[k] = 158; p[k + 1] = 216; p[k + 2] = 245; p[k + 3] = 120 * ez; } if (eh > 0) mix(p, k, [31, 79, 209], 200 * eh); }); break; }
     case "event": run(comp.event, (v, p, k) => { const e = edge(v); if (e > 0) { p[k] = 91; p[k + 1] = 200; p[k + 2] = 245; p[k + 3] = 200 * e; } }); break;
@@ -471,7 +473,7 @@ function reliefCanvas(r) {                       // rzeźba terenu: LiDAR ~3 m, 
 }
 function composite(layer, yi) {                  // pełny obraz warstwy na podkładzie Sentinel-2 (gdy nie ma zdjęcia lotniczego) i do PDF
   const r = R[state.loc], id = r.id, n = r.px, N = n * UP, hiR = layer === "relief" && RELHI[id] && RELHI[id].c ? 1 : 0, hiI = layer === "isok" && ISOKHI[id] && ISOKHI[id].ok ? 1 : 0;
-  const key = `${id}|${layer}|${yi}|${hiR}${hiI}`;
+  const key = `${id}|${layer}|${yi}|${hiR}${hiI}${layer === "heat" && LST[id] && LST[id].ok ? 1 : 0}`;
   if (cache.has(key)) return cache.get(key);
   const yr = r.years[yi].year, get = y => IMGS[`${id}/rgb_${y}.jpg`];
   const base = (im, sat, bri) => { const o = canvasN(N), x = o.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(sat == null ? im : tinted(im, n, sat, bri), 0, 0, N, N); return o; };
@@ -708,6 +710,139 @@ async function loadReliefHi(r) {
   } catch (e) { st.failed = true; }
   st.busy = false; if (state.loc === r.id) draw();
 }
+// ---------- temperatura: powierzchnia latem (Landsat 8/9 Collection 2 L2 z Microsoft Planetary Computer, CORS)
+// i powietrze (archiwum ERA5-Land z Open-Meteo, CORS); liczone w przeglądarce, bez pośrednika
+const PC = "https://planetarycomputer.microsoft.com/api/", LST = {}, CLIM = {}, LST_MAX = 6, LST_CHECK = 12;
+const utmCrs = r => { const c = "EPSG:" + r.epsg; if (!proj4.defs(c)) proj4.defs(c, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`); return c; };
+async function lsGrid(url, r, nearest) {          // pasmo sceny Landsat → siatka raportu n×n (afinicznie: na 4 km błąd < 1 m), NaN poza danymi
+  const im = await (await GeoTIFF.fromUrl(url, { allowFullFile: false })).getImage(), gk = im.getGeoKeys() || {}, e = gk.ProjectedCSTypeGeoKey;
+  const S = "EPSG:" + e; if (!proj4.defs(S)) proj4.defs(S, `+proj=utm +zone=${e % 100}${e > 32700 ? " +south" : ""} +datum=WGS84 +units=m +no_defs`);
+  const f = proj4(utmCrs(r), S), [bx0, by0, bx1, by1] = r.bounds, P0 = f.forward([bx0, by1]), PX = f.forward([bx1, by1]), PY = f.forward([bx0, by0]), P1 = f.forward([bx1, by0]);
+  const [ox, oy] = im.getOrigin(), [rx, ry0] = im.getResolution(), ry = Math.abs(ry0), W = im.getWidth(), H = im.getHeight();
+  const xs = [P0, PX, PY, P1].map(p => (p[0] - ox) / rx), ys = [P0, PX, PY, P1].map(p => (oy - p[1]) / ry);
+  const c0 = Math.max(0, Math.floor(Math.min(...xs)) - 2), c1 = Math.min(W, Math.ceil(Math.max(...xs)) + 2), r0 = Math.max(0, Math.floor(Math.min(...ys)) - 2), r1 = Math.min(H, Math.ceil(Math.max(...ys)) + 2);
+  const n = r.px, out = new Float32Array(n * n).fill(NaN); if (c1 - c0 < 2 || r1 - r0 < 2) return out;
+  const [src] = await im.readRasters({ window: [c0, r0, c1, r1], samples: [0] }), w = c1 - c0, h = r1 - r0;
+  for (let Y = 0; Y < n; Y++) for (let X = 0; X < n; X++) {
+    const u = (X + 0.5) / n, v = (Y + 0.5) / n, E = P0[0] + (PX[0] - P0[0]) * u + (PY[0] - P0[0]) * v, N = P0[1] + (PX[1] - P0[1]) * u + (PY[1] - P0[1]) * v;
+    const fx = (E - ox) / rx - c0 - 0.5, fy = (oy - N) / ry - r0 - 0.5;
+    if (nearest) { const ix = Math.round(fx), iy = Math.round(fy); if (ix >= 0 && iy >= 0 && ix < w && iy < h) out[Y * n + X] = src[iy * w + ix]; continue; }
+    const ix = Math.floor(fx), iy = Math.floor(fy); if (ix < 0 || iy < 0 || ix + 1 >= w || iy + 1 >= h) continue;
+    const i = iy * w + ix, a = src[i], b = src[i + 1], c = src[i + w], d = src[i + w + 1]; if (!a || !b || !c || !d) continue;
+    const dx = fx - ix, dy = fy - iy; out[Y * n + X] = ((a * (1 - dx) + b * dx) * (1 - dy) + (c * (1 - dx) + d * dx) * dy) * 0.00341802 + 149 - 273.15;   // kelwiny → °C
+  }
+  return out;
+}
+async function loadLst(r) {
+  if (!window.proj4 || LST[r.id]) return;
+  const st = LST[r.id] = { busy: true }; renderTemp(r);
+  try {
+    await loadScript("assets/vendor/geotiff-2.1.3.js");
+    const crs = utmCrs(r), [bx0, by0, bx1, by1] = r.bounds, ll = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(p => proj4(crs, "EPSG:4326", p));
+    const bbox = [Math.min(...ll.map(p => p[0])), Math.min(...ll.map(p => p[1])), Math.max(...ll.map(p => p[0])), Math.max(...ll.map(p => p[1]))];
+    const y1 = new Date().getUTCFullYear(), body = { collections: ["landsat-c2-l2"], bbox, datetime: `${y1 - 4}-06-01T00:00:00Z/${y1}-08-31T23:59:59Z`, limit: 250,
+      query: { "eo:cloud_cover": { lt: 50 }, platform: { in: ["landsat-8", "landsat-9"] } }, sortby: [{ field: "properties.eo:cloud_cover", direction: "asc" }] };
+    const [sr, tk] = await Promise.all([fetch(PC + "stac/v1/search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(x => x.json()),
+      fetch(PC + "sas/v1/token/landsat-c2-l2").then(x => x.json())]);
+    const seen = new Set(), cand = (sr.features || []).filter(f => /-0[678]-/.test(f.properties.datetime.slice(4, 8)))
+      .filter(f => { const d = f.properties.datetime.slice(0, 10); if (seen.has(d)) return false; seen.add(d); return true; }).slice(0, LST_CHECK);
+    const sign = u => u + (u.includes("?") ? "&" : "?") + tk.token, n = r.px, NN = n * n, ok = [];
+    for (let i = 0; i < cand.length && ok.length < LST_MAX; i += 3) {
+      await Promise.all(cand.slice(i, i + 3).map(async f => {
+        const qa = await lsGrid(sign(f.assets.qa_pixel.href), r, true); let good = 0;
+        const m = new Uint8Array(NN); for (let k = 0; k < NN; k++) { const q = qa[k]; if (q === q && !(q & 1) && (q & 192) && !(q & 58)) { m[k] = 1; good++; } }   // czyste niebo albo woda, bez chmur, cieni i śniegu
+        if (good < NN * 0.9 || ok.length >= LST_MAX) return;
+        const T = await lsGrid(sign(f.assets.lwir11.href), r, false); let s = 0, c = 0;
+        for (let k = 0; k < NN; k++) if (m[k] && T[k] === T[k]) { s += T[k]; c++; } else T[k] = NaN;
+        if (c > NN * 0.85) ok.push({ d: f.properties.datetime.slice(0, 10), id: f.id, T, mean: s / c });
+      }));
+      st.checked = Math.min(cand.length, i + 3); renderTemp(r);
+    }
+    if (ok.length < 2) { st.none = true; throw 0; }
+    ok.sort((p, q) => p.d.localeCompare(q.d));
+    // średnia z różnic względem średniej sceny: dzień z upałem i chłodniejszy dzień ważą tak samo, a luki po chmurach nie przesuwają wyniku
+    const M = ok.reduce((s, o) => s + o.mean, 0) / ok.length, sum = new Float32Array(NN), cnt = new Uint8Array(NN);
+    ok.forEach(o => { for (let k = 0; k < NN; k++) if (o.T[k] === o.T[k]) { sum[k] += o.T[k] - o.mean; cnt[k]++; } });
+    const g = new Float32Array(NN); for (let k = 0; k < NN; k++) g[k] = M + (cnt[k] ? sum[k] / cnt[k] : 0);
+    const px = r.pin[0] * n, py = r.pin[1] * n, ring = (a, rad) => { let s = 0, c = 0; for (let Y = Math.max(0, Math.floor(py - rad)); Y <= Math.min(n - 1, Math.ceil(py + rad)); Y++) for (let X = Math.max(0, Math.floor(px - rad)); X <= Math.min(n - 1, Math.ceil(px + rad)); X++) if ((X + 0.5 - px) ** 2 + (Y + 0.5 - py) ** 2 <= rad * rad && a[Y * n + X] === a[Y * n + X]) { s += a[Y * n + X]; c++; } return c ? s / c : NaN; };
+    const sorted = Float32Array.from(g).sort(), pc = q => sorted[Math.min(NN - 1, Math.round(q * (NN - 1)))];
+    const pt = ring(g, 3), near = ring(g, 50), lo = pc(0.02), hi = Math.max(pc(0.98), lo + 1);
+    let below = 0; for (let k = 0; k < NN; k++) if (g[k] < pt) below++;
+    const u8 = new Uint8Array(NN); for (let k = 0; k < NN; k++) u8[k] = Math.max(0, Math.min(255, Math.round((g[k] - lo) / (hi - lo) * 255)));
+    Object.assign(st, { ok: true, g, u8, lo, hi, pt, near, aoi: M, p5: pc(0.05), p95: pc(0.95), rank: below / NN,
+      scenes: ok.map(o => ({ d: o.d, id: o.id, aoi: o.mean, pt: ring(o.T, 3) })) });
+  } catch (e) { if (!st.none) st.failed = true; }
+  st.busy = false;
+  if (state.loc === r.id) { renderTemp(r); if (state.layer === "heat") { renderLegend("heat"); draw(); } }
+}
+async function loadClimate(r) {                   // klimat z ostatnich 10 pełnych lat; skrót zapamiętany w przeglądarce (dane zmieniają się raz w roku)
+  if (CLIM[r.id]) return renderClimate(r);
+  const y1 = new Date().getUTCFullYear() - 1, y0 = y1 - 9, key = `landsight.clim.${y1}.${r.lat.toFixed(2)},${r.lon.toFixed(2)}`;
+  try { const c = JSON.parse(ls.get(key) || "null"); if (c && c.v === 1) { CLIM[r.id] = c; return renderClimate(r); } } catch (e) {}
+  CLIM[r.id] = { busy: true }; renderClimate(r);
+  try {
+    const j = await (await fetch(`https://archive-api.open-meteo.com/v1/archive?latitude=${r.lat.toFixed(4)}&longitude=${r.lon.toFixed(4)}&start_date=${y0}-01-01&end_date=${y1}-12-31&daily=temperature_2m_mean,temperature_2m_max,temperature_2m_min&timezone=Europe%2FBerlin&models=era5_land`)).json();
+    const D = j.daily, mo = Array.from({ length: 12 }, () => [0, 0, 0, 0]), yr = {}; let hot = 0, summer = 0, frost = 0, ice = 0, trop = 0, s = 0, c = 0;
+    D.time.forEach((d, i) => { const a = D.temperature_2m_mean[i], mx = D.temperature_2m_max[i], mn = D.temperature_2m_min[i]; if (a == null || mx == null || mn == null) return;
+      const m = mo[+d.slice(5, 7) - 1]; m[0] += a; m[1] += mx; m[2] += mn; m[3]++; s += a; c++; const y = d.slice(0, 4); (yr[y] = yr[y] || [0, 0])[0] += a; yr[y][1]++;
+      if (mx >= 30) hot++; if (mx >= 25) summer++; if (mn < 0) frost++; if (mx < 0) ice++; if (mn >= 20) trop++; });
+    const ny = Object.keys(yr).length; if (!c || ny < 5) throw 0;
+    const years = Object.entries(yr).sort().map(([y, v]) => ({ y: +y, t: +(v[0] / v[1]).toFixed(2) }));
+    const C = { v: 1, y0, y1, mean: +(s / c).toFixed(2), months: mo.map(m => [m[0] / m[3], m[1] / m[3], m[2] / m[3]].map(v => +v.toFixed(2))), years,
+      hot: +(hot / ny).toFixed(1), summer: +(summer / ny).toFixed(1), frost: +(frost / ny).toFixed(1), ice: +(ice / ny).toFixed(1), trop: +(trop / ny).toFixed(1), elev: j.elevation };
+    CLIM[r.id] = C; ls.set(key, JSON.stringify(C));
+  } catch (e) { CLIM[r.id] = { failed: true }; setTimeout(() => { if (CLIM[r.id] && CLIM[r.id].failed) delete CLIM[r.id]; }, 60000); }
+  if (state.loc === r.id) renderClimate(r);
+}
+const degC = (v, d = 1) => `${fmt(v, d)} °C`, sgnC = v => `${v > 0 ? "+" : v < 0 ? "−" : ""}${fmt(Math.abs(v), 1)} °C`;
+function renderTemp(r) {
+  const b = $("tp-b"); if (!b) return; $("temp-row").hidden = false;
+  const st = LST[r.id];
+  if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(st && st.checked ? t("tp.checking", { a: st.checked }) : t("tp.loading"))}</p>`; return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t(st.none ? "tp.none" : "tp.error"))}</p>`; return; }
+  const d = st.pt - st.aoi, cls = Math.abs(d) < 0.5 ? "same" : d > 0 ? "warm" : "cool";
+  const pos = v => Math.max(0, Math.min(100, (v - st.lo) / (st.hi - st.lo) * 100)).toFixed(1);
+  let h = `<div class="tp-top"><div class="tp-big"><b class="num">${esc(degC(st.pt))}</b><span>${esc(t("tp.at", { n: st.scenes.length }))}</span></div>` +
+    `<span class="tp-diff ${cls}">${esc(cls === "same" ? t("tp.same") : t(d > 0 ? "tp.warmer" : "tp.cooler", { d: sgnC(d) }))}</span></div>`;
+  h += `<div class="tp-scale"><div class="tp-bar" style="background:linear-gradient(90deg,${[0, 51, 102, 133, 173, 214, 255].map(i => `rgb(${LUT.lst[i * 4]},${LUT.lst[i * 4 + 1]},${LUT.lst[i * 4 + 2]})`).join(",")})"></div>` +
+    [["aoi", st.aoi, t("tp.mAoi")], ["near", st.near, t("tp.mNear")], ["pt", st.pt, t("tp.mPt")]].map(([k, v, l]) => `<span class="tp-m ${k}" style="left:${pos(v)}%" title="${esc(l)}: ${esc(degC(v))}"></span>`).join("") +
+    `<div class="tp-ends"><span>${esc(degC(st.lo, 0))}</span><span>${esc(degC(st.hi, 0))}</span></div></div>`;
+  h += `<dl class="tp-stats"><div><dt>${esc(t("tp.mNear"))}</dt><dd>${esc(degC(st.near))}</dd></div><div><dt>${esc(t("tp.mAoi"))}</dt><dd>${esc(degC(st.aoi))}</dd></div>` +
+    `<div><dt>${esc(t("tp.cool5"))}</dt><dd>${esc(degC(st.p5))}</dd></div><div><dt>${esc(t("tp.hot5"))}</dt><dd>${esc(degC(st.p95))}</dd></div></dl>`;
+  const S = st.scenes, W = 420, H = 150, m = { l: 34, r: 8, t: 10, b: 24 }, all = S.flatMap(s => [s.pt, s.aoi]).filter(v => v === v);
+  const v0 = Math.floor(Math.min(...all) / 5) * 5, v1 = Math.ceil(Math.max(...all) / 5) * 5 || v0 + 5, X = i => m.l + (i + 0.5) * (W - m.l - m.r) / S.length, Y = v => m.t + (1 - (v - v0) / Math.max(1, v1 - v0)) * (H - m.t - m.b);
+  let g = ""; for (let v = v0; v <= v1; v += 5) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${v}°</text>`;
+  S.forEach((s, i) => { const x = X(i); g += `<g><title>${esc(dateFmt(s.d))}: ${esc(t("tp.mPt"))} ${esc(degC(s.pt))}, ${esc(t("tp.mAoi"))} ${esc(degC(s.aoi))}</title>` +
+    (s.pt === s.pt ? `<line x1="${x}" x2="${x}" y1="${Y(s.aoi)}" y2="${Y(s.pt)}" stroke="var(--ink-3)" stroke-width="1.5"/>` : "") +
+    `<circle cx="${x}" cy="${Y(s.aoi)}" r="4" fill="var(--sunk)" stroke="var(--ink-3)" stroke-width="1.5"/>` + (s.pt === s.pt ? `<circle cx="${x}" cy="${Y(s.pt)}" r="5" fill="var(--bad)" stroke="var(--surface)" stroke-width="1.5"/>` : "") +
+    `<text x="${x}" y="${H - 7}" text-anchor="middle">${s.d.slice(8, 10)}.${s.d.slice(5, 7)}.${s.d.slice(2, 4)}</text></g>`; });
+  h += `<div class="clegend"><span><i class="tp-i pt"></i>${esc(t("tp.mPt"))}</span><span><i class="tp-i aoi"></i>${esc(t("tp.mAoi"))}</span></div><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("tp.aria"))}">${g}</svg></div>`;
+  h += `<p class="tp-note">${esc(t("tp.note", { p: fmt0(Math.max(1, Math.min(99, st.rank * 100))) }))}</p><div class="mp-foot"><a href="#" id="tp-map">${esc(t("tp.showMap"))}</a><span>${esc(t("tp.src"))}</span></div>`;
+  b.innerHTML = h;
+  $("tp-map").onclick = e => { e.preventDefault(); setLayer("heat"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+function renderClimate(r) {
+  const b = $("cl-b"); if (!b) return; $("temp-row").hidden = false;
+  const C = CLIM[r.id];
+  if (!C || C.busy) { b.innerHTML = `<p class="muted">${esc(t("cl.loading"))}</p>`; return; }
+  if (C.failed) { b.innerHTML = `<p class="mp-info">${esc(t("cl.error"))}</p>`; return; }
+  $("cl-sub").textContent = `ERA5-Land · ${C.y0}–${C.y1}`;
+  const mn = k => new Date(2020, k, 15).toLocaleDateString(loc(), { month: "short" }).replace(".", ""), mw = C.months.reduce((a, m, k) => m[0] > C.months[a][0] ? k : a, 0), mc = C.months.reduce((a, m, k) => m[0] < C.months[a][0] ? k : a, 0);
+  const h5 = C.years.slice(0, 5), t5 = C.years.slice(-5), dT = t5.reduce((s, y) => s + y.t, 0) / t5.length - h5.reduce((s, y) => s + y.t, 0) / h5.length;
+  let h = `<div class="tp-top"><div class="tp-big"><b class="num">${esc(degC(C.mean))}</b><span>${esc(t("cl.mean", { a: C.y0, b: C.y1 }))}</span></div></div>`;
+  h += `<dl class="tp-stats"><div><dt>${esc(t("cl.hot"))}</dt><dd>${esc(fmt(C.hot))}</dd></div><div><dt>${esc(t("cl.summer"))}</dt><dd>${esc(fmt(C.summer))}</dd></div>` +
+    `<div><dt>${esc(t("cl.frost"))}</dt><dd>${esc(fmt(C.frost))}</dd></div><div><dt>${esc(t("cl.ice"))}</dt><dd>${esc(fmt(C.ice))}</dd></div></dl>`;
+  const W = 420, H = 170, m = { l: 34, r: 8, t: 12, b: 24 }, lo = Math.floor(Math.min(...C.months.map(x => x[2])) / 5) * 5, hi = Math.ceil(Math.max(...C.months.map(x => x[1])) / 5) * 5;
+  const X = k => m.l + (k + 0.5) * (W - m.l - m.r) / 12, Y = v => m.t + (1 - (v - lo) / Math.max(1, hi - lo)) * (H - m.t - m.b);
+  let g = ""; for (let v = lo; v <= hi; v += 5) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"${v === 0 ? ' stroke-width="1.5"' : ""}/><text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${v}°</text>`;
+  g += `<path d="${C.months.map((x, k) => (k ? "L" : "M") + X(k).toFixed(1) + " " + Y(x[1]).toFixed(1)).join(" ")} ${C.months.slice().reverse().map((x, k) => "L" + X(11 - k).toFixed(1) + " " + Y(x[2]).toFixed(1)).join(" ")} Z" fill="var(--series-2)" opacity=".22"/>`;
+  g += `<path d="${C.months.map((x, k) => (k ? "L" : "M") + X(k).toFixed(1) + " " + Y(x[0]).toFixed(1)).join(" ")}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/>`;
+  g += C.months.map((x, k) => `<g><title>${esc(mn(k))}: ${esc(t("cl.tip", { a: degC(x[0]), mx: degC(x[1]), mn: degC(x[2]) }))}</title><circle cx="${X(k)}" cy="${Y(x[0])}" r="3.5" fill="var(--series-1)" stroke="var(--surface)" stroke-width="1.5"/><text x="${X(k)}" y="${H - 7}" text-anchor="middle">${esc(mn(k))}</text></g>`).join("");
+  h += `<div class="clegend"><span><i></i>${esc(t("cl.lMean"))}</span><span><i class="tp-i band"></i>${esc(t("cl.lBand"))}</span></div><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("cl.aria"))}">${g}</svg></div>`;
+  h += `<p class="tp-note">${esc(t("cl.note", { w: mn(mw), tw: degC(C.months[mw][0]), c: mn(mc), tc: degC(C.months[mc][0]), d: sgnC(dT), a: C.y0, b: C.y1 }))}</p>`;
+  h += `<div class="mp-foot"><span>${esc(t("cl.src"))}</span></div>`;
+  b.innerHTML = h;
+}
 function view() { const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
 function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
 function draw() {
@@ -717,8 +852,8 @@ function draw() {
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
   else if (layer === "permits") loadPermits(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && !aerBest(r) && !(AER.id === r.id && AER.failed);
-  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy);
-  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait" }[layer] || "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
@@ -742,7 +877,7 @@ function draw() {
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : `Sentinel-2 · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
@@ -900,7 +1035,7 @@ function updateReadout(d) {
     [`NDVI ${r.years[state.yi].year}`, nd ? fmt(nd[i] / 127.5 - 1, 2) : "—"],
     [t("ro.cover"), comp.landcover && WCC[comp.landcover[i]] ? wcName(comp.landcover[i]) : "—"],
     [t("ro.water"), comp.water ? `${comp.water[i]}${t("ro.time")}` : "—"],
-    [t("ro.heat"), comp.heat ? `${fmt0(comp.heat[i] / 2.55)}/100` : "—"],
+    LST[r.id] && LST[r.id].ok ? [t("ro.lst"), degC(LST[r.id].g[i])] : [t("ro.heat"), comp.heat ? `${fmt0(comp.heat[i] / 2.55)}/100` : "—"],
   ];
   $("readout").innerHTML = cells.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("");
 }
@@ -922,7 +1057,7 @@ function renderReport(r) {
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
-  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r);
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r);
   $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
@@ -1051,6 +1186,9 @@ async function ask(question) {
   if (!sample) return; const r = R[state.loc], a = $("answer");
   if (askAbort) askAbort.abort(); askAbort = new AbortController();
   const facts = { location: locName(r.id), type: locKind(r.id), scores_0_100: r.scores, metrics: r.metrics, elevation_m: r.dem, flood_2024: r.event, land_cover_pct: r.landcover, greenery_lost_ha_by_year: r.sealed, years: `${r.first}-${r.last}` };
+  const lsf = LST[r.id], clf = CLIM[r.id];
+  if (lsf && lsf.ok) facts.summer_surface_temp_c = { at_address: +lsf.pt.toFixed(1), within_500m: +lsf.near.toFixed(1), area_4km: +lsf.aoi.toFixed(1), scenes: lsf.scenes.length, note: "Landsat land surface temperature, clear summer days ~11:30 local time, not air temperature" };
+  if (clf && clf.mean != null) facts.air_climate = { years: `${clf.y0}-${clf.y1}`, mean_c: clf.mean, hot_days_30c_per_year: clf.hot, summer_days_25c_per_year: clf.summer, frost_days_per_year: clf.frost, monthly_mean_max_min_c: clf.months, source: "ERA5-Land via Open-Meteo, ~9 km grid" };
   const prompt = `You are the assistant of Landsight, a product that rates property locations from satellite data. ${t("ask.lang")} Be factual and friendly, 3-6 sentences, no headings, bullet lists of at most 4 points. Use ONLY the data below; if something cannot be inferred from it (schools, prices, transport), say so plainly and suggest where to check it. Never invent numbers. Notes: scores 0-100, higher is better; hand = ground height above the nearest water in m (from the terrain model in dem_source); green500 = % active vegetation within 500 m; heat = heat island index 0-1; change_1k = % of land changed within 1 km; loss_ha = ha of greenery lost in the 4x4 km area; water_dist 5000 means no permanent water nearby; slope in degrees.\n\nDATA:\n${JSON.stringify(facts)}\n\nQUESTION: ${question}`;
   a.classList.remove("muted"); a.textContent = t("ask.wait"); $("ask-btn").disabled = true;
   try { const res = await sample(prompt, { signal: askAbort.signal, modelTier: "default", onText: ({ text }) => { a.textContent = text; } }); a.textContent = res.text; }
@@ -1186,6 +1324,9 @@ async function exportPdf() {
     const pmx = PERMITS[r.id]; if (pmx && pmx.items && !pmx.busy && !pmx.error && !pmx.none) {
       const cnt = {}; pmx.items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
       para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
+    const lsx = LST[r.id], clx = CLIM[r.id];
+    if (lsx && lsx.ok) para(t("pdf.lst", { v: degC(lsx.pt), a: degC(lsx.aoi), n: lsx.scenes.length }), M, W, 8.5, C.ink2);
+    if (clx && clx.mean != null) para(t("pdf.clim", { v: degC(clx.mean), h: fmt(clx.hot), f: fmt(clx.frost), a: clx.y0, b: clx.y1 }), M, W, 8.5, C.ink2);
     para(`${r.lat.toFixed(5)}°N ${r.lon.toFixed(5)}°E · MGRS ${r.tile} · EPSG:${r.epsg} · ${t("pdf.scenes", { n: r.metrics.n_scenes, a: r.first, b: r.last })} · ${t("pdf.generated", { d: new Date().toLocaleDateString(loc()) })}`, M, W, 7.5, C.ink3);
     y += 3;
 
