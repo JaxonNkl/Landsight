@@ -120,7 +120,9 @@ function summaryFor(r) {
   const m = r.metrics, s = r.scores, P = [], g = fmt(m.green500, 0);
   const i = r.isok;
   if (i && (i.hist_pt || i.haz_pt || i.hist_near > 5)) P.push(i.hist_pt ? t("sum.isokHistPt", { d: histDate(i) || "—" }) : i.haz_pt ? t("sum.isokHazPt") : t("sum.isokHistNear", { p: fmt(i.hist_near, 0), d: histDate(i) || "—" }));
-  if (r.event) P.push(t("sum.event", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), near: r.event.near_pct > 0 ? t("sum.eventNear") : "" }));
+  const govFlood = i && (i.hist_pt || i.haz_pt || i.hist_near > 5);
+  if (r.event && govFlood) P.push(t("sum.eventShort", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }));
+  else if (r.event) P.push(t("sum.event", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), near: r.event.near_pct > 0 ? t("sum.eventNear") : "" }));
   else if (i && (i.hist_pt || i.haz_pt || i.hist_near > 5)) { /* ocena powodzi już opisana danymi urzędowymi */ }
   else if (s.flood >= 80) P.push(m.water_dist >= 4000 ? t("sum.floodNone") : m.water_dist > 1000 ? t("sum.floodFar", { d: fmt0(m.water_dist) }) : t("sum.floodLow", { h: fmt(m.hand) }));
   else P.push(t("sum.floodMid", { h: fmt(m.hand) }));
