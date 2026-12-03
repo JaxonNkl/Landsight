@@ -666,7 +666,7 @@ function renderPatches(r) {
 }
 function renderProv(r) {
   $("prov").innerHTML = `<div><b>${esc(t("prov.scenes"))}</b><ul class="mono" style="font-size:11.5px">${r.years.map(y => `<li>${y.year}: ${esc(y.scene)} <span style="color:var(--ink-3)">${esc(t("prov.median", { n: y.n - 1 }))}</span></li>`).join("")}${r.event ? `<li>${esc(t("prov.event"))}: ${esc((r.event.scenes || [r.event.scene]).join(", "))} vs ${esc(r.event.pre)}</li>` : ""}</ul></div>
-  <div><b>${esc(t("prov.other"))}</b><ul><li>ESA WorldCover 10 m v200 (2021), CC BY 4.0</li><li>Copernicus DEM GLO-30 (DSM, 30 m)</li><li>JRC Global Surface Water v1.4, 1984–2021</li><li>${esc(t("prov.series", { n: fmt0(r.metrics.n_scenes) }))}</li></ul>
+  <div><b>${esc(t("prov.other"))}</b><ul><li>ESA WorldCover 10 m v200 (2021), CC BY 4.0</li><li>${esc(t("prov.dem", { s: r.dem_source || "Copernicus DEM GLO-30" }))}</li><li>JRC Global Surface Water v1.4, 1984–2021</li><li>${esc(t("prov.series", { n: fmt0(r.metrics.n_scenes) }))}</li></ul>
   <p style="margin-top:10px">${t("prov.limits")}</p></div>`;
 }
 
@@ -725,7 +725,7 @@ async function ask(question) {
   if (!sample) return; const r = R[state.loc], a = $("answer");
   if (askAbort) askAbort.abort(); askAbort = new AbortController();
   const facts = { location: locName(r.id), type: locKind(r.id), scores_0_100: r.scores, metrics: r.metrics, elevation_m: r.dem, flood_2024: r.event, land_cover_pct: r.landcover, greenery_lost_ha_by_year: r.sealed, years: `${r.first}-${r.last}` };
-  const prompt = `You are the assistant of Landsight, a product that rates property locations from satellite data. ${t("ask.lang")} Be factual and friendly, 3-6 sentences, no headings, bullet lists of at most 4 points. Use ONLY the data below; if something cannot be inferred from it (schools, prices, transport), say so plainly and suggest where to check it. Never invent numbers. Notes: scores 0-100, higher is better; hand = ground height above the nearest water in m (approximated from a DSM); green500 = % active vegetation within 500 m; heat = heat island index 0-1; change_1k = % of land changed within 1 km; loss_ha = ha of greenery lost in the 4x4 km area; water_dist 5000 means no permanent water nearby; slope in degrees.\n\nDATA:\n${JSON.stringify(facts)}\n\nQUESTION: ${question}`;
+  const prompt = `You are the assistant of Landsight, a product that rates property locations from satellite data. ${t("ask.lang")} Be factual and friendly, 3-6 sentences, no headings, bullet lists of at most 4 points. Use ONLY the data below; if something cannot be inferred from it (schools, prices, transport), say so plainly and suggest where to check it. Never invent numbers. Notes: scores 0-100, higher is better; hand = ground height above the nearest water in m (from the terrain model in dem_source); green500 = % active vegetation within 500 m; heat = heat island index 0-1; change_1k = % of land changed within 1 km; loss_ha = ha of greenery lost in the 4x4 km area; water_dist 5000 means no permanent water nearby; slope in degrees.\n\nDATA:\n${JSON.stringify(facts)}\n\nQUESTION: ${question}`;
   a.classList.remove("muted"); a.textContent = t("ask.wait"); $("ask-btn").disabled = true;
   try { const res = await sample(prompt, { signal: askAbort.signal, modelTier: "default", onText: ({ text }) => { a.textContent = text; } }); a.textContent = res.text; }
   catch (err) {
@@ -945,7 +945,7 @@ async function exportPdf() {
     para(`${t("prov.scenes")}: ${r.years.map(x => `${x.year} ${x.scene}`).join("; ")}.`, M, W, 7.5, C.ink2);
     if (r.event) para(`${t("prov.event")}: ${(r.event.scenes || [r.event.scene]).join(", ")} vs ${r.event.pre}.`, M, W, 7.5, C.ink2);
     para(t("prov.gov"), M, W, 7.5, C.ink2);
-    para(`${t("prov.other")}: ESA WorldCover 10 m v200 (2021, CC BY 4.0); Copernicus DEM GLO-30; JRC Global Surface Water v1.4 (1984–2021). ${t("prov.series", { n: r.metrics.n_scenes })}.`, M, W, 7.5, C.ink2);
+    para(`${t("prov.other")}: ESA WorldCover 10 m v200 (2021, CC BY 4.0); ${t("prov.dem", { s: r.dem_source || "Copernicus DEM GLO-30" })}; JRC Global Surface Water v1.4 (1984–2021). ${t("prov.series", { n: r.metrics.n_scenes })}.`, M, W, 7.5, C.ink2);
     para(t("prov.limits").replace(/<[^>]+>/g, ""), M, W, 7.5, C.ink2);
     y += 2; para(`${t("footer.attr")} ${t("footer.disclaimer")}`, M, W, 7, C.ink3);
     need(8); font(8, "normal", C.accent); doc.textWithLink(t("pdf.online"), M, y + 4, { url: location.href }); y += 6;

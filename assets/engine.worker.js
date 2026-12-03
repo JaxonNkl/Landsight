@@ -10,7 +10,7 @@
 /* global GeoTIFF, proj4, mgrs */
 importScripts("vendor/geotiff-2.1.3.js", "vendor/proj4-2.15.0.js", "vendor/mgrs-2.1.0.js");
 
-const ENGINE_VERSION = "0.5.0-web";
+const ENGINE_VERSION = "0.6.0-web";
 const S2 = "https://sentinel-cogs.s3.us-west-2.amazonaws.com";
 const STAC = "https://earth-search.aws.element84.com/v1/search";
 const HALF = 2000, RES = 10, N = 400, NN = N * N;
@@ -46,6 +46,8 @@ async function pool(items, n, fn) {
 
 // ---------------------------------------------------------------- geometria
 const WGS = "EPSG:4326";
+const PL1992 = "EPSG:2180";
+proj4.defs(PL1992, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
 function utmDef(epsg) {
   const z = epsg % 100, south = epsg >= 32700;
   const name = "EPSG:" + epsg;
@@ -89,12 +91,12 @@ async function imageGeo(tiff, level) {
   const f = base.getWidth() / img.getWidth();
   const gk = base.getGeoKeys() || {};
   const epsg = gk.ProjectedCSTypeGeoKey || gk.GeographicTypeGeoKey || 4326;
-  const crs = epsg === 4326 ? WGS : utmDef(epsg);
+  const crs = epsg === 4326 ? WGS : epsg === 2180 ? PL1992 : utmDef(epsg);
   return { img, ox, oy, rx: rx * f, ry: Math.abs(ry) * f, crs, nodata: base.getGDALNoData() };
 }
 /** Czyta pasmo(a) i przelicza na siatkę 400×400 (10 m) raportu. Zwraca tablicę Float32Array (po jednej na pasmo). */
 async function readToGrid(url, a, { level = 0, samples = [0], method = "bilinear", fill = 0 } = {}) {
-  const tiff = await openTiff(url);
+  const tiff = typeof url === "string" ? await openTiff(url) : url;     // url albo gotowy obiekt GeoTIFF (np. z fromArrayBuffer)
   const g = await imageGeo(tiff, level);
   const { X, Y } = gridCoords(a, g.crs);
   let mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
@@ -331,8 +333,23 @@ async function compute({ lat, lon, label, api }) {
   const demUrls = cells(1, (la, lo) => { const t = `Copernicus_DSM_COG_10_N${pad2(la)}_00_E${pad3(lo)}_00_DEM`; return proxy(`https://copernicus-dem-30m.s3.amazonaws.com/${t}/${t}.tif`); });
   const gswUrls = [...new Set([lo0, lo1].flatMap(lo => [la0, la1].map(la => `https://storage.googleapis.com/global-surface-water/downloads2021/occurrence/occurrence_${Math.floor(lo / 10) * 10}E_${Math.ceil(la / 10) * 10}Nv1_4_2021.tif`)))];
   const mosaic = async (urls, opts) => { let acc = null; for (const u of urls) { try { const [v] = await readToGrid(u, a, opts); if (!acc) acc = v; else for (let k = 0; k < NN; k++) if (acc[k] === opts.fill) acc[k] = v[k]; } catch (e) { /* brak kafla */ } } return acc || new Float32Array(NN).fill(opts.fill); };
+  // model terenu: LiDAR GUGiK (NMT, grunt bez budynków i drzew) przez Workera; zapasowo Copernicus GLO-30 (model pokrycia)
+  let demSource = "LiDAR GUGiK (NMT)";
+  const lidar = async () => {
+    const pts = [[a.x0, a.y0], [a.x1, a.y0], [a.x0, a.y1], [a.x1, a.y1]].map(p => proj4(a.crs, PL1992, p));
+    const e0 = Math.floor(Math.min(...pts.map(p => p[0])) - 40), e1 = Math.ceil(Math.max(...pts.map(p => p[0])) + 40);
+    const n0 = Math.floor(Math.min(...pts.map(p => p[1])) - 40), n1 = Math.ceil(Math.max(...pts.map(p => p[1])) + 40);
+    const res = await fetch(`${api}nmt?bbox=${e0},${n0},${e1},${n1}&px=420`);
+    if (!res.ok) throw new Error("nmt " + res.status);
+    const tiff = await GeoTIFF.fromArrayBuffer(await res.arrayBuffer());
+    const [v] = await readToGrid(tiff, a, { method: "bilinear", fill: -32767 });
+    let bad = 0; for (let k = 0; k < NN; k++) if (!(v[k] > -100 && v[k] < 3000)) { v[k] = -32767; bad++; }
+    if (bad > NN * 0.05) throw new Error("nmt coverage");
+    return v;
+  };
+  const demP = lidar().catch(() => { demSource = "Copernicus DEM GLO-30"; return mosaic(demUrls, { method: "bilinear", fill: -32767 }); });
   const [wc, demRaw, gswRaw] = await Promise.all([
-    mosaic(wcUrls, { method: "nearest", fill: 0 }), mosaic(demUrls, { method: "bilinear", fill: -32767 }), mosaic(gswUrls, { method: "nearest", fill: 255 }),
+    mosaic(wcUrls, { method: "nearest", fill: 0 }), demP, mosaic(gswUrls, { method: "nearest", fill: 255 }),
   ]);
   say("layers", 0.88);
   const okDem = []; for (let k = 0; k < NN; k++) if (demRaw[k] > -1000) okDem.push(demRaw[k]);
@@ -425,7 +442,7 @@ async function compute({ lat, lon, label, api }) {
       gsw_near: +gswNear.toFixed(1), slope: +slopePt.toFixed(1), heat: +heatPt.toFixed(3), heat_aoi: +(heatSum / NN).toFixed(3),
       change_1k: +chg1k.toFixed(1), loss_ha: +(lossN * RES * RES / 1e4).toFixed(1), gain_ha: +(gainN * RES * RES / 1e4).toFixed(1), n_scenes: clear.length },
     scores: sc, generated: new Date().toISOString().slice(0, 10), engine: ENGINE_VERSION,
-    compute_s: Math.round((Date.now() - t0) / 100) / 10, download_mb: Math.round(BYTES / 1e5) / 10, dynamic: true,
+    dem_source: demSource, compute_s: Math.round((Date.now() - t0) / 100) / 10, download_mb: Math.round(BYTES / 1e5) / 10, dynamic: true,
   };
   say("scores", 1);
   return { report, layers };
