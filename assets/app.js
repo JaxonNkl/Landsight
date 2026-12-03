@@ -26,7 +26,14 @@ const loc = () => t("meta.locale");
 const fmt = (v, d = 1) => Number(v).toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmt0 = v => Math.round(v).toLocaleString(loc());
 const isDyn = id => !LOCS.includes(id);
-const shortLabel = s => String(s || "").split(",").slice(0, 2).join(",").trim();
+// Nominatim podaje "16, Działkowicza, Zabobrze, …, Polska": numer domu przenosimy za ulicę, kraj pomijamy
+const HOUSE_NR = /^\d+[a-zA-Z]?(\s*[/-]\s*\d+[a-zA-Z]?)?$/;
+const addrParts = s => { const p = String(s || "").split(",").map(x => x.trim()).filter(Boolean);
+  if (p.length > 1 && /^(Polska|Poland)$/i.test(p[p.length - 1])) p.pop();
+  if (p.length > 1 && HOUSE_NR.test(p[0]) && !/^\d/.test(p[1])) return { p: [`${p[1]} ${p[0]}`, ...p.slice(2)], house: true };
+  return { p, house: false }; };
+const fmtAddr = s => addrParts(s).p.join(", ");
+const shortLabel = s => { const { p, house } = addrParts(s); return p.slice(0, house ? 1 : 2).join(", "); };
 const locName = id => isDyn(id) ? (shortLabel(R[id] && R[id].name) || id) : t(`loc.${id}.name`);
 const locKind = id => isDyn(id) ? t("dyn.kind") : t(`loc.${id}.kind`);
 // warstwy: demo z plików data/<id>/, raporty na żądanie z data URI w pakiecie
@@ -289,6 +296,7 @@ function resizeMap() {
 }
 async function selectLoc(id, force) {
   if (!R[id]) return; if (!force && state.loc === id && mapReady && comp.id === id) return;
+  if (state.loc !== id) state.layer = "aerial";   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego
   state.loc = id; if (!isDyn(id)) ls.set("landsight.loc", id); const r = R[id];
   if (!mapReady) return;
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
@@ -1184,7 +1192,6 @@ function draw() {
     ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fillStyle = "#FF4D3D"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.font = "600 10.5px 'IBM Plex Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5); });
   drawLabels(ox, oy, s);
-  if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
   $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
@@ -1315,6 +1322,13 @@ function bindMap() {
   cv.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const b = cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
   cv.addEventListener("dblclick", e => { const b = cv.getBoundingClientRect(); zoomAt(2, e.clientX - b.left, e.clientY - b.top); });
   let drag = null;
+  // ruch myszy: celownik to dwa elementy przesuwane przez CSS, a mapa przerysowuje się tylko przy przeciąganiu (raz na klatkę)
+  const xh = document.createElement("div"); xh.className = "xh"; xh.hidden = true; xh.innerHTML = '<i class="xv"></i><i class="xz"></i>'; $("stage").insertBefore(xh, cv.nextSibling);
+  const pending = { d: null, redraw: false, raf: 0 };
+  const schedule = () => pending.raf ||= requestAnimationFrame(() => { pending.raf = 0;
+    if (pending.redraw) { pending.redraw = false; draw(); }
+    xh.hidden = !hover; if (hover) { xh.firstChild.style.transform = `translateX(${hover.sx}px)`; xh.lastChild.style.transform = `translateY(${hover.sy}px)`; }
+    updateReadout(pending.d); });
   cv.addEventListener("pointerdown", e => { const d = toData(e);
     if (state.cmp && Math.abs(d.sx - size * state.split) < 22) drag = { split: true };
     else if (state.zoom > 1) drag = { x: e.clientX, y: e.clientY, cx: state.cx, cy: state.cy };
@@ -1323,10 +1337,10 @@ function bindMap() {
   cv.addEventListener("pointermove", e => { const d = toData(e);
     if (drag && drag.split) state.split = Math.max(0.02, Math.min(0.98, d.sx / size));
     else if (drag) { const s = size / R[state.loc].px * state.zoom; state.cx = drag.cx - (e.clientX - drag.x) / s; state.cy = drag.cy - (e.clientY - drag.y) / s; }
-    hover = e.pointerType === "mouse" || !drag ? d : null; draw(); updateReadout(d); });
+    hover = e.pointerType === "mouse" || !drag ? d : null; pending.d = d; pending.redraw ||= !!drag; schedule(); });
   const end = () => { drag = null; $("stage").classList.remove("dragging"); };
   cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
-  cv.addEventListener("pointerleave", () => { hover = null; draw(); updateReadout(null); });
+  cv.addEventListener("pointerleave", () => { hover = null; pending.d = null; schedule(); });
 }
 const PLAY = '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg>', PAUSE = '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2" y="1.5" width="3" height="9" fill="currentColor"/><rect x="7" y="1.5" width="3" height="9" fill="currentColor"/></svg>';
 function startPlay() { if ($("year").disabled) return; const r = R[state.loc]; if (state.yi >= r.years.length - 1) state.yi = 0; draw();
@@ -1354,7 +1368,7 @@ function updateReadout(d) {
 function renderReport(r) {
   const v = r.scores.total, C = 2 * Math.PI * 58;
   $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share");
-  $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
+  $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr ? fmtAddr(r.addr) : `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
   $("d-parcel").textContent = parcelLine(r.parcel); $("d-parcel").hidden = !r.parcel;
   $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>${esc(t("demo.scenesLine", { n: fmt0(r.metrics.n_scenes), a: r.first, b: r.last }))}`;
   $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
@@ -1457,7 +1471,7 @@ function bindSearch(q, sg) {
         const g = geo.q === q.value.trim() ? geo.res : null;
         if (!g) h += `<div class="note">${esc(t("dyn.searching"))}</div>`;
         else if (!g.length) h += `<div class="note">${esc(t("dyn.noResults"))}</div>`;
-        else h += g.map((x, i) => `<button type="button" data-geo="${i}">${pin}<span>${esc(shortLabel(x.label))}<small>${esc(x.label)}</small></span></button>`).join("");
+        else h += g.map((x, i) => `<button type="button" data-geo="${i}">${pin}<span>${esc(shortLabel(x.label))}<small>${esc(fmtAddr(x.label))}</small></span></button>`).join("");
       } else h += `<div class="note">${esc(t("dyn.hint"))}</div>`;
     }
     else if (v && !hits.length) h = `<div class="note">${esc(t("search.none", { q: q.value.trim() }))}</div>` + LOCS.map(id => `<button type="button" data-loc="${id}"><span>${esc(locName(id))}<small>${esc(locKind(id))}</small></span></button>`).join("");
