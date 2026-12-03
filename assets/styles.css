@@ -5,6 +5,7 @@
   --good:#16834F; --good-bg:#E3F3EA; --warn:#A86400; --warn-bg:#FBF0DC; --bad:#C0342B; --bad-bg:#FBE6E4;
   --frame:#070A10; --frame-ink:#DDE4F0; --frame-line:#1E2533;
   --series-1:#2440D6; --series-2:#9AA6BA;
+  --vw-sky1:#CFE0F7; --vw-sky2:#F4F8FD; --vw-land:#5B6B84;
   --f-display:"Archivo","Helvetica Neue",Arial,sans-serif;
   --f-body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
   --f-mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
@@ -16,12 +17,14 @@
   --line:#1F2737; --line-2:#2C3548; --accent:#8C9EFF; --accent-2:#1A2244; --on-accent:#0A0E15;
   --good:#4CC38A; --good-bg:#10291D; --warn:#E8A93E; --warn-bg:#2C2210; --bad:#F2766B; --bad-bg:#2E1513;
   --frame:#04060A; --frame-ink:#DDE4F0; --frame-line:#1A2130; --series-1:#8C9EFF; --series-2:#5C677D;
+  --vw-sky1:#0E1A30; --vw-sky2:#1A2740; --vw-land:#3A4458;
   --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -12px rgba(0,0,0,.5); color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0A0E15; --surface:#111724; --sunk:#0D121C; --ink:#E6EBF4; --ink-2:#A1ABBE; --ink-3:#6F7A8F;
   --line:#1F2737; --line-2:#2C3548; --accent:#8C9EFF; --accent-2:#1A2244; --on-accent:#0A0E15;
   --good:#4CC38A; --good-bg:#10291D; --warn:#E8A93E; --warn-bg:#2C2210; --bad:#F2766B; --bad-bg:#2E1513;
   --frame:#04060A; --frame-ink:#DDE4F0; --frame-line:#1A2130; --series-1:#8C9EFF; --series-2:#5C677D;
+  --vw-sky1:#0E1A30; --vw-sky2:#1A2740; --vw-land:#3A4458;
   --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -12px rgba(0,0,0,.5); color-scheme:dark}
 
 *{box-sizing:border-box}
@@ -484,3 +487,26 @@ table.t td.r{text-align:right}
 .clegend i.tp-i.aoi{background:var(--sunk);border:1.5px solid var(--ink-3)}
 .clegend i.tp-i.band{width:14px;height:9px;border-radius:2px;background:var(--series-2);opacity:.35}
 .tp-note{margin-top:10px;font-size:13px;color:var(--ink-2)}
+
+/* widok na góry */
+.vw-eyes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.vw-eyes .chip{font-size:12.5px}
+.vw-head{font-size:15px;line-height:1.45}
+.vw-head b{font-weight:600}
+.vw-pano{margin:14px 0 4px;overflow-x:auto;border-radius:8px;border:1px solid var(--line)}
+.vw-pano svg{display:block;min-width:720px;width:100%;height:auto}
+.vw-pano text{fill:var(--ink-3);font-family:var(--f-mono);font-size:10.5px}
+.vw-pano text.vw-pk{fill:var(--ink);font-family:var(--f-body);font-size:10.5px;font-weight:600}
+.vw-cap{font-size:12px;color:var(--ink-3)}
+.vw-h4{margin:18px 0 8px;font-size:13px;font-weight:600;color:var(--ink)}
+.vw-tab{width:100%;border-collapse:collapse;font-size:13px}
+.vw-tab th{text-align:left;font-weight:500;color:var(--ink-3);font-size:12px;padding:4px 8px 6px 0;border-bottom:1px solid var(--line)}
+.vw-tab td{padding:6px 8px 6px 0;border-bottom:1px solid var(--line);font-family:var(--f-mono)}
+.vw-pm,.vw-mp{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.vw-pm li,.vw-mp li{display:flex;gap:10px;align-items:flex-start;font-size:13.5px}
+.vw-pm small,.vw-mp small{display:block;color:var(--ink-2);font-size:12.5px;margin-top:2px}
+.vw-pm .pm-n{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-family:var(--f-mono);font-size:11px;color:var(--on-accent);background:var(--ink-3)}
+.vw-pm li.full .pm-n{background:var(--bad)}
+.vw-pm li.part .pm-n{background:var(--warn)}
+.vw-pm li.full small{color:var(--bad)}
+.vw-mp .mp-sym{min-width:44px;padding:4px 6px;font-size:12.5px}

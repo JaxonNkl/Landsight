@@ -258,6 +258,7 @@ const LAYERS = [
   { id: "heat", sw: "linear-gradient(90deg,#FFC94D,#D62828)" },
   { id: "relief", sw: "linear-gradient(90deg,#2F5D3A,#C8B77A,#F2EEE6)" },
   { id: "mpzp", sw: "linear-gradient(135deg,#F4D35E,#E76F51 55%,#7FB069)" },
+  { id: "view", sw: "conic-gradient(from 150deg at 50% 100%,#58A6FF 0 60deg,#3B4252 60deg)" },
   { id: "permits", sw: "radial-gradient(circle at 35% 40%,#2F9E6E 0 22%,transparent 24%),radial-gradient(circle at 70% 65%,#E8590C 0 22%,transparent 24%),#3B4252" },
 ];
 const EVENT_LAYER = { id: "event", event: true };
@@ -292,7 +293,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -352,6 +353,7 @@ function renderLegend(id) {
     : `<span>${t("lg.cool")}</span><span class="ramp" style="background:${g("heat", 90, 255)}"></span><span>${t("lg.hot")}</span>`; }
   else if (id === "relief") h = `<span class="mono">${fmt0(r.dem.min)} m</span><span class="ramp" style="background:${g("relief")}"></span><span class="mono">${fmt0(r.dem.max)} ${t("ro.asl")}</span>`;
   else if (id === "permits") { const P = PERMITS[r.id]; h = PM_GROUPS.map(g => cls(g[1], t("pm.g." + g[0]))).join("") + (P && P.items ? `<span class="mono">${esc(t("pm.legendSrc", { d: P.d ? dateFmt(P.d) : "—" }))}</span>` : ""); }
+  else if (id === "view") { const st = VIEW[r.id]; h = st && st.ok && st.main ? cls("#58A6FF", t("lg.vwSector")) + cls("#D6336C", t("lg.vwFull")) + cls("#E8590C", t("lg.vwPart")) + `<span>${esc(t("lg.vwEye", { e: fmt(st.eye, 1) }))}</span>` : `<span>${esc(t(st && st.busy ? "vw.wait" : st && st.ok ? "vw.noneVisible" : st && st.none ? "vw.noneRange" : "vw.wait"))}</span>`; }
   else if (id === "mpzp") { const st = MPT[r.id]; h = `<span>${esc(t(st && st.empty ? "lg.mpzpEmpty" : "lg.mpzp"))}</span>`; }
   else if (id === "event") h = cls("#5BC8F5", t("lg.eventHa", { ha: fmt(r.event.ha) })) + `<span class="mono">${esc(r.event.scene)}</span>`;
   $("legend").innerHTML = h;
@@ -499,6 +501,10 @@ function paintLayer(g, k, r, layer, yi, ox, oy, s) {
     if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
     dim(g, [0.2, 0.62], ox, oy, W); drawPermits(g, r, ox, oy, s); return;
   }
+  if (layer === "view") {                          // widok na góry: klin kierunku i wysokości zasłaniające na zdjęciu lotniczym
+    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    dim(g, [0.25, 0.6], ox, oy, W); drawView(g, r, ox, oy, s); return;
+  }
   if (layer === "mpzp") {                          // rysunek planu gminy na przygaszonym zdjęciu lotniczym
     if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
     dim(g, [0.35, 0.8], ox, oy, W);
@@ -637,7 +643,7 @@ async function loadPermits(r) {
     pmSort(st);
   } catch (e) { if (!st.none) st.error = true; st.items = st.items || []; }
   st.busy = false;
-  if (state.loc === r.id) { renderPermits(r); if (state.layer === "permits") { renderLegend("permits"); draw(); } }
+  if (state.loc === r.id) { renderPermits(r); if (VIEW[r.id] && VIEW[r.id].ok) renderView(r); if (state.layer === "permits" || state.layer === "view") { renderLegend(state.layer); draw(); } }
 }
 const pmSort = st => { st.items.sort((a, b) => b.date.localeCompare(a.date)); st.items.forEach((it, i) => { it.n = i + 1; }); };
 function drawPermits(g, r, ox, oy, s) {
@@ -844,6 +850,207 @@ function renderClimate(r) {
   h += `<div class="mp-foot"><span>${esc(t("cl.src"))}</span></div>`;
   b.innerHTML = h;
 }
+// ---------- widok na góry: horyzont z modelu terenu, widoczne szczyty i to, co może je zasłonić ----------
+// teren: do 2 km LiDAR GUGiK z raportu (NMT, bez budynków i drzew), dalej Copernicus GLO-30 (przez Workera: bucket bez CORS)
+// w przeglądach 120 m (do 15 km) i 240 m (do 150 km); krzywizna Ziemi i refrakcja k = 0,13; szczyty z GeoNames (scripts/peaks_index.py)
+const VIEW = {}, VW = { peaks: null, eye: 1.7 }, VW_MAX = 150000, VW_NEAR = 1950, VW_MID = 15000, VW_RAYS = 1440, VW_DIST = [30, 50, 100, 200, 500];
+const EARTH = 6371000, drop = d => d * d / (2 * EARTH) * 0.87, D2R = Math.PI / 180;
+const VW_EYES = [1.7, 4.5, 7.5, 10.5], VW_H = { house: 9, flats: 15, business: 12, other: 8 };   // typowe wysokości: dom 2 kondygnacje, blok 4–5 kondygnacji, hala
+function vwDest(la, lo, az, d) {                  // punkt w odległości d (m) i azymucie az (rad) od (la, lo)
+  const p1 = la * D2R, dl = d / EARTH, sp = Math.sin(p1) * Math.cos(dl) + Math.cos(p1) * Math.sin(dl) * Math.cos(az), p2 = Math.asin(sp);
+  return [p2 / D2R, lo + Math.atan2(Math.sin(az) * Math.sin(dl) * Math.cos(p1), Math.cos(dl) - Math.sin(p1) * sp) / D2R];
+}
+function vwInv(la, lo, la2, lo2) {                // [odległość m, azymut rad]
+  const p1 = la * D2R, p2 = la2 * D2R, dl = (lo2 - lo) * D2R;
+  const a = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return [2 * EARTH * Math.asin(Math.min(1, Math.sqrt(a))), (Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) + 2 * Math.PI) % (2 * Math.PI)];
+}
+const gloUrl = (la, lo) => { const t = `Copernicus_DSM_COG_10_N${String(la).padStart(2, "0")}_00_E${String(lo).padStart(3, "0")}_00_DEM`; return "api/proxy?u=" + encodeURIComponent(`https://copernicus-dem-30m.s3.amazonaws.com/${t}/${t}.tif`); };
+async function gloTile(la, lo, level) {           // cały przegląd kafla 1°×1° (jeden blok COG)
+  try { const tf = await GeoTIFF.fromUrl(gloUrl(la, lo), { allowFullFile: false }), im = await tf.getImage(Math.min(level, (await tf.getImageCount()) - 1));
+    const [d] = await im.readRasters({ samples: [0] }); return { W: im.getWidth(), H: im.getHeight(), d }; }
+  catch (e) { return null; }
+}
+function vwSampler(st) {                          // wysokość terenu w (la, lo) w odległości d od obserwatora; NaN gdy brak danych
+  return (la, lo, d, gx, gy) => {
+    if (d < VW_NEAR && gx >= 0 && gy >= 0 && gx < st.n - 1 && gy < st.n - 1) {
+      const x0 = gx | 0, y0 = gy | 0, wx = gx - x0, wy = gy - y0, a = st.dem, n = st.n, i = y0 * n + x0;
+      return st.z0 + ((a[i] * (1 - wx) + a[i + 1] * wx) * (1 - wy) + (a[i + n] * (1 - wx) + a[i + n + 1] * wx) * wy) * st.zk;
+    }
+    const k = Math.floor(la) * 1000 + Math.floor(lo), t = (d < VW_MID && st.t2.get(k)) || st.t3.get(k); if (!t) return NaN;
+    const fx = (lo - Math.floor(lo)) * t.W - 0.5, fy = (Math.floor(la) + 1 - la) * t.H - 0.5;
+    const x0 = Math.max(0, Math.min(t.W - 2, Math.floor(fx))), y0 = Math.max(0, Math.min(t.H - 2, Math.floor(fy))), wx = Math.min(1, Math.max(0, fx - x0)), wy = Math.min(1, Math.max(0, fy - y0)), i = y0 * t.W + x0;
+    const v = (t.d[i] * (1 - wx) + t.d[i + 1] * wx) * (1 - wy) + (t.d[i + t.W] * (1 - wx) + t.d[i + t.W + 1] * wx) * wy;
+    return v > -500 ? v : NaN;
+  };
+}
+function vwRay(st, az, maxD, zeye) {              // największy tangens kąta wzniesienia wzdłuż promienia (do maxD) i odległość tego punktu
+  const z = st.z, g = az + st.conv, sx = Math.sin(g) / 10, sy = Math.cos(g) / 10; let best = -1, bd = 0, d = 15;
+  while (d < maxD) {
+    const near = d < VW_NEAR, [la, lo] = vwDest(st.lat, st.lon, az, d), h = z(la, lo, d, st.px + d * sx, st.py - d * sy);
+    if (h === h) { const tn = (h - drop(d) - zeye) / d; if (tn > best) { best = tn; bd = d; } }
+    d += near ? 10 : d < VW_MID ? 60 : Math.min(240, 120 + d / 1000);
+  }
+  return [best, bd];
+}
+async function loadView(r) {
+  if (!API || !window.proj4 || !r.dem || VIEW[r.id]) return;
+  const st = VIEW[r.id] = { busy: true }; renderView(r);
+  try {
+    if (!VW.peaks) VW.peaks = (await (await fetch("data/peaks.json")).json()).p;
+    await loadScript("assets/vendor/geotiff-2.1.3.js");
+    const [lon, lat] = pinLonLat(r), crs = utmCrs(r), [x0, y0] = proj4("EPSG:4326", crs, [lon, lat]), [xn, yn] = proj4("EPSG:4326", crs, [lon, lat + 0.01]);
+    Object.assign(st, { lat, lon, z0: r.dem.min, zk: (r.dem.max - r.dem.min) / 255, zg: r.dem.at, n: r.px, px: r.pin[0] * r.px, py: r.pin[1] * r.px, conv: Math.atan2(xn - x0, yn - y0) });
+    // szczyty, które mogą wystawać ponad poziom oka (z zapasem na wyższe okna)
+    const zTop = st.zg + VW_EYES[VW_EYES.length - 1];
+    const cand = []; for (const p of VW.peaks) { if (p[2] < st.zg + 120 || Math.abs(p[0] - lat) > 1.4 || Math.abs(p[1] - lon) > 2.2) continue;
+      const [d, az] = vwInv(lat, lon, p[0], p[1]); if (d < 2500 || d > VW_MAX || p[2] - drop(d) <= zTop + d * 0.002) continue; cand.push({ name: p[3], ele: p[2], lat: p[0], lon: p[1], d, az }); }
+    st.cand = cand.length;
+    if (!cand.length) { st.none = true; throw 0; }
+    const need3 = new Set(), need2 = new Set(), key = (la, lo) => Math.floor(la) * 1000 + Math.floor(lo);
+    for (const c of cand) for (let d = 0; d <= c.d; d += 4000) { const [la, lo] = vwDest(lat, lon, c.az, d); need3.add(key(la, lo)); }
+    for (let a = 0; a < 16; a++) for (const d of [0, 7000, VW_MID]) { const [la, lo] = vwDest(lat, lon, a * Math.PI / 8, d); need2.add(key(la, lo)); need3.add(key(la, lo)); }
+    st.t2 = new Map(); st.t3 = new Map(); st.tiles = need2.size + need3.size; st.loaded = 0;
+    const jobs = [...[...need2].map(k => [k, 2, st.t2]), ...[...need3].map(k => [k, 3, st.t3])];
+    await pool(jobs, 4, async ([k, lv, m]) => { const t = await gloTile(Math.floor(k / 1000), k % 1000, lv); if (t) m.set(k, t); st.loaded++; if (state.loc === r.id && st.loaded % 3 === 0) renderView(r); });
+    st.dem = comp.id === r.id && comp.dem ? comp.dem : await loadGray(AK(r, "dem.png"), asset(r, "dem.png"));
+    st.z = vwSampler(st); st.cands = cand;
+    vwCompute(st);
+    st.ok = true;
+  } catch (e) { if (!st.none) { st.failed = true; console.warn(e); } }
+  st.busy = false;
+  if (state.loc === r.id) { renderView(r); if (state.layer === "view") { renderLegend("view"); draw(); } }
+}
+function vwCompute(st) {                          // przeliczenie dla wybranej wysokości okna (dane terenu zostają w pamięci)
+  const zeye = st.zg + VW.eye; st.eye = VW.eye;
+  const hor = new Float32Array(VW_RAYS), hd = new Float32Array(VW_RAYS);
+  for (let i = 0; i < VW_RAYS; i++) { const [b, d] = vwRay(st, i / VW_RAYS * 2 * Math.PI, VW_MAX, zeye); hor[i] = Math.atan(b) / D2R; hd[i] = d; }
+  const vis = [];
+  for (const c of st.cands) {
+    // wierzchołek: wyższa z wysokości GeoNames i modelu (las na szczycie); zasłonięcie sprawdzamy do kilkuset metrów przed nim, bo model 120–240 m spłaszcza kopułę szczytu
+    if (c.zt === undefined) { const h = st.z(c.lat, c.lon, c.d, -1, -1); c.zt = Math.max(c.ele, h === h ? h : 0); }
+    const tp = (c.zt - drop(c.d) - zeye) / c.d, [before] = vwRay(st, c.az, c.d - Math.max(300, c.d * 0.04), zeye), m = (Math.atan(tp) - Math.atan(before)) / D2R;
+    if (m > -Math.max(0.05, Math.atan(25 / c.d) / D2R)) vis.push({ ...c, ang: Math.atan(tp) / D2R, base: Math.atan(before) / D2R, margin: m });
+  }
+  vis.sort((a, b) => b.ele - a.ele);
+  // kierunki widoku: widoczne szczyty pogrupowane po azymucie (przerwa > 12°)
+  const byAz = vis.slice().sort((a, b) => a.az - b.az), sectors = [];
+  for (const v of byAz) { const s = sectors[sectors.length - 1]; if (s && (v.az - s.a1) / D2R <= 12) { s.a1 = v.az; s.peaks.push(v); } else sectors.push({ a0: v.az, a1: v.az, peaks: [v] }); }
+  if (sectors.length > 1 && (2 * Math.PI - sectors[sectors.length - 1].a1 + sectors[0].a0) / D2R <= 12) { const l = sectors.pop(); sectors[0].peaks.unshift(...l.peaks); sectors[0].a0 = l.a0 - 2 * Math.PI; }
+  sectors.forEach(s => { s.top = s.peaks.reduce((a, b) => (b.ele > a.ele ? b : a)); s.n = s.peaks.length; });
+  sectors.sort((a, b) => b.top.ele - a.top.ele);
+  // co zasłoni najwyższy widoczny szczyt: wysokość budynku (nad gruntem w tym miejscu) w odległości d w jego kierunku
+  const main = sectors[0];
+  if (main) {
+    const p = main.top, g = p.az + st.conv, sx = Math.sin(g) / 10, sy = Math.cos(g) / 10;
+    main.block = VW_DIST.map(d => { const h = st.z(0, 0, d, st.px + d * sx, st.py - d * sy), zg = h === h ? h : st.zg;
+      const top = Math.max(0, zeye + d * Math.tan(p.ang * D2R) - zg); return { d, top, base: Math.min(top, Math.max(0, zeye + d * Math.tan(Math.max(p.base, -2) * D2R) - zg)) }; });
+  }
+  Object.assign(st, { hor, hd, vis, sectors, main });
+}
+const vwAzName = a => t("vw.dir." + ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((a / D2R) % 360) / 45) % 8]);
+function vwBlockAt(st, d) {                       // interpolacja wysokości zasłaniającej dla dowolnej odległości (do 500 m)
+  const B = st.main && st.main.block; if (!B) return null;
+  let i = 0; while (i < B.length - 2 && d > B[i + 1].d) i++; const a = B[i], b = B[i + 1], u = Math.max(0, Math.min(1, (d - a.d) / (b.d - a.d)));
+  return { top: a.top + (b.top - a.top) * u, base: a.base + (b.base - a.base) * u };
+}
+function vwPermits(r, st) {                       // sprawy budowlane w kierunku widoku i czy typowy budynek tej kategorii może go zasłonić
+  const P = PERMITS[r.id]; if (!P || !P.items || !st.sectors) return [];
+  const out = [];
+  for (const it of P.items) {
+    if (it.kind === "D" || !it.dist || it.dist > PM_R) continue;
+    const ga = Math.atan2(it.x - st.px, st.py - it.y), az = (ga - st.conv + 4 * Math.PI) % (2 * Math.PI);
+    const sec = st.sectors.find(s => { const pad = Math.min(15 * D2R, Math.max(4 * D2R, Math.atan(40 / Math.max(it.dist, 1)))); let a = az; if (a < s.a0 - pad) a += 2 * Math.PI; return a >= s.a0 - pad && a <= s.a1 + pad; });
+    if (!sec) continue;
+    const hgt = VW_H[pmGroup(it)] || 8, b = sec === st.main ? vwBlockAt(st, it.dist) : null;
+    out.push({ it, sec, hgt, risk: b ? (hgt >= b.top ? "full" : hgt >= b.base ? "part" : "low") : "dir" });
+  }
+  return out.sort((a, b) => a.it.dist - b.it.dist);
+}
+function renderView(r) {
+  const el = $("view"); if (!el) return;
+  if (!API || !r.dem) { el.hidden = true; return; }
+  el.hidden = false; const b = $("view-b"), st = VIEW[r.id];
+  if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(st && st.tiles ? t("vw.loadingN", { a: st.loaded, b: st.tiles }) : t("vw.loading"))}</p>`; return; }
+  if (st.none) { b.innerHTML = `<p class="mp-info">${esc(t("vw.noneRange"))}</p>`; return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("vw.error"))}</p>`; return; }
+  const eyes = `<div class="vw-eyes" role="group" aria-label="${esc(t("vw.eyeAria"))}">${VW_EYES.map((e, i) => `<button type="button" class="chip" data-eye="${e}" aria-pressed="${e === st.eye}">${esc(t("vw.eye." + i))}</button>`).join("")}</div>`;
+  let h = eyes;
+  if (!st.sectors.length) {
+    h += `<p class="vw-head"><b>${esc(t("vw.noneVisible"))}</b></p><p class="mp-info">${esc(t("vw.noneWhy", { n: fmt0(st.cand) }))}</p>`;
+  } else {
+    const m = st.main, p = m.top;
+    h += `<p class="vw-head"><b>${esc(t("vw.yes", { n: st.vis.length }))}</b> ${esc(t("vw.main", { p: p.name, e: fmt0(p.ele), d: fmt(p.d / 1000, 0), dir: vwAzName(p.az) }))}</p>`;
+    if (st.sectors.length > 1) h += `<p class="mp-more">${esc(t("vw.other"))} ${st.sectors.slice(1, 4).map(s => `${esc(s.top.name)} (${fmt0(s.top.ele)} m, ${fmt(s.top.d / 1000, 0)} km, ${esc(vwAzName(s.top.az))})`).join(" · ")}</p>`;
+  }
+  h += vwPanorama(st);
+  if (st.main) {
+    const B = st.main.block;
+    h += `<h4 class="vw-h4">${esc(t("vw.blockTitle", { p: st.main.top.name }))}</h4><table class="vw-tab"><thead><tr><th>${esc(t("vw.dist"))}</th><th>${esc(t("vw.hPart"))}</th><th>${esc(t("vw.hFull"))}</th></tr></thead><tbody>` +
+      B.map(x => `<tr><td>${x.d} m</td><td>${esc(t("vw.from", { h: fmt(x.base, 1) }))}</td><td>${esc(t("vw.from", { h: fmt(x.top, 1) }))}</td></tr>`).join("") + `</tbody></table>`;
+    h += `<p class="tp-note">${esc(t("vw.blockNote", { h1: fmt(B[2].top, 0) }))}</p>`;
+    const P = PERMITS[r.id], pv = vwPermits(r, st);
+    if (P && P.busy) h += `<p class="tp-note">${esc(t("vw.pmWait"))}</p>`;
+    else if (P && P.items) h += pv.length ? `<h4 class="vw-h4">${esc(t("vw.pmTitle"))}</h4><ul class="vw-pm">${pv.slice(0, 8).map(x => `<li class="${x.risk}"><span class="pm-n">${x.it.n}</span><div><b>${esc(t("pm.k." + x.it.kind))} · ${esc(pmCat(x.it))}</b><small>${x.it.dist} m · ${esc(t("vw.risk." + x.risk, { h: fmt0(x.hgt) }))}</small></div></li>`).join("")}</ul>`
+      : `<p class="mp-info">${esc(t("vw.pmNone"))}</p>`;
+    const mz = st.mpzp;
+    if (mz && mz.length) h += `<h4 class="vw-h4">${esc(t("vw.mpTitle"))}</h4><ul class="vw-mp">${mz.map(z => { const c = mpClass(z.symbol); return `<li><span class="mp-sym ${c ? c.kind : ""}">${esc(z.symbol || "—")}</span><div><b>${z.d} m</b> · ${esc(z.desc || (c ? t("mp.c." + c.code) : ""))}${c ? `<small>${esc(t("mp.v." + c.kind))}</small>` : ""}</div></li>`; }).join("")}</ul>`;
+    else if (mz === null) h += `<p class="tp-note">${esc(t("vw.mpWait"))}</p>`;
+  }
+  h += `<div class="mp-foot"><a href="#" id="vw-map">${esc(t("vw.showMap"))}</a><span>${esc(t("vw.src"))}</span></div>`;
+  b.innerHTML = h;
+  b.querySelectorAll("[data-eye]").forEach(x => x.onclick = () => { VW.eye = +x.dataset.eye; vwCompute(st); renderView(r); if (state.layer === "view") { renderLegend("view"); draw(); } });
+  $("vw-map").onclick = e => { e.preventDefault(); state.zoom = 1.6; state.cx = r.pin[0] * r.px; state.cy = r.pin[1] * r.px; setLayer("view"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+  if (st.main && st.mpzp === undefined) vwMpzp(r, st);
+}
+async function vwMpzp(r, st) {                    // przeznaczenie terenu w kierunku szczytu (plan miejscowy co 150 m)
+  st.mpzp = null; const p = st.main.top, out = [];
+  for (const d of [120, 270, 450]) {
+    const [la, lo] = vwDest(st.lat, st.lon, p.az, d);
+    try { const j = await (await fetch(`api/mpzp?lat=${la.toFixed(6)}&lon=${lo.toFixed(6)}`)).json(); const z = j.zones && j.zones[0]; if (z && !out.some(q => q.symbol === z.symbol)) out.push({ d, symbol: z.symbol, desc: z.desc }); } catch (e) {}
+  }
+  st.mpzp = out; if (state.loc === r.id) renderView(r);
+}
+function vwPanorama(st) {                         // panorama 360°: linia horyzontu (przewyższenie) i podpisane szczyty
+  const W = 1080, H = 236, top = 52, base = H - 26, hor = st.hor, lo = Math.min(-0.5, ...hor), hi = Math.max(1, ...hor) + 0.4;
+  const X = a => (a / (2 * Math.PI)) * W, Y = v => top + (1 - (v - lo) / (hi - lo)) * (base - top);
+  let d = `M0 ${base}`; for (let i = 0; i < VW_RAYS; i += 2) d += ` L${(i / VW_RAYS * W).toFixed(1)} ${Y(hor[i]).toFixed(1)}`; d += ` L${W} ${Y(hor[0]).toFixed(1)} L${W} ${base} Z`;
+  let g = `<rect x="0" y="0" width="${W}" height="${base}" fill="url(#vw-sky)"/><path d="${d}" fill="var(--vw-land)"/>`;
+  g += `<line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--ink-3)" stroke-dasharray="3 5" opacity=".6"/>`;
+  for (const s of st.sectors) g += `<rect x="${X(Math.max(0, s.a0 - 2 * D2R))}" y="${top - 4}" width="${Math.max(4, X(s.a1 - s.a0 + 4 * D2R))}" height="3" rx="1.5" fill="var(--accent)"/>`;
+  const labels = []; for (const v of st.vis.slice().sort((a, b) => b.ele - a.ele)) if (labels.length < 14 && !labels.some(l => Math.abs(l.az - v.az) < 5 * D2R)) labels.push(v);
+  const rows = [[], [], []];                       // podpisy w trzech rzędach, bez nakładania
+  for (const v of labels.sort((a, b) => b.ele - a.ele)) {
+    const x = X(v.az), txt = `${v.name} ${fmt0(v.ele)}`, w = txt.length * 6.1 + 10, x0 = Math.max(0, Math.min(W - w, x - w / 2)), ri = rows.findIndex(r => r.every(q => x0 + w < q[0] || x0 > q[1]));
+    if (ri < 0) continue; rows[ri].push([x0, x0 + w]); const y = Y(v.ang), ty = 14 + ri * 13;
+    g += `<line x1="${x}" x2="${x}" y1="${y - 3}" y2="${ty + 3}" stroke="var(--ink-2)" stroke-width=".8" opacity=".55"/><circle cx="${x}" cy="${y}" r="2.5" fill="var(--ink)"/><text x="${x0 + w / 2}" y="${ty}" text-anchor="middle" class="vw-pk">${esc(txt)}</text>`;
+  }
+  ["N", "NE", "E", "SE", "S", "SW", "W", "NW"].forEach((k, i) => { g += `<text x="${X(i * Math.PI / 4) + (i ? 0 : 8)}" y="${H - 8}" text-anchor="middle">${esc(t("vw.dir." + k))}</text>`; });
+  return `<div class="vw-pano"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("vw.panoAria"))}"><defs><linearGradient id="vw-sky" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--vw-sky1)"/><stop offset="1" stop-color="var(--vw-sky2)"/></linearGradient></defs>${g}</svg></div><p class="vw-cap">${esc(t("vw.panoCap", { e: fmt(st.eye, 1) }))}</p>`;
+}
+function drawView(g, r, ox, oy, s) {              // klin w kierunku widocznych gór i odległości z wysokością zasłaniającą
+  const st = VIEW[r.id]; if (!st || !st.ok) return;
+  const cx = ox + r.pin[0] * r.px * s, cy = oy + r.pin[1] * r.px * s, R = r.px * s * 1.5;
+  g.save();
+  st.sectors.forEach((sc, i) => { const a0 = sc.a0 + st.conv - 3 * D2R - Math.PI / 2, a1 = sc.a1 + st.conv + 3 * D2R - Math.PI / 2;
+    g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, a0, a1); g.closePath(); g.fillStyle = i ? "rgba(255,255,255,.14)" : "rgba(88,166,255,.26)"; g.fill();
+    g.lineWidth = 1.5; g.strokeStyle = i ? "rgba(255,255,255,.55)" : "rgba(130,190,255,.95)"; g.stroke(); });
+  if (st.main) {
+    const a = st.main.top.az + st.conv, sx = Math.sin(a), sy = -Math.cos(a);
+    g.setLineDash([6, 5]); g.lineWidth = 2; g.strokeStyle = "#fff"; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + sx * R, cy + sy * R); g.stroke(); g.setLineDash([]);
+    g.font = "600 11px Inter, sans-serif"; g.textBaseline = "middle";
+    for (const b of st.main.block) { if (b.d < 100) continue; const x = cx + sx * b.d / 10 * s, y = cy + sy * b.d / 10 * s; if (x < 0 || y < 0 || x > size || y > size) continue;
+      g.beginPath(); g.arc(x, y, 4, 0, 7); g.fillStyle = "#fff"; g.fill();
+      const txt = `${b.d} m: ≥ ${fmt(b.top, 0)} m`, w = g.measureText(txt).width + 12; g.fillStyle = "rgba(13,21,36,.82)"; g.fillRect(x + 8, y - 10, w, 20); g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(txt, x + 14, y + 0.5); }
+    const lx = Math.max(60, Math.min(size - 60, cx + sx * Math.min(R, size * 0.42))), ly = Math.max(24, Math.min(size - 24, cy + sy * Math.min(R, size * 0.42)));
+    const lab = `${st.main.top.name} · ${fmt(st.main.top.d / 1000, 0)} km`; g.font = "600 12.5px Inter, sans-serif"; const w = g.measureText(lab).width + 16;
+    g.fillStyle = "rgba(36,64,214,.92)"; g.fillRect(lx - w / 2, ly - 12, w, 24); g.fillStyle = "#fff"; g.textAlign = "center"; g.fillText(lab, lx, ly + 0.5);
+  }
+  const pv = vwPermits(r, st);
+  for (const x of pv) { const px = ox + x.it.x * s, py = oy + x.it.y * s; g.beginPath(); g.arc(px, py, 10, 0, 7); g.fillStyle = x.risk === "full" ? "#D6336C" : x.risk === "part" ? "#E8590C" : "#8B95A7"; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
+    g.fillStyle = "#fff"; g.font = "600 10px 'IBM Plex Mono', monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(x.it.n, px, py + .5); }
+  g.restore();
+}
 function view() { const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
 function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
 function draw() {
@@ -851,10 +1058,10 @@ function draw() {
   const r = R[state.loc]; clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
-  else if (layer === "permits") loadPermits(r);
+  else if (layer === "permits") loadPermits(r); else if (layer === "view") loadView(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && !aerBest(r) && !(AER.id === r.id && AER.failed);
-  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy);
-  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait" }[layer] || "lg.detailWait") : "lg.aerialWait");
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
@@ -878,7 +1085,7 @@ function draw() {
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
@@ -1058,7 +1265,7 @@ function renderReport(r) {
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
-  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r);
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderView(r);
   $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
@@ -1188,6 +1395,9 @@ async function ask(question) {
   if (askAbort) askAbort.abort(); askAbort = new AbortController();
   const facts = { location: locName(r.id), type: locKind(r.id), scores_0_100: r.scores, metrics: r.metrics, elevation_m: r.dem, flood_2024: r.event, land_cover_pct: r.landcover, greenery_lost_ha_by_year: r.sealed, years: `${r.first}-${r.last}` };
   const lsf = LST[r.id], clf = CLIM[r.id];
+  const vwf = VIEW[r.id];
+  if (vwf && vwf.ok) facts.mountain_view = { eye_height_m: vwf.eye, visible_peaks: vwf.vis.slice(0, 12).map(v => ({ name: v.name, ele_m: v.ele, km: +(v.d / 1000).toFixed(1), azimuth_deg: Math.round(v.az / D2R) })),
+    building_height_to_hide_main_peak_m: vwf.main ? vwf.main.block.map(b => ({ at_m: b.d, starts_hiding: +b.base.toFixed(1), hides_peak: +b.top.toFixed(1) })) : null, note: "terrain model only; existing buildings and trees near the address are not included" };
   if (lsf && lsf.ok) facts.summer_surface_temp_c = { at_address: +lsf.pt.toFixed(1), within_500m: +lsf.near.toFixed(1), area_4km: +lsf.aoi.toFixed(1), scenes: lsf.scenes.length, note: "Landsat land surface temperature, clear summer days ~11:30 local time, not air temperature" };
   if (clf && clf.mean != null) facts.air_climate = { years: `${clf.y0}-${clf.y1}`, mean_c: clf.mean, hot_days_30c_per_year: clf.hot, summer_days_25c_per_year: clf.summer, frost_days_per_year: clf.frost, monthly_mean_max_min_c: clf.months, source: "ERA5-Land via Open-Meteo, ~9 km grid" };
   const prompt = `You are the assistant of Landsight, a product that rates property locations from satellite data. ${t("ask.lang")} Be factual and friendly, 3-6 sentences, no headings, bullet lists of at most 4 points. Use ONLY the data below; if something cannot be inferred from it (schools, prices, transport), say so plainly and suggest where to check it. Never invent numbers. Notes: scores 0-100, higher is better; hand = ground height above the nearest water in m (from the terrain model in dem_source); green500 = % active vegetation within 500 m; heat = heat island index 0-1; change_1k = % of land changed within 1 km; loss_ha = ha of greenery lost in the 4x4 km area; water_dist 5000 means no permanent water nearby; slope in degrees.\n\nDATA:\n${JSON.stringify(facts)}\n\nQUESTION: ${question}`;
@@ -1326,6 +1536,7 @@ async function exportPdf() {
       const cnt = {}; pmx.items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
       para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
     const lsx = LST[r.id], clx = CLIM[r.id];
+    const vwx = VIEW[r.id]; if (vwx && vwx.ok) para(vwx.main ? t("pdf.view", { p: vwx.main.top.name, e: fmt0(vwx.main.top.ele), d: fmt(vwx.main.top.d / 1000, 0), h: fmt(vwx.main.block[2].top, 0), eye: fmt(vwx.eye, 1) }) : t("pdf.viewNone"), M, W, 8.5, C.ink2);
     if (lsx && lsx.ok) para(t("pdf.lst", { v: degC(lsx.pt), a: degC(lsx.aoi), n: lsx.scenes.length }), M, W, 8.5, C.ink2);
     if (clx && clx.mean != null) para(t("pdf.clim", { v: degC(clx.mean), h: fmt(clx.hot), f: fmt(clx.frost), a: clx.y0, b: clx.y1 }), M, W, 8.5, C.ink2);
     para(`${r.lat.toFixed(5)}°N ${r.lon.toFixed(5)}°E · MGRS ${r.tile} · EPSG:${r.epsg} · ${t("pdf.scenes", { n: r.metrics.n_scenes, a: r.first, b: r.last })} · ${t("pdf.generated", { d: new Date().toLocaleDateString(loc()) })}`, M, W, 7.5, C.ink3);
