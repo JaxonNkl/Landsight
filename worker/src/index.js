@@ -14,6 +14,7 @@
 
 const UA = "Landsight/0.5 (open-source portfolio project; github.com/JaxonNkl/Landsight)";
 const PROXY_HOSTS = new Set(["esa-worldcover.s3.eu-central-1.amazonaws.com", "copernicus-dem-30m.s3.amazonaws.com"]);
+const KIUT_LAYERS = new Set(["przewod_wodociagowy", "przewod_kanalizacyjny", "przewod_gazowy", "przewod_elektroenergetyczny", "przewod_telekomunikacyjny", "przewod_cieplowniczy"]);
 const TERYT = /^\d{6}_\d\.\d{4}(\.[\w/]+)*\.[\w/]+$/;
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
@@ -220,6 +221,28 @@ async function handleApi(req, url, ctx, env) {
     const r = await fetch(u, { headers: { "user-agent": UA } });
     if (!r.ok || !(r.headers.get("content-type") || "").includes("tiff")) return json({ error: "nmt_unavailable" }, 502);
     const res = new Response(r.body, { headers: { "content-type": "image/tiff", "cache-control": "public, max-age=2592000" } });
+    ctx.waitUntil(caches.default.put(key, res.clone()));
+    return res;
+  }
+
+  // uzbrojenie terenu (KIUT GUGiK): GetMap jednej sieci w EPSG:2180 przy pinezce. KIUT przekierowuje do serwera powiatu,
+  // który często nie ma CORS, więc idziemy za przekierowaniami tutaj. Sieci rysują się tylko w skali ≤ 1:1000, stąd mały wycinek.
+  if (p === "/api/kiut" && req.method === "GET") {
+    const bb = (url.searchParams.get("bbox") || "").split(",").map(Number), px = Number(url.searchParams.get("px")), layer = url.searchParams.get("layer");
+    if (!KIUT_LAYERS.has(layer) || bb.length !== 4 || bb.some(v => !Number.isFinite(v)) || !(px >= 200 && px <= 1600) || bb[2] <= bb[0] || bb[3] <= bb[1] ||
+      bb[2] - bb[0] > 500 || bb[3] - bb[1] > 500 || bb[0] < 140000 || bb[2] > 900000 || bb[1] < 120000 || bb[3] > 800000) return json({ error: "bad_request" }, 400);
+    const r4 = bb.map(v => Math.round(v));
+    const key = new Request(`${url.origin}/api/kiut?v=1&layer=${layer}&bbox=${r4.join(",")}&px=${px}`);
+    const hit = await caches.default.match(key);
+    if (hit) return hit;
+    const u = "https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaUzbrojeniaTerenu?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap" +
+      `&LAYERS=${layer}&STYLES=&SRS=EPSG:2180&BBOX=${r4.join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/png&TRANSPARENT=TRUE`;
+    let r;
+    try { r = await fetch(u, { headers: { "user-agent": UA }, redirect: "follow", signal: AbortSignal.timeout(20000) }); }
+    catch { return json({ error: "kiut_unavailable" }, 502); }
+    const ct = r.headers.get("content-type") || "";
+    if (!r.ok || !ct.startsWith("image/")) return json({ error: "kiut_unavailable", status: r.status, host: new URL(r.url || u).hostname }, 502);
+    const res = new Response(r.body, { headers: { "content-type": ct, "cache-control": "public, max-age=604800", "x-kiut-host": new URL(r.url || u).hostname } });
     ctx.waitUntil(caches.default.put(key, res.clone()));
     return res;
   }
