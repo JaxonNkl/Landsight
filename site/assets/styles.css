@@ -1,6 +1,6 @@
 /* Layout: przyrząd pomiarowy. Chłodny papier mapy + kobalt jako jedyny akcent; obrazy satelitarne zawsze w ciemnej ramie "okna sensora". */
 :root{
-  --bg:#F3F5F8; --surface:#FFFFFF; --sunk:#E9EDF3; --ink:#0D1524; --ink-2:#4B566A; --ink-3:#7B8598;
+  --xh:rgba(255,255,255,.55); --bg:#F3F5F8; --surface:#FFFFFF; --sunk:#E9EDF3; --ink:#0D1524; --ink-2:#4B566A; --ink-3:#7B8598;
   --line:#DCE2EB; --line-2:#C7CFDB; --accent:#2440D6; --accent-2:#E8ECFD; --on-accent:#FFFFFF;
   --good:#16834F; --good-bg:#E3F3EA; --warn:#A86400; --warn-bg:#FBF0DC; --bad:#C0342B; --bad-bg:#FBE6E4;
   --frame:#070A10; --frame-ink:#DDE4F0; --frame-line:#1E2533;
@@ -176,6 +176,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .lyr.event{border-color:#2F6E8F;color:#9ED8F5}
 .lyr.event[aria-pressed="true"]{background:#5BC8F5;color:#04121A;border-color:#5BC8F5}
 .stage{position:relative;aspect-ratio:1/1;max-width:100%;border-radius:6px;overflow:hidden;background:#000;touch-action:pan-y}
+.xh{position:absolute;inset:0;pointer-events:none;overflow:hidden}.xh i{position:absolute;left:0;top:0;background:var(--xh);will-change:transform}.xh .xv{width:1px;height:100%}.xh .xz{height:1px;width:100%}
 .stage.zoomed{touch-action:none}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
 .stage.dragging canvas{cursor:grabbing}
