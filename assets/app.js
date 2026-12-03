@@ -202,7 +202,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r);
+  renderReport(r); renderLayers(r); loadAerial(r, 1024);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -216,7 +216,7 @@ async function selectLoc(id, force) {
   if (state.loc !== id) return;
   grays.forEach((n, i) => comp[n] = g[i]);
   comp.hill = hillshade(comp.dem, r);
-  loadLabels(r); loadAerial(r, false);
+  loadLabels(r);
   $("loading").hidden = true; resizeMap(); updateReadout(null);
 }
 function renderLayers(r) {
@@ -314,6 +314,7 @@ function draw() {
   if (!ctx || comp.id !== state.loc || !comp.dem) return;
   const r = R[state.loc]; clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1);
+  $("aer-load").hidden = !(state.layer === "aerial" && !aerBest(r) && !(AER.id === r.id && AER.failed));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   const A = composite(layer, state.yi); let left = "", right = "";
@@ -337,7 +338,7 @@ function draw() {
   drawLabels(ox, oy, s);
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
-  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(AER.id === r.id && (AER.lo || AER.hi)) ? " · " + t("lg.aerialLoading") : ""));
+  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
   $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : `${r.tile} · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
@@ -347,7 +348,10 @@ function draw() {
 function toData(e) { const b = cv.getBoundingClientRect(), sx = e.clientX - b.left, sy = e.clientY - b.top, { s, ox, oy, n } = view(); return { sx, sy, x: (sx - ox) / s, y: (sy - oy) / s, n }; }
 
 // ---------- zdjęcie lotnicze: ortofotomapa GUGiK (WMS, EPSG:3857, CORS), rzutowana afinicznie na siatkę UTM ----------
-const AER = { id: "", lo: null, hi: null, c: null, busy: false };
+// stan osobny dla każdej lokalizacji: spóźnione obrazy poprzedniego raportu niczego nie blokują
+let AER = { id: "", img: {}, busy: {}, c: null, failed: false };
+const aerFor = r => (AER.id === r.id ? AER : (AER = { id: r.id, img: {}, busy: {}, c: null, bbox: null, failed: false }));
+const aerBest = r => (AER.id === r.id ? AER.img[4096] || AER.img[2048] || AER.img[1024] || null : null);
 function aerialGeom(r) {
   const crs = "EPSG:" + r.epsg;
   if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
@@ -362,21 +366,35 @@ function aerialUrl(bbox, px) {
   return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
     `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
 }
-async function loadAerial(r, hi) {
+// wczytywanie stopniowe: 1024 px (szybko) → 2048 px → 4096 px przy przybliżeniu
+async function loadAerial(r, px = 1024) {
   if (!window.proj4) return;
   await apiReady;
-  if (AER.id !== r.id) { AER.id = r.id; AER.lo = AER.hi = null; AER.c = null; AER.failed = false; }
-  if (AER.failed || (hi ? AER.hi : AER.lo) || AER.busy === (hi ? "hi" : "lo")) return;
-  const g = aerialGeom(r); AER.c = g.c; AER.busy = hi ? "hi" : "lo";
-  const im = new Image(); im.crossOrigin = "anonymous";
-  im.onload = () => { if (AER.id !== r.id) return; AER[hi ? "hi" : "lo"] = im; AER.busy = false; draw(); };
-  im.onerror = () => { AER.busy = false; if (!hi) { AER.failed = true; if (state.layer === "aerial") setLayer("rgb"); document.querySelector('[data-layer="aerial"]')?.remove(); } };
-  im.src = aerialUrl(g.bbox, hi ? 4096 : 2048);
+  const A = aerFor(r);
+  if (A.failed || A.img[px] || A.busy[px]) return;
+  if (!A.c) { const g = aerialGeom(r); A.c = g.c; A.bbox = g.bbox; }
+  A.busy[px] = true;
+  const im = new Image(); im.crossOrigin = "anonymous"; im.decoding = "async";
+  im.onload = async () => {
+    try { await im.decode(); } catch (e) {}
+    A.busy[px] = false; A.img[px] = im;
+    if (AER !== A) return;
+    draw();
+    if (px === 1024) loadAerial(r, 2048);
+  };
+  im.onerror = () => {
+    A.busy[px] = false;
+    if (px !== 1024 || AER !== A) return;
+    A.failed = true; draw();
+    if (state.layer === "aerial") setLayer("rgb");
+    document.querySelector('[data-layer="aerial"]')?.remove();
+  };
+  im.src = aerialUrl(A.bbox, px);
 }
 function drawAerial(r, ox, oy, s, g = ctx, k = dpr) {
   if (AER.id !== r.id || !AER.c) return false;
-  if (g === ctx && state.zoom >= 2 && !AER.hi) loadAerial(r, true);
-  const im = AER.hi || AER.lo; if (!im) return false;
+  if (g === ctx && state.zoom >= 2 && !AER.img[4096]) loadAerial(r, 4096);
+  const im = aerBest(r); if (!im) return false;
   const [p0, p1, p2] = AER.c.map(([x, y]) => [ox + x * s, oy + y * s]), w = im.naturalWidth;
   g.save(); g.imageSmoothingQuality = "high";
   g.setTransform(k * (p1[0] - p0[0]) / w, k * (p1[1] - p0[1]) / w, k * (p2[0] - p0[0]) / w, k * (p2[1] - p0[1]) / w, k * p0[0], k * p0[1]);
@@ -748,7 +766,7 @@ async function exportPdf() {
 
     // mapa + ocena
     const top = y, S = 92;
-    const aerialOk = AER.id === r.id && !!(AER.hi || AER.lo);
+    const aerialOk = !!aerBest(r);
     doc.addImage(mapImage(r, aerialOk ? "aerial" : "rgb", r.years.length - 1, 1400, true), "JPEG", M, top, S, S);
     font(7, "normal", C.ink3); doc.text(`${aerialOk ? t("pdf.aerialSrc") : dateFmt(r.years[r.years.length - 1].date) + " · Sentinel-2"} · ${t("pdf.ring")}`, M, top + S + 4);
     const X = M + S + 8, CW = W - S - 8, v = r.scores.total, gc = C[v >= 70 ? "good" : v >= 55 ? "warn" : "bad"];
