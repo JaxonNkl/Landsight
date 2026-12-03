@@ -132,7 +132,7 @@ async function handleApi(req, url, ctx, env) {
   // numeryczny model terenu z LiDAR (GUGiK NMT, WCS bez CORS): fragment w EPSG:2180 jako GeoTIFF float32, cache 30 dni
   if (p === "/api/nmt" && req.method === "GET") {
     const bb = (url.searchParams.get("bbox") || "").split(",").map(Number), px = Number(url.searchParams.get("px"));
-    if (bb.length !== 4 || bb.some(v => !Number.isFinite(v)) || !(px >= 100 && px <= 600) || bb[2] - bb[0] > 10000 || bb[3] - bb[1] > 10000 || bb[2] <= bb[0] || bb[3] <= bb[1]) return json({ error: "bad_request" }, 400);
+    if (bb.length !== 4 || bb.some(v => !Number.isFinite(v)) || !(px >= 100 && px <= 1300) || bb[2] - bb[0] > 10000 || bb[3] - bb[1] > 10000 || bb[2] <= bb[0] || bb[3] <= bb[1]) return json({ error: "bad_request" }, 400);
     const r4 = bb.map(v => Math.round(v));
     const key = new Request(`${url.origin}/api/nmt?bbox=${r4.join(",")}&px=${px}`);
     const hit = await caches.default.match(key);

@@ -380,33 +380,169 @@ function tinted(img, n, sat, bri) {
   for (let i = 0; i < p.length; i += 4) { const l = 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2]; for (let j = 0; j < 3; j++) p[i + j] = (l + (p[i + j] - l) * sat) * bri; }
   x.putImageData(d, 0, 0); return c;
 }
-function composite(layer, yi) {
-  const r = R[state.loc], id = r.id, n = r.px, key = `${id}|${layer}|${yi}`;
+// ---------- ostre warstwy ----------
+// dane 10 m rysujemy na siatce 2,5 m (gładkie krawędzie zamiast kwadratów i rozmycia) i kładziemy na zdjęciu lotniczym 25 cm;
+// mapy ISOK pobieramy jako 2048 px z WMS Wód Polskich, a rzeźbę terenu jako LiDAR ~3 m; bez nich zostaje wersja 10 m
+const UP = 4, UPS = new WeakMap();
+const vote = (c, a, b, d, e, wa, wb, wd, we) => (a === c ? wa : 0) + (b === c ? wb : 0) + (d === c ? wd : 0) + (e === c ? we : 0);
+function upsample(a, n, cls = false) {           // dwuliniowo (wartości) albo większością wag (klasy pokrycia terenu)
+  const hit = UPS.get(a); if (hit) return hit;
+  const N = n * UP, out = new a.constructor(N * N), round = !(a instanceof Float32Array);
+  const i0 = new Int32Array(N), i1 = new Int32Array(N), w = new Float32Array(N);
+  for (let X = 0; X < N; X++) { const f = Math.min(n - 1, Math.max(0, (X + 0.5) / UP - 0.5)); i0[X] = Math.floor(f); i1[X] = Math.min(n - 1, i0[X] + 1); w[X] = f - i0[X]; }
+  for (let Y = 0; Y < N; Y++) {
+    const r0 = i0[Y] * n, r1 = i1[Y] * n, wy = w[Y], o = Y * N;
+    for (let X = 0; X < N; X++) {
+      const wx = w[X], a00 = a[r0 + i0[X]], a01 = a[r0 + i1[X]], a10 = a[r1 + i0[X]], a11 = a[r1 + i1[X]];
+      if (cls) {
+        if (a00 === a01 && a00 === a10 && a00 === a11) { out[o + X] = a00; continue; }
+        const w00 = (1 - wx) * (1 - wy), w01 = wx * (1 - wy), w10 = (1 - wx) * wy, w11 = wx * wy;
+        let best = a00, bw = vote(a00, a00, a01, a10, a11, w00, w01, w10, w11);
+        for (const c of [a01, a10, a11]) { const v = vote(c, a00, a01, a10, a11, w00, w01, w10, w11); if (v > bw) { bw = v; best = c; } }
+        out[o + X] = best;
+      } else { const v = (a00 * (1 - wx) + a01 * wx) * (1 - wy) + (a10 * (1 - wx) + a11 * wx) * wy; out[o + X] = round ? Math.round(v) : v; }
+    }
+  }
+  UPS.set(a, out); return out;
+}
+function upscaleRGB(src, n, k = 3) {             // dwusześcienne powiększenie (Catmull-Rom) zdjęć Sentinel-2: ostrzej niż skalowanie przeglądarki
+  const x0 = src.getContext("2d").getImageData(0, 0, n, n).data, N = n * k, tmp = new Float32Array(N * n * 3), out = new ImageData(N, N);
+  const cr = t => { const a = Math.abs(t); return a <= 1 ? 1.5 * a ** 3 - 2.5 * a ** 2 + 1 : a < 2 ? -0.5 * a ** 3 + 2.5 * a ** 2 - 4 * a + 2 : 0; };
+  const taps = []; for (let X = 0; X < N; X++) { const f = (X + 0.5) / k - 0.5, b = Math.floor(f); taps.push([-1, 0, 1, 2].map(j => [Math.min(n - 1, Math.max(0, b + j)), cr(f - (b + j))])); }
+  for (let y = 0; y < n; y++) for (let X = 0; X < N; X++) for (let ch = 0; ch < 3; ch++) { let v = 0; for (const [i, w] of taps[X]) v += x0[(y * n + i) * 4 + ch] * w; tmp[(y * N + X) * 3 + ch] = v; }
+  const p = out.data;
+  for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) { const o = (Y * N + X) * 4; for (let ch = 0; ch < 3; ch++) { let v = 0; for (const [i, w] of taps[Y]) v += tmp[(i * N + X) * 3 + ch] * w; p[o + ch] = v; } p[o + 3] = 255; }
+  const c = canvasN(N); c.getContext("2d").putImageData(out, 0, 0); return c;
+}
+const cput = (key, c) => { cache.set(key, c); if (cache.size > 32) cache.delete(cache.keys().next().value); return c; };
+const SOFT = new WeakMap();
+function soft(a, n) {                            // dwa rozmycia 3×3: dane wody mają 30 m, bez tego po powiększeniu widać schodki
+  if (SOFT.has(a)) return SOFT.get(a);
+  let src = Float32Array.from(a), dst = new Float32Array(n * n);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let t = 0, c = 0;
+      for (let j = Math.max(0, y - 1); j <= Math.min(n - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(n - 1, x + 1); i++) { t += src[j * n + i]; c++; }
+      dst[y * n + x] = t / c; }
+    [src, dst] = [dst, src];
+  }
+  const out = Uint8Array.from(src, v => Math.round(v)); SOFT.set(a, out); return out;
+}
+const edge = v => Math.max(0, Math.min(1, (v - 100) / 55));        // miękka krawędź maski 0/255 po powiększeniu
+const OVL = { ndvi: [0, 0.7], change: [0.15, 0.62], landcover: [0.3, 0.7], flood: [0.2, 0.6], water: [0.2, 0.55], heat: [0.1, 0.55], isok: [0.25, 0.62] };   // przygaszony podkład: [nasycenie, jasność]
+function overlay(layer, yi) {                    // sama warstwa danych (przezroczysta tam, gdzie nic nie ma), 4× gęściej niż dane
+  const r = R[state.loc], id = r.id, n = r.px, N = n * UP, hi = layer === "isok" && ISOKHI[id] && ISOKHI[id].ok;
+  const key = `ov|${id}|${layer}|${yi}|${hi ? 1 : 0}`;
   if (cache.has(key)) return cache.get(key);
-  const yr = r.years[yi].year, get = y => IMGS[`${id}/rgb_${y}.jpg`];
-  const over = (base, arr, f) => { const o = canvasN(n), x = o.getContext("2d"); x.drawImage(base, 0, 0);
-    const top = x.createImageData(n, n), p = top.data; for (let i = 0; i < arr.length; i++) f(arr[i], p, i * 4, i);
-    const tc = canvasN(n); tc.getContext("2d").putImageData(top, 0, 0); x.drawImage(tc, 0, 0); return o; };
+  const c = canvasN(N), x = c.getContext("2d");
+  if (hi) {
+    const st = ISOKHI[id], tint = (img, col) => { const tc = canvasN(N), g = tc.getContext("2d"); g.drawImage(img, 0, 0, N, N); g.globalCompositeOperation = "source-in"; g.fillStyle = col; g.fillRect(0, 0, N, N); return tc; };
+    x.drawImage(tint(st.haz, "rgba(158,216,245,.5)"), 0, 0); x.drawImage(tint(st.hist, "rgba(31,79,209,.8)"), 0, 0);
+    return cput(key, c);
+  }
+  const img = x.createImageData(N, N), p = img.data, U = a => upsample(a, n);
+  const run = (arr, f, cls) => { const u = upsample(arr, n, cls); for (let i = 0; i < u.length; i++) f(u[i], p, i * 4, i); };
   const lut = L => (v, p, k) => { p[k] = L[v * 4]; p[k + 1] = L[v * 4 + 1]; p[k + 2] = L[v * 4 + 2]; p[k + 3] = L[v * 4 + 3]; };
-  let c;
+  const mix = (p, k, rgb, a) => { const As = a / 255, Ab = p[k + 3] / 255, Ao = As + Ab * (1 - As); if (!Ao) return;   // kolor nałożony na piksel ("source-over")
+    for (let j = 0; j < 3; j++) p[k + j] = (rgb[j] * As + p[k + j] * Ab * (1 - As)) / Ao; p[k + 3] = Ao * 255; };
   switch (layer) {
-    case "rgb": c = sharpen(get(yr), n); break;
-    case "aerial": c = sharpen(get(r.years[r.years.length - 1].year), n); break;
-    case "ndvi": c = over(canvasN(n), ARRV[`${id}/ndvi_${yr}.png`], lut(LUT.ndvi)); break;
-    case "change": c = over(tinted(get(r.last), n, 0.15, 0.62), comp.change, (v, p, k) => {
+    case "ndvi": { const L = LUT.ndvi; run(ARRV[`${id}/ndvi_${r.years[yi].year}.png`], (v, p, k) => { p[k] = L[v * 4]; p[k + 1] = L[v * 4 + 1]; p[k + 2] = L[v * 4 + 2]; p[k + 3] = 155; }); break; }
+    case "change": run(comp.change, (v, p, k) => {
       const d = (v - 128) / 160; if (d < -0.15) { p[k] = 255; p[k + 1] = 77; p[k + 2] = 61; p[k + 3] = Math.min(255, (-d - 0.1) * 700); }
       else if (d > 0.15) { p[k] = 63; p[k + 1] = 214; p[k + 2] = 194; p[k + 3] = Math.min(230, (d - 0.1) * 600); } }); break;
-    case "landcover": c = over(tinted(get(r.last), n, 0.3, 0.7), comp.landcover, (v, p, k) => { const w = WCC[v]; if (!w) return; const h = hex(w); p[k] = h[0]; p[k + 1] = h[1]; p[k + 2] = h[2]; p[k + 3] = 175; }); break;
-    case "flood": c = over(tinted(get(r.last), n, 0.2, 0.6), comp.flood, (v, p, k, i) => { if (comp.water[i] > 40) { p[k] = 11; p[k + 1] = 42; p[k + 2] = 107; p[k + 3] = 235; return; } lut(LUT.flood)(v, p, k); }); break;
-    case "water": c = over(tinted(get(r.last), n, 0.2, 0.55), comp.water, (v, p, k) => lut(LUT.water)(Math.min(255, Math.round(v * 2.55)), p, k)); break;
-    case "heat": c = over(tinted(get(r.last), n, 0.1, 0.55), comp.heat, lut(LUT.heat)); break;
-    case "relief": c = over(canvasN(n), comp.dem, (v, p, k, i) => { const s = 0.35 + 0.75 * comp.hill[i]; for (let j = 0; j < 3; j++) p[k + j] = Math.min(255, LUT.relief[v * 4 + j] * s); p[k + 3] = 255; }); break;
-    case "event": c = over(get("event"), comp.event, (v, p, k) => { if (v > 127) { p[k] = 91; p[k + 1] = 200; p[k + 2] = 245; p[k + 3] = 200; } }); break;
-    case "isok": c = over(tinted(get(r.last), n, 0.25, 0.62), comp.isok_haz, (v, p, k, i2) => {
-      if (comp.isok_hist[i2] > 127) { p[k] = 31; p[k + 1] = 79; p[k + 2] = 209; p[k + 3] = 200; } else if (v > 127) { p[k] = 158; p[k + 1] = 216; p[k + 2] = 245; p[k + 3] = 120; } }); break;
+    case "landcover": run(comp.landcover, (v, p, k) => { const w = WCC[v]; if (!w) return; const h = hex(w); p[k] = h[0]; p[k + 1] = h[1]; p[k + 2] = h[2]; p[k + 3] = 125; }, true); break;
+    case "flood": { const w = U(soft(comp.water, n)), lf = lut(LUT.flood); run(comp.flood, (v, p, k, i) => { lf(v, p, k); const e = Math.max(0, Math.min(1, (w[i] - 30) / 20)); if (e > 0) mix(p, k, [11, 42, 107], 235 * e); }); break; }
+    case "water": { const lw = lut(LUT.water); run(soft(comp.water, n), (v, p, k) => lw(Math.min(255, Math.round(v * 2.55)), p, k)); break; }
+    case "heat": { const lh = lut(LUT.heat); run(comp.heat, (v, p, k) => { lh(v, p, k); p[k + 3] *= 0.78; }); break; }
+    case "isok": { const h = U(comp.isok_hist); run(comp.isok_haz, (v, p, k, i) => { const ez = edge(v), eh = edge(h[i]);
+      if (ez > 0) { p[k] = 158; p[k + 1] = 216; p[k + 2] = 245; p[k + 3] = 120 * ez; } if (eh > 0) mix(p, k, [31, 79, 209], 200 * eh); }); break; }
+    case "event": run(comp.event, (v, p, k) => { const e = edge(v); if (e > 0) { p[k] = 91; p[k + 1] = 200; p[k + 2] = 245; p[k + 3] = 200 * e; } }); break;
+  }
+  x.putImageData(img, 0, 0); return cput(key, c);
+}
+function reliefCanvas(r) {                       // rzeźba terenu: LiDAR ~3 m, gdy już przyszedł, inaczej model 10 m wygładzony
+  const hi = RELHI[r.id] && RELHI[r.id].c; if (hi) return hi;
+  const n = r.px, N = n * UP, c = canvasN(N), x = c.getContext("2d"), img = x.createImageData(N, N), p = img.data, d = upsample(comp.dem, n), h = upsample(comp.hill, n);
+  for (let i = 0; i < d.length; i++) { const s = 0.35 + 0.75 * h[i], k = i * 4; for (let j = 0; j < 3; j++) p[k + j] = Math.min(255, LUT.relief[d[i] * 4 + j] * s); p[k + 3] = 255; }
+  x.putImageData(img, 0, 0); return c;
+}
+function composite(layer, yi) {                  // pełny obraz warstwy na podkładzie Sentinel-2 (gdy nie ma zdjęcia lotniczego) i do PDF
+  const r = R[state.loc], id = r.id, n = r.px, N = n * UP, hiR = layer === "relief" && RELHI[id] && RELHI[id].c ? 1 : 0, hiI = layer === "isok" && ISOKHI[id] && ISOKHI[id].ok ? 1 : 0;
+  const key = `${id}|${layer}|${yi}|${hiR}${hiI}`;
+  if (cache.has(key)) return cache.get(key);
+  const yr = r.years[yi].year, get = y => IMGS[`${id}/rgb_${y}.jpg`];
+  const base = (im, sat, bri) => { const o = canvasN(N), x = o.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(sat == null ? im : tinted(im, n, sat, bri), 0, 0, N, N); return o; };
+  let c;
+  if (OVL[layer]) { c = base(get(layer === "ndvi" ? yr : r.last), ...OVL[layer]); c.getContext("2d").drawImage(overlay(layer, yi), 0, 0); }
+  else switch (layer) {
+    case "rgb": c = upscaleRGB(sharpen(get(yr), n), n); break;
+    case "aerial": c = upscaleRGB(sharpen(get(r.years[r.years.length - 1].year), n), n); break;
+    case "relief": c = reliefCanvas(r); break;
+    case "event": c = base(get("event")); c.getContext("2d").drawImage(overlay("event", yi), 0, 0); break;
     case "event-pre": c = canvasN(n); c.getContext("2d").drawImage(IMGS[`${id}/rgb_event_pre.jpg`] || get(2024), 0, 0, n, n); break;
   }
-  cache.set(key, c); return c;
+  return cput(key, c);
+}
+// warstwa na mapie: dane na przygaszonym zdjęciu lotniczym (pełna ostrość przy każdym przybliżeniu) albo obraz z composite()
+function paintLayer(g, k, r, layer, yi, ox, oy, s) {
+  const n = r.px, d = OVL[layer], W = n * s;
+  if (d && aerBest(r)) {
+    drawAerial(r, ox, oy, s, g, k);
+    g.save(); g.globalCompositeOperation = "saturation"; g.globalAlpha = 1 - d[0]; g.fillStyle = "#808080"; g.fillRect(ox, oy, W, W);
+    g.globalCompositeOperation = "multiply"; g.globalAlpha = 1; const b = Math.round(d[1] * 255); g.fillStyle = `rgb(${b},${b},${b})`; g.fillRect(ox, oy, W, W); g.restore();
+    g.drawImage(overlay(layer, yi), ox, oy, W, W);
+  } else {
+    g.drawImage(composite(layer, yi), ox, oy, W, W);
+    if (layer === "aerial") drawAerial(r, ox, oy, s, g, k);
+  }
+}
+// mapy zagrożenia powodziowego w 2048 px prosto z WMS Wód Polskich (CORS, ta sama siatka ETRS89/UTM co raport)
+const ISOKHI = {};
+function loadIsokHi(r) {
+  if (!r.isok || ISOKHI[r.id]) return; const st = ISOKHI[r.id] = { busy: true };
+  const u = L => `https://wody.isok.gov.pl/wss/INSPIRE/INSPIRE_NZ_HY_WORP_WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${L}&STYLES=&CRS=EPSG:${25800 + r.epsg % 100}&BBOX=${r.bounds.join(",")}&WIDTH=2048&HEIGHT=2048&FORMAT=image/png&TRANSPARENT=TRUE`;
+  const ld = src => new Promise((res, rej) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  Promise.all([ld(u("NZ.HazardArea")), ld(u("NZ.ObservedEvent"))]).then(([h, o]) => { st.haz = h; st.hist = o; st.ok = true; })
+    .catch(() => { st.failed = true; }).finally(() => { st.busy = false; if (state.loc === r.id) draw(); });
+}
+// rzeźba terenu z LiDAR GUGiK w ~3 m (przez Workera, cache 30 dni), cieniowanie liczone w przeglądarce
+const RELHI = {}, RK = 3;
+async function loadReliefHi(r) {
+  if (!API || !window.proj4 || RELHI[r.id] || !r.dem) return; const st = RELHI[r.id] = { busy: true };
+  try {
+    await loadScript("assets/vendor/geotiff-2.1.3.js");
+    const P = "EPSG:2180", crs = "EPSG:" + r.epsg;
+    if (!proj4.defs(P)) proj4.defs(P, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
+    if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+    const f = proj4(crs, P), [bx0, by0, bx1, by1] = r.bounds, pts = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(q => f.forward(q));
+    const e0 = Math.floor(Math.min(...pts.map(q => q[0])) - 20), e1 = Math.ceil(Math.max(...pts.map(q => q[0])) + 20);
+    const n0 = Math.floor(Math.min(...pts.map(q => q[1])) - 20), n1 = Math.ceil(Math.max(...pts.map(q => q[1])) + 20);
+    const PX = 1300, res = await fetch(`api/nmt?bbox=${e0},${n0},${e1},${n1}&px=${PX}`);
+    if (!res.ok) throw new Error("nmt " + res.status);
+    const im = await (await GeoTIFF.fromArrayBuffer(await res.arrayBuffer())).getImage(), [ras] = await im.readRasters(), Wt = im.getWidth(), Ht = im.getHeight();
+    const rx = (e1 - e0) / Wt, ry = (n1 - n0) / Ht, n = r.px, N = n * RK, cell = 10 / RK;
+    const P0 = f.forward([bx0, by1]), PX1 = f.forward([bx1, by1]), PY1 = f.forward([bx0, by0]);    // afinicznie: na 4 km błąd < 1 m
+    const z = new Float32Array(N * N); let bad = 0;
+    for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) {
+      const u = (X + 0.5) / N, v = (Y + 0.5) / N, E = P0[0] + (PX1[0] - P0[0]) * u + (PY1[0] - P0[0]) * v, No = P0[1] + (PX1[1] - P0[1]) * u + (PY1[1] - P0[1]) * v;
+      const cx = (E - e0) / rx - 0.5, cy = (n1 - No) / ry - 0.5, x0 = Math.max(0, Math.min(Wt - 2, Math.floor(cx))), y0 = Math.max(0, Math.min(Ht - 2, Math.floor(cy))), wx = cx - x0, wy = cy - y0;
+      const a = ras[y0 * Wt + x0], b = ras[y0 * Wt + x0 + 1], c = ras[(y0 + 1) * Wt + x0], d = ras[(y0 + 1) * Wt + x0 + 1];
+      const val = (a * (1 - wx) + b * wx) * (1 - wy) + (c * (1 - wx) + d * wx) * wy;
+      if (!(val > -100 && val < 3000)) { bad++; z[Y * N + X] = NaN; } else z[Y * N + X] = val;
+    }
+    if (bad > N * N * 0.05) throw new Error("nmt coverage");
+    const lo = r.dem.min, span = Math.max(1, r.dem.max - r.dem.min), az = 315 * Math.PI / 180, alt = 45 * Math.PI / 180, ex = 1.6;
+    const c = canvasN(N), x = c.getContext("2d"), out = x.createImageData(N, N), p = out.data, Z = i => (Number.isNaN(z[i]) ? lo : z[i]);
+    for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) {
+      const i = Y * N + X, xl = Math.max(0, X - 1), xr = Math.min(N - 1, X + 1), yu = Math.max(0, Y - 1), yd = Math.min(N - 1, Y + 1);
+      const dzdx = (Z(Y * N + xr) - Z(Y * N + xl)) / ((xr - xl) * cell) * ex, dzdy = (Z(yd * N + X) - Z(yu * N + X)) / ((yd - yu) * cell) * ex;
+      const slope = Math.atan(Math.hypot(dzdx, dzdy)), aspect = Math.atan2(dzdy, -dzdx);
+      const hs = Math.max(0, Math.cos(alt) * Math.cos(slope) + Math.sin(alt) * Math.sin(slope) * Math.cos(az - aspect)), sh = 0.35 + 0.75 * hs;
+      const t = Math.max(0, Math.min(255, Math.round((Z(i) - lo) / span * 255))), k = i * 4;
+      for (let j = 0; j < 3; j++) p[k + j] = Math.min(255, LUT.relief[t * 4 + j] * sh); p[k + 3] = 255;
+    }
+    x.putImageData(out, 0, 0); st.c = c;
+  } catch (e) { st.failed = true; }
+  st.busy = false; if (state.loc === r.id) draw();
 }
 function view() { const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
 function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
@@ -414,19 +550,20 @@ function draw() {
   if (!ctx || comp.id !== state.loc || !comp.dem) return;
   const r = R[state.loc]; clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1);
-  $("aer-load").hidden = !(state.layer === "aerial" && !aerBest(r) && !(AER.id === r.id && AER.failed));
+  if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r);
+  const waitAer = (layer === "aerial" || OVL[layer]) && !aerBest(r) && !(AER.id === r.id && AER.failed);
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? "lg.detailWait" : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
-  const A = composite(layer, state.yi); let left = "", right = "";
-  if (layer === "aerial") { ctx.drawImage(A, ox, oy, n * s, n * s); drawAerial(r, ox, oy, s); }
+  let left = "", right = "";
   if (state.cmp && (layer === "rgb" || layer === "ndvi" || layer === "event")) {
-    const B = layer === "event" ? composite("event-pre", 0) : composite(layer, 0);
-    ctx.drawImage(B, ox, oy, n * s, n * s);
-    const sx = size * state.split; ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, size - sx, size); ctx.clip(); ctx.drawImage(A, ox, oy, n * s, n * s); ctx.restore();
+    paintLayer(ctx, dpr, r, layer === "event" ? "event-pre" : layer, 0, ox, oy, s);
+    const sx = size * state.split; ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, size - sx, size); ctx.clip(); paintLayer(ctx, dpr, r, layer, state.yi, ox, oy, s); ctx.restore();
     ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, size); ctx.beginPath(); ctx.arc(sx, size / 2, 14, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
     left = layer === "event" ? evPre(r) : String(r.years[0].year); right = layer === "event" ? dateFmt(r.event.date) : String(r.years[state.yi].year);
-  } else if (layer !== "aerial") ctx.drawImage(A, ox, oy, n * s, n * s);
+  } else paintLayer(ctx, dpr, r, layer, state.yi, ox, oy, s);
   drawParcel(r, ox, oy, s);
   const px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, rad = 50 * s;
   ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
@@ -833,9 +970,9 @@ async function fontB64(url) {
 }
 function mapImage(r, layer, yi, px, labels = false) {   // obraz warstwy z pinezką i okręgiem 500 m (+ nazwy ulic z naszej domeny)
   const c = document.createElement("canvas"); c.width = c.height = px; const x = c.getContext("2d");
-  x.imageSmoothingQuality = "high"; x.drawImage(composite(layer, yi), 0, 0, px, px);
+  x.imageSmoothingQuality = "high";
   const s = px / r.px, cx = r.pin[0] * r.px * s, cy = r.pin[1] * r.px * s;
-  if (layer === "aerial") drawAerial(r, 0, 0, s, x, 1);
+  paintLayer(x, 1, r, layer, yi, 0, 0, s);
   drawParcel(r, 0, 0, s, x);
   if (labels && LBL.key === r.id) drawLabels(0, 0, s, x, 1);
   x.lineWidth = px / 160; x.strokeStyle = "rgba(0,0,0,.45)"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke();
