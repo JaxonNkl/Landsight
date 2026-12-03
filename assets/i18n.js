@@ -4,7 +4,7 @@
 window.LS_I18N = {
   pl: {
     "meta.locale": "pl-PL",
-    "nav.how": "Jak to działa", "nav.examples": "Przykłady", "nav.faq": "Pytania", "nav.cta": "Sprawdź adres", "demo.examples": "Przykładowe raporty:", "footer.feedback": "Zgłoś uwagę lub błąd",
+    "nav.how": "Jak to działa", "nav.faq": "Pytania", "nav.cta": "Sprawdź adres", "footer.feedback": "Zgłoś uwagę lub błąd",
     "nav.home": "Landsight, strona główna", "nav.lang": "Język",
     "footer.attr": "Landsight (beta). Dane: Copernicus Sentinel-2 (2018–2025), ESA WorldCover 2021 (CC BY 4.0), JRC Global Surface Water, Wody Polskie (WORP 2025), GUGiK (LiDAR, ortofotomapa, ULDK), © OpenStreetMap, © CARTO.",
     "footer.disclaimer": "Raport ma charakter informacyjny i nie zastępuje ekspertyzy.",
@@ -102,9 +102,9 @@ window.LS_I18N = {
     "parcel.line": "Działka {id} · {a} · {r}", "prov.gov": "Dane urzędowe: obszary zagrożenia i zaobserwowane powodzie z WORP 2025 (Wody Polskie, usługa INSPIRE); granice działki z ULDK GUGiK.",
 
     "pdf.btn": "Zapisz raport", "pdf.busy": "Tworzę PDF…", "pdf.err": "Nie udało się utworzyć PDF. Spróbuj ponownie.", "pdf.subtitle": "Raport satelitarny nieruchomości", "pdf.scenes": "{n} scen Sentinel-2 ({a}–{b})", "pdf.generated": "wygenerowano {d}", "pdf.ring": "okrąg: 500 m od punktu", "pdf.aerialSrc": "Ortofotomapa © GUGiK", "pdf.layers": "Warstwy satelitarne", "pdf.dots": "kropki", "pdf.online": "Otwórz interaktywny raport online", "sum.eventShort": "Zdjęcie satelitarne z {d} potwierdza wodę poza korytem rzeki na {ha} ha w okolicy.", "sum.eventNear": ", także w promieniu 500 m od nieruchomości",
-    "dyn.kind": "Twój raport", "dyn.addresses": "Adresy i działki", "dyn.recent": "Twoje raporty", "dyn.demo": "Przykładowe raporty", "demo.scenesLine": "{n} zdjęć satelitarnych z lat {a}–{b}", "dyn.searching": "Szukam adresu…",
-    "dyn.noResults": "Nie znaleziono adresu w Polsce. Spróbuj z nazwą miejscowości albo podaj numer działki (np. 146518_8.0108.27).",
-    "dyn.hint": "Wpisz adres albo numer działki TERYT. Nowy raport liczy się w Twojej przeglądarce zwykle w 20–40 s i pobiera ok. 30 MB danych satelitarnych.",
+    "dyn.kind": "Twój raport", "dyn.addresses": "Adresy i działki", "dyn.recent": "Twoje raporty", "demo.scenesLine": "{n} zdjęć satelitarnych z lat {a}–{b}", "dyn.searching": "Szukam adresu…",
+    "dyn.noResults": "Nic nie znaleziono. Adres wpisz z miejscowością (np. Rynek 1, Wrocław), a działkę jako identyfikator (146516_8.1037.2/52) albo obręb i numer (S-13 84/1; Śródmieście 40/1, Lublin).",
+    "dyn.hint": "Adres (np. Rynek 1, Wrocław) albo działka: identyfikator 146516_8.1037.2/52 lub obręb i numer S-13 84/1. Raport liczy się w przeglądarce w ok. 20–40 s.",
     "dyn.computing": "Liczę raport dla: {n}", "dyn.queue": "W kolejce: {n}. miejsce", "dyn.wake": "Uruchamiam serwer obliczeniowy…", "dyn.waking": "Serwer obliczeniowy budzi się po przerwie. To trwa ok. minuty, raport policzy się automatycznie.",
     "dyn.st.queued": "Czekam w kolejce", "dyn.st.list": "Przeszukuję katalog scen Sentinel-2 (2018–2025)", "dyn.st.clouds": "Odrzucam zachmurzone sceny",
     "dyn.st.ndvi": "Liczę roślinność dla każdej sceny", "dyn.st.layers": "Składam warstwy i sprawdzam powodzie", "dyn.st.scores": "Wyliczam ocenę",
@@ -118,7 +118,7 @@ window.LS_I18N = {
 
   en: {
     "meta.locale": "en-GB",
-    "nav.how": "How it works", "nav.examples": "Examples", "nav.faq": "FAQ", "nav.cta": "Check an address", "demo.examples": "Example reports:", "footer.feedback": "Report an issue or idea",
+    "nav.how": "How it works", "nav.faq": "FAQ", "nav.cta": "Check an address", "footer.feedback": "Report an issue or idea",
     "nav.home": "Landsight home", "nav.lang": "Language",
     "footer.attr": "Landsight (beta). Data: Copernicus Sentinel-2 (2018–2025), ESA WorldCover 2021 (CC BY 4.0), JRC Global Surface Water, Polish Waters (WORP 2025), GUGiK (LiDAR, orthophoto, ULDK), © OpenStreetMap, © CARTO.",
     "footer.disclaimer": "The report is for information only and does not replace an expert opinion.",
@@ -216,9 +216,9 @@ window.LS_I18N = {
     "parcel.line": "Plot {id} · {a} · {r}", "prov.gov": "Official data: hazard areas and observed floods from WORP 2025 (Polish Waters, INSPIRE service); plot boundary from ULDK GUGiK.",
 
     "pdf.btn": "Save report", "pdf.busy": "Creating PDF…", "pdf.err": "The PDF could not be created. Try again.", "pdf.subtitle": "Satellite property report", "pdf.scenes": "{n} Sentinel-2 scenes ({a}–{b})", "pdf.generated": "generated {d}", "pdf.ring": "circle: 500 m from the point", "pdf.aerialSrc": "Orthophoto © GUGiK", "pdf.layers": "Satellite layers", "pdf.dots": "dots", "pdf.online": "Open the interactive report online", "sum.eventShort": "A satellite image from {d} confirms water outside the river channel over {ha} ha nearby.", "sum.eventNear": ", including within 500 m of the property",
-    "dyn.kind": "Your report", "dyn.addresses": "Addresses and plots", "dyn.recent": "Your reports", "dyn.demo": "Example reports", "demo.scenesLine": "{n} satellite images from {a}–{b}", "dyn.searching": "Searching…",
-    "dyn.noResults": "No address found in Poland. Try a town name or a plot number (e.g. 146518_8.0108.27).",
-    "dyn.hint": "Enter an address or a TERYT plot number. A new report is computed in your browser, usually in 20–40 s, and downloads about 30 MB of satellite data.",
+    "dyn.kind": "Your report", "dyn.addresses": "Addresses and plots", "dyn.recent": "Your reports", "demo.scenesLine": "{n} satellite images from {a}–{b}", "dyn.searching": "Searching…",
+    "dyn.noResults": "Nothing found. Enter an address with the town (e.g. Rynek 1, Wrocław), or a plot as its ID (146516_8.1037.2/52) or precinct and number (S-13 84/1; Śródmieście 40/1, Lublin).",
+    "dyn.hint": "An address (e.g. Rynek 1, Wrocław) or a plot: ID 146516_8.1037.2/52 or precinct and number S-13 84/1. The report is computed in your browser in about 20–40 s.",
     "dyn.computing": "Computing the report for: {n}", "dyn.queue": "Queue position: {n}", "dyn.wake": "Starting the compute server…", "dyn.waking": "The compute server is waking up after a break. This takes about a minute; the report will start automatically.",
     "dyn.st.queued": "Waiting in the queue", "dyn.st.list": "Searching the Sentinel-2 archive (2018–2025)", "dyn.st.clouds": "Discarding cloudy scenes",
     "dyn.st.ndvi": "Computing vegetation for every scene", "dyn.st.layers": "Building layers and checking floods", "dyn.st.scores": "Calculating the score",
