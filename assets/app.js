@@ -303,7 +303,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r); loadSlide(r); loadMedia(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r); loadSlide(r); renderMedia(r); setTimeout(() => state.loc === id && loadMedia(r), 1500);   // media z chwilą zwłoki: przy linku do raportu najpierw mignie demo; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -1152,12 +1152,14 @@ async function loadMedia(r) {
       inside = g.getImageData(0, 0, MD_PX, MD_PX).data; }
     const segD = (x, y) => { let m = Infinity; for (let i = 0; i < ring.length; i++) { const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % ring.length], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
       const tt = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)) : 0, ex = ax + tt * dx - x, ey = ay + tt * dy - y; m = Math.min(m, ex * ex + ey * ey); } return Math.sqrt(m); };
+    let fails = 0;
     const one = async k => {
+      if (fails >= 2 && !MD_KEYS.some(q => st.nets[q] && st.nets[q].ok)) return st.nets[k] = { ok: false };   // powiat nie odpowiada: nie czekamy na resztę
       let res = await fetch(`api/kiut?layer=${MD_LAYER[k]}&bbox=${bb.join(",")}&px=${MD_PX}`);
       if (!res.ok) {               // zapasowo prosto z KIUT (CORS): zadziała, jeśli serwer powiatu też ma CORS
         let e = {}; try { e = await res.json(); } catch (x) {} st.host = st.host || e.host;
         try { res = await fetch(`https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaUzbrojeniaTerenu?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=${MD_LAYER[k]}&STYLES=&SRS=EPSG:2180&BBOX=${bb.join(",")}&WIDTH=${MD_PX}&HEIGHT=${MD_PX}&FORMAT=image/png&TRANSPARENT=TRUE`, { signal: AbortSignal.timeout(20000) }); } catch (x) { res = null; }
-        if (!res || !res.ok || !(res.headers.get("content-type") || "").startsWith("image/")) return st.nets[k] = { ok: false, host: e.host };
+        if (!res || !res.ok || !(res.headers.get("content-type") || "").startsWith("image/")) { fails++; return st.nets[k] = { ok: false, host: e.host }; }
       } else st.host = res.headers.get("x-kiut-host") || st.host;
       const bm = await createImageBitmap(await res.blob()), c = new OffscreenCanvas(MD_PX, MD_PX), g = c.getContext("2d"); g.drawImage(bm, 0, 0, MD_PX, MD_PX);
       const d = g.getImageData(0, 0, MD_PX, MD_PX).data; let best = Infinity, cnt = 0;
