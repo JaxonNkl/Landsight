@@ -43,7 +43,7 @@ window.LS_I18N = {
     "ask.lang": "Odpowiadaj po polsku.",
     "prov.title": "Źródła danych i metodyka tego raportu", "prov.scenes": "Sceny Sentinel-2 L2A użyte w kompozycjach rocznych", "prov.median": "(+{n} do mediany NDVI)", "prov.event": "Zdarzenie",
     "prov.other": "Pozostałe źródła", "prov.series": "Szereg NDVI: {n} scen z ≥ 97% bezchmurnych pikseli (maska SCL)",
-    "prov.limits": "<b>Ograniczenia prototypu.</b> Wysokość nad wodą liczona z modelu pokrycia (DSM), który w miastach zawyża teren o wysokość budynków. Wskaźnik upału to przybliżenie z pokrycia terenu. Wersja MVP używa LiDAR GUGiK, map ISOK i temperatury z Landsat.",
+    "prov.limits": "<b>Ograniczenia.</b> Wskaźnik upału to przybliżenie z zabudowy i zieleni, a nie pomiar temperatury. Analizy satelitarne mają rozdzielczość 10–20 m, więc opisują okolicę, a nie pojedynczy budynek. Raport ma charakter informacyjny i nie zastępuje ekspertyzy ani oficjalnej informacji o zagrożeniu powodziowym.",
 
     "ro.point": "Punkt", "ro.cursor": "Kursor", "ro.elev": "Wysokość", "ro.cover": "Pokrycie", "ro.water": "Woda 1984–2021", "ro.heat": "Upał", "ro.asl": "m n.p.m.", "ro.time": "% czasu",
 
@@ -56,7 +56,7 @@ window.LS_I18N = {
     "ln.flood": "Narażenie na wezbrania: łączy wysokość terenu nad najbliższą wodą (HAND) i odległość od niej. Wersja MVP doda oficjalne strefy ISOK.",
     "ln.water": "Jak często w latach 1984–2021 w danym miejscu była woda (JRC Global Surface Water, archiwum Landsat).",
     "ln.heat": "Ekspozycja na miejską wyspę ciepła: udział powierzchni uszczelnionych i brak zieleni. W MVP: temperatura powierzchni z Landsat.",
-    "ln.relief": "Copernicus DEM GLO-30 z cieniowaniem. Kolor oznacza wysokość względną w obrębie obszaru.",
+    "ln.relief": "Model terenu z cieniowaniem (LiDAR GUGiK, grunt bez budynków i drzew; zapasowo Copernicus GLO-30). Kolor oznacza wysokość względną w obrębie obszaru.", "prov.dem": "Model terenu: {s}",
     "ln.event": "Scena z {d}, kilka dni po kulminacji fali. Na niebiesko: woda poza stałym korytem (MNDWI > 0,05, wcześniej ląd). W trybie porównania: {p} i {d}.",
     "lg.scene": "Scena: {s}", "lg.aerial": "© GUGiK, geoportal.gov.pl", "lg.aerialLoading": "wczytywanie…", "lg.aerialWait": "Wczytuję ostre zdjęcie lotnicze…", "lg.loss": "Utrata zieleni", "lg.gain": "Przyrost zieleni", "lg.low": "niskie", "lg.highExp": "wysokie narażenie", "lg.perm": "stała woda",
     "lg.rare": "sporadycznie", "lg.always": "zawsze woda", "lg.cool": "chłodniej", "lg.hot": "wyspa ciepła", "lg.eventHa": "Woda poza korytem: {ha} ha",
@@ -157,7 +157,7 @@ window.LS_I18N = {
     "ask.lang": "Answer in English.",
     "prov.title": "Data sources and methodology of this report", "prov.scenes": "Sentinel-2 L2A scenes used in the yearly composites", "prov.median": "(+{n} in the NDVI median)", "prov.event": "Event",
     "prov.other": "Other sources", "prov.series": "NDVI series: {n} scenes with ≥ 97% cloud-free pixels (SCL mask)",
-    "prov.limits": "<b>Prototype limitations.</b> Height above water is computed from a surface model (DSM), which in cities adds building heights to the ground. The heat indicator is approximated from land cover. The MVP uses GUGiK LiDAR, ISOK maps and Landsat temperature.",
+    "prov.limits": "<b>Limitations.</b> The heat indicator is approximated from buildings and greenery, not a temperature measurement. Satellite analyses have a 10–20 m resolution, so they describe the neighbourhood, not a single building. The report is for information only and does not replace an expert opinion or official flood hazard information.",
 
     "ro.point": "Point", "ro.cursor": "Cursor", "ro.elev": "Elevation", "ro.cover": "Land cover", "ro.water": "Water 1984–2021", "ro.heat": "Heat", "ro.asl": "m a.s.l.", "ro.time": "% of time",
 
@@ -170,7 +170,7 @@ window.LS_I18N = {
     "ln.flood": "Flood exposure: combines ground height above the nearest water (HAND) with the distance to it. The MVP adds the official ISOK zones.",
     "ln.water": "How often there was water at each place in 1984–2021 (JRC Global Surface Water, Landsat archive).",
     "ln.heat": "Urban heat island exposure: the share of sealed surfaces and missing greenery. In the MVP: land surface temperature from Landsat.",
-    "ln.relief": "Copernicus DEM GLO-30 with hillshading. Colour shows relative elevation within the area.",
+    "ln.relief": "Terrain model with hillshading (GUGiK LiDAR, bare ground without buildings or trees; Copernicus GLO-30 as a fallback). Colour shows relative elevation within the area.", "prov.dem": "Terrain model: {s}",
     "ln.event": "Scene from {d}, a few days after the flood peak. Blue: water outside the permanent channel (MNDWI > 0.05, land before). In compare mode: {p} and {d}.",
     "lg.scene": "Scene: {s}", "lg.aerial": "© GUGiK, geoportal.gov.pl", "lg.aerialLoading": "loading…", "lg.aerialWait": "Loading the sharp aerial photo…", "lg.loss": "Greenery lost", "lg.gain": "Greenery gained", "lg.low": "low", "lg.highExp": "high exposure", "lg.perm": "permanent water",
     "lg.rare": "occasional", "lg.always": "always water", "lg.cool": "cooler", "lg.hot": "heat island", "lg.eventHa": "Water outside the channel: {ha} ha",

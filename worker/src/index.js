@@ -8,6 +8,7 @@
 //   GET  /api/proxy?u=<url>      odczyt fragmentów (Range) z archiwów bez CORS: ESA WorldCover, Copernicus DEM
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
 //   GET  /api/ortho?bbox=&px=    ortofotomapa GUGiK z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
+//   GET  /api/nmt?bbox=&px=      model terenu LiDAR (GUGiK NMT, EPSG:2180, GeoTIFF float32) z cache na brzegu
 //   GET  /api/tiles/z/x/y.png    nazwy ulic (CARTO, dane OSM); wymaga sekretu CARTO_KEY, inaczej 404 i warstwa się ukrywa
 
 const UA = "Landsight/0.5 (open-source portfolio project; github.com/JaxonNkl/Landsight)";
@@ -99,6 +100,23 @@ async function handleApi(req, url, ctx, env) {
     const r = await fetch(u, { headers: { "user-agent": UA } });
     if (!r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) return json({ error: "ortho_unavailable" }, 502);
     const res = new Response(r.body, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=2592000" } });
+    ctx.waitUntil(caches.default.put(key, res.clone()));
+    return res;
+  }
+
+  // numeryczny model terenu z LiDAR (GUGiK NMT, WCS bez CORS): fragment w EPSG:2180 jako GeoTIFF float32, cache 30 dni
+  if (p === "/api/nmt" && req.method === "GET") {
+    const bb = (url.searchParams.get("bbox") || "").split(",").map(Number), px = Number(url.searchParams.get("px"));
+    if (bb.length !== 4 || bb.some(v => !Number.isFinite(v)) || !(px >= 100 && px <= 600) || bb[2] - bb[0] > 10000 || bb[3] - bb[1] > 10000 || bb[2] <= bb[0] || bb[3] <= bb[1]) return json({ error: "bad_request" }, 400);
+    const r4 = bb.map(v => Math.round(v));
+    const key = new Request(`${url.origin}/api/nmt?bbox=${r4.join(",")}&px=${px}`);
+    const hit = await caches.default.match(key);
+    if (hit) return hit;
+    const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/DigitalTerrainModelFormatTIFF?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage" +
+      `&COVERAGEID=DTM_PL-KRON86-NH_TIFF&FORMAT=image/tiff&SUBSET=x(${r4[0]},${r4[2]})&SUBSET=y(${r4[1]},${r4[3]})&SCALESIZE=x(${px}),y(${px})`;
+    const r = await fetch(u, { headers: { "user-agent": UA } });
+    if (!r.ok || !(r.headers.get("content-type") || "").includes("tiff")) return json({ error: "nmt_unavailable" }, 502);
+    const res = new Response(r.body, { headers: { "content-type": "image/tiff", "cache-control": "public, max-age=2592000" } });
     ctx.waitUntil(caches.default.put(key, res.clone()));
     return res;
   }
