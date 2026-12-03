@@ -237,12 +237,24 @@ async function handleApi(req, url, ctx, env) {
     if (hit) return hit;
     const u = "https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaUzbrojeniaTerenu?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap" +
       `&LAYERS=${layer}&STYLES=&SRS=EPSG:2180&BBOX=${r4.join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/png&TRANSPARENT=TRUE`;
-    let r;
-    try { r = await fetch(u, { headers: { "user-agent": UA }, redirect: "follow", signal: AbortSignal.timeout(20000) }); }
-    catch { return json({ error: "kiut_unavailable" }, 502); }
+    // przekierowania po kolei, żeby znać serwer powiatu (do komunikatu i diagnostyki)
+    let r, at = u, host = "integracja.gugik.gov.pl";
+    const t0 = Date.now();
+    try {
+      for (let hop = 0; hop < 6; hop++) {
+        r = await fetch(at, { headers: { "user-agent": UA }, redirect: "manual", signal: AbortSignal.timeout(Math.max(2000, 25000 - (Date.now() - t0))) });
+        const loc = r.status >= 300 && r.status < 400 && r.headers.get("location");
+        if (!loc) break;
+        at = new URL(loc, at).toString(); host = new URL(at).hostname;
+        if (!at.startsWith("https://") && !at.startsWith("http://")) break;
+      }
+    } catch (e) { return json({ error: "kiut_unavailable", host, reason: e.name === "TimeoutError" ? "timeout" : "fetch" }, 502, { "cache-control": "no-store" }); }
     const ct = r.headers.get("content-type") || "";
-    if (!r.ok || !ct.startsWith("image/")) return json({ error: "kiut_unavailable", status: r.status, host: new URL(r.url || u).hostname }, 502);
-    const res = new Response(r.body, { headers: { "content-type": ct, "cache-control": "public, max-age=604800", "x-kiut-host": new URL(r.url || u).hostname } });
+    if (!r.ok || !ct.startsWith("image/")) {
+      const txt = ct.startsWith("image/") ? "" : (await r.text()).replace(/\s+/g, " ").slice(0, 200);
+      return json({ error: "kiut_unavailable", host, status: r.status, reason: txt }, 502, { "cache-control": "no-store" });
+    }
+    const res = new Response(r.body, { headers: { "content-type": ct, "cache-control": "public, max-age=604800", "x-kiut-host": host, "access-control-expose-headers": "x-kiut-host" } });
     ctx.waitUntil(caches.default.put(key, res.clone()));
     return res;
   }
