@@ -367,7 +367,7 @@ function renderLegend(id) {
   else if (id === "permits") { const P = PERMITS[r.id]; h = PM_GROUPS.map(g => cls(g[1], t("pm.g." + g[0]))).join("") + (P && P.items ? `<span class="mono">${esc(t("pm.legendSrc", { d: P.d ? dateFmt(P.d) : "—" }))}</span>` : ""); }
   else if (id === "slide") { const st = SLIDE[r.id]; h = cls("#E63946", t("lg.slideEv")) + cls("#FFB703", t("lg.slideHz")) + (st && st.ok ? `<span class="mono">${esc(t("lg.slideN", { a: st.nEv, b: st.nHz }))}</span>` : st && st.failed ? `<span>${esc(t("vd.slideNa"))}</span>` : ""); }
   else if (id === "view") { const st = VIEW[r.id]; h = st && st.ok && st.main ? cls("#58A6FF", t("lg.vwSector")) + cls("#D6336C", t("lg.vwFull")) + cls("#E8590C", t("lg.vwPart")) + `<span>${esc(t("lg.vwEye", { e: fmt(st.eye, 1) }))}</span>` : `<span>${esc(t(st && st.busy ? "vw.wait" : st && st.ok ? "vw.noneVisible" : st && st.none ? "vw.noneRange" : "vw.wait"))}</span>`; }
-  else if (id === "media") { const st = MEDIA[r.id]; h = MD_KEYS.map(k => cls(MD_COL[k], t("md.n." + k))).join("") + `<span class="mono">${esc(st && st.busy ? t("md.wait") : st && !st.ok ? t("vd.mdNa") : t("lg.md"))}</span>`; }
+  else if (id === "media") { const st = MEDIA[r.id]; h = MD_KEYS.map(k => cls(MD_COL[k], t("md.n." + k))).join("") + `<span class="mono">${esc(st && st.busy ? t("md.wait") : st && !st.ok ? t("vd.mdNa") : st && st.empty ? t("lg.mdEmpty") : t("lg.md"))}</span>`; }
   else if (id === "mpzp") { const st = MPT[r.id]; h = `<span>${esc(t(st && st.empty ? "lg.mpzpEmpty" : "lg.mpzp"))}</span>`; }
   else if (id === "event") h = cls("#5BC8F5", t("lg.eventHa", { ha: fmt(r.event.ha) })) + `<span class="mono">${esc(r.event.scene)}</span>`;
   $("legend").innerHTML = h;
@@ -1173,6 +1173,7 @@ async function loadMedia(r) {
     // serwery powiatów i KIUT odpowiadają 522 przy kilku zapytaniach naraz: najwyżej dwa, najważniejsze sieci najpierw
     await pool(["wod", "ele", "kan", "gaz", "tel", "cie"], 2, k => one(k).catch(() => (st.nets[k] = { ok: false })));
     st.ok = MD_KEYS.some(k => st.nets[k].ok);
+    st.empty = st.ok && MD_KEYS.every(k => !st.nets[k].ok || st.nets[k].d === null);   // same puste mapy: zwykle brak danych w GESUT, nie brak sieci
     if (st.ok) { const c = new OffscreenCanvas(MD_PX, MD_PX), g = c.getContext("2d");
       for (const k of MD_KEYS) { const im = st.nets[k].img; if (!im) continue; for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [2, 0], [0, 2]]) g.drawImage(im, dx, dy); }
       st.img = await createImageBitmap(c); MD_KEYS.forEach(k => delete (st.nets[k] || {}).img); }
@@ -1194,6 +1195,7 @@ function renderMedia(r) {
   el.hidden = false; const st = MEDIA[r.id], b = $("media-b");
   if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(t("md.wait"))}</p>`; return; }
   if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("md.allNa", { h: st.host || "KIUT" }))}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`; return; }
+  if (st.empty) { b.innerHTML = `<p class="mp-info">${esc(t("md.empty"))}</p><p class="md-src">${st.host ? `<span class="mono">${esc(t("md.src", { h: st.host }))}</span>` : ""}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`; return; }
   b.innerHTML = `<ul class="md-list">` + MD_KEYS.map(k => { const q = st.nets[k], cl = !q.ok ? "na" : q.d === null ? "none" : q.d <= MD_NEAR ? "near" : "far";
     return `<li class="${cl}"><i style="background:${MD_COL[k]}"></i><b>${esc(t("md.n." + k))}</b><span>${esc(!q.ok ? t("md.na") : q.d === null ? t("md.none") : mdDist(st, q.d))}</span></li>`; }).join("") +
     `</ul><p class="md-src"><a href="#" data-goto="media">${esc(t("cat.layer"))}</a>${st.host ? ` · <span class="mono">${esc(t("md.src", { h: st.host }))}</span>` : ""}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`;
@@ -1203,6 +1205,7 @@ function mediaVerdict(r) {
   const st = MEDIA[r.id];
   if (!st || st.busy) return { k: "media", st: "wait", txt: t("md.wait") };
   if (!st.ok) return { k: "media", st: "na", txt: t("vd.mdNa") };
+  if (st.empty) return { k: "media", st: "na", txt: t("vd.mdEmpty") };
   const ok = MD_KEYS.filter(k => st.nets[k].ok), near = ok.filter(k => st.nets[k].d !== null && st.nets[k].d <= MD_NEAR), miss = ok.filter(k => !near.includes(k) && k !== "cie" && k !== "tel");
   const nm = a => a.map(k => t("md.n." + k).toLowerCase()).join(", ");
   const key = ["wod", "ele"].every(k => near.includes(k)), txt = [near.length ? t("vd.mdNear", { list: nm(near) }) : "", miss.length ? t("vd.mdMiss", { list: nm(miss) }) : ""].filter(Boolean).join(" ");
@@ -1605,7 +1608,8 @@ async function ask(question) {
   const facts = { location: locName(r.id), type: locKind(r.id), scores_0_100: r.scores, metrics: r.metrics, elevation_m: r.dem, flood_2024: r.event, land_cover_pct: r.landcover, greenery_lost_ha_by_year: r.sealed, years: `${r.first}-${r.last}` };
   const lsf = LST[r.id], clf = CLIM[r.id];
   facts.checklist = verdictItems(r).filter(i => i.st !== "wait").map(i => ({ item: t("vd.k." + i.k), status: i.st, detail: i.txt }));
-  const mdf = MEDIA[r.id]; if (mdf && mdf.ok) facts.utilities_gesut = { distance_from: mdf.parcel ? "plot" : "point", window_m: 200, ...Object.fromEntries(MD_KEYS.map(k => [MD_LAYER[k].replace("przewod_", ""), !mdf.nets[k].ok ? "no_data" : mdf.nets[k].d === null ? "none_within_100m" : mdf.nets[k].d + " m"])) };
+  const mdf = MEDIA[r.id]; if (mdf && mdf.ok && mdf.empty) facts.utilities_gesut = { status: "county_maps_empty_here_probably_missing_data" };
+  else if (mdf && mdf.ok) facts.utilities_gesut = { distance_from: mdf.parcel ? "plot" : "point", window_m: 200, ...Object.fromEntries(MD_KEYS.map(k => [MD_LAYER[k].replace("przewod_", ""), !mdf.nets[k].ok ? "no_data" : mdf.nets[k].d === null ? "none_within_100m" : mdf.nets[k].d + " m"])) };
   const slf = SLIDE[r.id]; if (slf && slf.ok) facts.landslides_sopo = { on_registered_landslide: slf.evPt, in_hazard_area: slf.hzPt, nearest_landslide_m: slf.evD, landslides_within_500m: slf.near };
   const vwf = VIEW[r.id];
   if (vwf && vwf.ok) facts.mountain_view = { eye_height_m: vwf.eye, visible_peaks: vwf.vis.slice(0, 12).map(v => ({ name: v.name, ele_m: v.ele, km: +(v.d / 1000).toFixed(1), azimuth_deg: Math.round(v.az / D2R) })),
