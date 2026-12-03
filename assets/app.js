@@ -1168,7 +1168,8 @@ async function loadMedia(r) {
       const col = new OffscreenCanvas(MD_PX, MD_PX), cg = col.getContext("2d"); cg.drawImage(c, 0, 0); cg.globalCompositeOperation = "source-in"; cg.fillStyle = MD_COL[k]; cg.fillRect(0, 0, MD_PX, MD_PX);
       st.nets[k] = { ok: true, d: cnt > 3 ? Math.round(best * mpp) : null, img: col };
     };
-    await Promise.all(MD_KEYS.map(k => one(k).catch(() => (st.nets[k] = { ok: false }))));
+    // serwery powiatów i KIUT odpowiadają 522 przy kilku zapytaniach naraz: najwyżej dwa, najważniejsze sieci najpierw
+    await pool(["wod", "ele", "kan", "gaz", "tel", "cie"], 2, k => one(k).catch(() => (st.nets[k] = { ok: false })));
     st.ok = MD_KEYS.some(k => st.nets[k].ok);
     if (st.ok) { const c = new OffscreenCanvas(MD_PX, MD_PX), g = c.getContext("2d");
       for (const k of MD_KEYS) { const im = st.nets[k].img; if (!im) continue; for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [2, 0], [0, 2]]) g.drawImage(im, dx, dy); }
