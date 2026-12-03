@@ -257,6 +257,7 @@ const LAYERS = [
   { id: "heat", sw: "linear-gradient(90deg,#FFC94D,#D62828)" },
   { id: "relief", sw: "linear-gradient(90deg,#2F5D3A,#C8B77A,#F2EEE6)" },
   { id: "mpzp", sw: "linear-gradient(135deg,#F4D35E,#E76F51 55%,#7FB069)" },
+  { id: "permits", sw: "radial-gradient(circle at 35% 40%,#2F9E6E 0 22%,transparent 24%),radial-gradient(circle at 70% 65%,#E8590C 0 22%,transparent 24%),#3B4252" },
 ];
 const EVENT_LAYER = { id: "event", event: true };
 const ISOK_LAYER = { id: "isok", sw: "linear-gradient(90deg,#9ED8F5,#1F4FD1)" };
@@ -290,7 +291,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -348,6 +349,7 @@ function renderLegend(id) {
   else if (id === "water") h = `<span>${t("lg.rare")}</span><span class="ramp" style="background:${g("water", 2, 255)}"></span><span>${t("lg.always")}</span>`;
   else if (id === "heat") h = `<span>${t("lg.cool")}</span><span class="ramp" style="background:${g("heat", 90, 255)}"></span><span>${t("lg.hot")}</span>`;
   else if (id === "relief") h = `<span class="mono">${fmt0(r.dem.min)} m</span><span class="ramp" style="background:${g("relief")}"></span><span class="mono">${fmt0(r.dem.max)} ${t("ro.asl")}</span>`;
+  else if (id === "permits") { const P = PERMITS[r.id]; h = PM_GROUPS.map(g => cls(g[1], t("pm.g." + g[0]))).join("") + (P && P.items ? `<span class="mono">${esc(t("pm.legendSrc", { d: P.d ? dateFmt(P.d) : "—" }))}</span>` : ""); }
   else if (id === "mpzp") { const st = MPT[r.id]; h = `<span>${esc(t(st && st.empty ? "lg.mpzpEmpty" : "lg.mpzp"))}</span>`; }
   else if (id === "event") h = cls("#5BC8F5", t("lg.eventHa", { ha: fmt(r.event.ha) })) + `<span class="mono">${esc(r.event.scene)}</span>`;
   $("legend").innerHTML = h;
@@ -491,6 +493,10 @@ function dim(g, d, ox, oy, W) {
 }
 function paintLayer(g, k, r, layer, yi, ox, oy, s) {
   const n = r.px, d = OVL[layer], W = n * s;
+  if (layer === "permits") {                       // budowy z rejestru GUNB jako ponumerowane punkty na zdjęciu lotniczym
+    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    dim(g, [0.2, 0.62], ox, oy, W); drawPermits(g, r, ox, oy, s); return;
+  }
   if (layer === "mpzp") {                          // rysunek planu gminy na przygaszonym zdjęciu lotniczym
     if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
     dim(g, [0.35, 0.8], ox, oy, W);
@@ -576,14 +582,100 @@ function renderMpzp(r) {
   b.innerHTML = h;
   $("mp-map").onclick = e => { e.preventDefault(); setLayer("mpzp"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
 }
+// ---------- budowy w okolicy: rejestr wniosków, decyzji i zgłoszeń GUNB ----------
+// indeks /permits (scripts/permits_index.py, odświeżany codziennie przy wdrożeniu) trzyma sprawy według jednostki i obrębu;
+// obręby wokół pinezki i położenie działek daje ULDK GUGiK (CORS), więc liczymy to w przeglądarce
+const def2180 = () => { const P = "EPSG:2180"; if (!proj4.defs(P)) proj4.defs(P, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"); return P; };
+const PERMITS = {}, PM_R = 500, PM_BUDGET = 140;
+const PM_GROUPS = [["house", "#2F9E6E"], ["flats", "#2563EB"], ["business", "#E8590C"], ["other", "#8B95A7"], ["demo", "#D6336C"]];
+const pmGroup = it => it.kind === "D" ? "demo" : it.cat === "I" ? "house" : it.cat === "XIII" ? "flats" : ["XVI", "XVII", "XVIII", "XIV"].includes(it.cat) ? "business" : "other";
+const PM_CATS = ["I", "II", "III", "V", "VIII", "XIII", "XVI", "XVII", "XVIII", "XXV"];
+const pmCat = it => PM_CATS.includes(it.cat) ? t("pm.c." + it.cat) : t("pm.cat", { c: it.cat || "?" });
+const uldk = async q => { const tx = await (await fetch(`https://uldk.gugik.gov.pl/?${q}`)).text(); const l = tx.trim().split("\n"); return l[0].trim() === "0" && l[1] ? l[1].trim() : null; };
+async function pool(items, n, f) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; try { await f(items[k], k); } catch (e) {} } })); }
+async function loadPermits(r) {
+  if (!API || !window.proj4 || PERMITS[r.id]) return;
+  const st = PERMITS[r.id] = { busy: true, items: null, scanned: 0, total: 0 }; renderPermits(r);
+  try {
+    const meta = await fetch("permits/meta.json"); if (!meta.ok) { st.none = true; throw 0; } st.d = (await meta.json()).d;
+    const crs = "EPSG:" + r.epsg, P = def2180(), [b0, b1, b2, b3] = r.bounds, X = b0 + r.pin[0] * (b2 - b0), Y = b3 - r.pin[1] * (b3 - b1);
+    const toLL = proj4(crs, "EPSG:4326"), [px, py] = proj4(crs, P, [X, Y]), back = proj4(P, crs);
+    // obręby: pinezka + punkty na okręgach 250 i 480 m
+    const pts = [[0, 0]]; for (let a = 0; a < 8; a++) for (const d of [250, 480]) pts.push([Math.cos(a * Math.PI / 4) * d, Math.sin(a * Math.PI / 4) * d]);
+    const regions = new Set();
+    await pool(pts, 6, async ([dx, dy]) => { const [lo, la] = toLL.forward([X + dx, Y + dy]); const id = await uldk(`request=GetRegionByXY&xy=${lo},${la},4326&result=id`); if (id) regions.add(id.split("|")[0]); });
+    // sprawy z indeksu dla tych obrębów
+    const byUnit = {}; for (const g of regions) { const [u, o] = g.split("."); if (u && o) (byUnit[u] = byUnit[u] || new Set()).add(o); }
+    const recs = [];
+    for (const [u, obs] of Object.entries(byUnit)) {
+      const res = await fetch(`permits/${u}.json`); if (!res.ok) continue; const j = await res.json();
+      const files = j.chunks ? [...new Set([...obs].map(o => j.chunks[o]).filter(v => v !== undefined))] : [null];
+      for (const f of files) { const d = f === null ? j : await (await fetch(`permits/${u}/${f}.json`)).json();
+        for (const o of obs) for (const x of (d.o && d.o[o]) || []) recs.push({ u, o, x }); }
+    }
+    const cases = new Map();
+    for (const { u, o, x } of recs) { const key = x[9] || `${u}.${o}.${x[0]}.${x[3]}`;
+      if (!cases.has(key)) cases.set(key, { pid: [], kind: x[1], cat: x[2], date: x[3], desc: x[4], addr: x[5], kub: x[6], inv: x[7], src: x[8] });
+      cases.get(key).pid.push(`${u}.${o}.${x[0]}`); }
+    const all = [...cases.values()].sort((a, b) => b.date.localeCompare(a.date)); st.total = all.length;
+    // położenie działek (ULDK), od najnowszych spraw, z limitem zapytań
+    const geo = new Map(), want = all.slice(0, PM_BUDGET); st.items = []; let lastPaint = 0;
+    const locate = async id => {
+      if (geo.has(id)) return geo.get(id);
+      let e = await uldk(`request=GetParcelById&id=${encodeURIComponent(id)}&result=geom_extent&srid=2180`);
+      if (!e && id.includes(".AR_")) e = await uldk(`request=GetParcelById&id=${encodeURIComponent(id.replace(/\.AR_[^.]+/, ""))}&result=geom_extent&srid=2180`);
+      const v = e ? e.split("|")[0].split(",").map(Number) : null; const c = v && v.length === 4 ? [(v[0] + v[2]) / 2, (v[1] + v[3]) / 2] : null; geo.set(id, c); return c;
+    };
+    await pool(want, 8, async it => {
+      const c = await locate(it.pid[0]); st.scanned++; if (!c) return;
+      const dist = Math.hypot(c[0] - px, c[1] - py); if (dist > PM_R) return;
+      const [ux, uy] = back.forward(c); it.dist = Math.round(dist); it.x = (ux - b0) / 10; it.y = (b3 - uy) / 10; st.items.push(it);
+      if (Date.now() - lastPaint > 700 && state.loc === r.id) { lastPaint = Date.now(); pmSort(st); renderPermits(r); if (state.layer === "permits") draw(); }
+    });
+    pmSort(st);
+  } catch (e) { if (!st.none) st.error = true; st.items = st.items || []; }
+  st.busy = false;
+  if (state.loc === r.id) { renderPermits(r); if (state.layer === "permits") { renderLegend("permits"); draw(); } }
+}
+const pmSort = st => { st.items.sort((a, b) => b.date.localeCompare(a.date)); st.items.forEach((it, i) => { it.n = i + 1; }); };
+function drawPermits(g, r, ox, oy, s) {
+  const P = PERMITS[r.id]; if (!P || !P.items) return;
+  const cx = ox + r.pin[0] * r.px * s, cy = oy + r.pin[1] * r.px * s;
+  g.save(); g.setLineDash([6, 5]); g.lineWidth = 1.5; g.strokeStyle = "rgba(255,255,255,.7)"; g.beginPath(); g.arc(cx, cy, PM_R / 10 * s, 0, 7); g.stroke(); g.restore();
+  for (const it of [...P.items].reverse()) {
+    const x = ox + it.x * s, y = oy + it.y * s, col = PM_GROUPS.find(q => q[0] === pmGroup(it))[1];
+    g.beginPath(); g.arc(x, y, 10, 0, 7); g.fillStyle = col; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
+    g.fillStyle = "#fff"; g.font = "600 10px 'IBM Plex Mono', monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(it.n, x, y + .5);
+  }
+}
+function renderPermits(r) {
+  const el = $("permits"); if (!el) return;
+  if (!API) { el.hidden = true; return; }
+  el.hidden = false; const P = PERMITS[r.id], b = $("permits-b");
+  if (!P) { b.innerHTML = `<p class="muted">${esc(t("pm.idle"))}</p>`; return; }
+  if (P.none || (P.error && !P.items.length)) { b.innerHTML = `<p class="mp-info">${esc(t(P.none ? "pm.noIndex" : "pm.error"))}</p>`; return; }
+  const items = P.items || [];
+  const cnt = {}; items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
+  let h = `<p class="pm-sum">${esc(P.busy ? t("pm.searching", { a: P.scanned, b: Math.min(P.total, PM_BUDGET) }) : t(items.length ? "pm.sum" : "pm.none", { n: items.length }))}</p>`;
+  if (items.length) h += `<div class="pm-chips">${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `<span class="cls"><i style="background:${g[1]}"></i>${esc(t("pm.g." + g[0]))}: ${cnt[g[0]]}</span>`).join("")}</div>`;
+  const big = items.filter(it => it.kind !== "D" && (it.cat === "XIII" || ["XVI", "XVII", "XVIII"].includes(it.cat))).sort((a, b) => a.dist - b.dist)[0];
+  if (big) h += `<div class="pm-alert">${esc(t("pm.nearestBig", { what: pmCat(big), d: big.dist }))}</div>`;
+  h += `<ol class="pm-list">` + items.slice(0, 30).map(it => `<li><span class="pm-n" style="background:${PM_GROUPS.find(q => q[0] === pmGroup(it))[1]}">${it.n}</span><div>` +
+    `<b>${esc(t("pm.k." + it.kind))} · ${esc(pmCat(it))}</b><span class="pm-meta">${it.dist} m · ${esc(dateFmt(it.date))} · ${esc(t(it.src === "z" ? "pm.srcZ" : "pm.srcP"))}${it.kub >= 20 ? ` · ${fmt0(it.kub)} m³` : ""}</span>` +
+    `<span class="pm-desc">${esc(it.desc)}</span>${it.addr || it.inv ? `<span class="pm-addr">${esc([it.addr, it.inv].filter(Boolean).join(" · "))}</span>` : ""}</div></li>`).join("") + `</ol>`;
+  if (items.length > 30) h += `<p class="mp-more">${esc(t("pm.more", { n: items.length - 30 }))}</p>`;
+  if (!P.busy && P.total > PM_BUDGET) h += `<p class="mp-more">${esc(t("pm.budget", { n: PM_BUDGET, t: P.total }))}</p>`;
+  h += `<div class="mp-foot"><a href="#" id="pm-map">${esc(t("pm.showMap"))}</a><span>${esc(t("pm.disclaimer", { d: P.d ? dateFmt(P.d) : "—" }))}</span></div>`;
+  b.innerHTML = h;
+  $("pm-map").onclick = e => { e.preventDefault(); state.zoom = 2.2; state.cx = r.pin[0] * r.px; state.cy = r.pin[1] * r.px; setLayer("permits"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
 // rzeźba terenu z LiDAR GUGiK w ~3 m (przez Workera, cache 30 dni), cieniowanie liczone w przeglądarce
 const RELHI = {}, RK = 3;
 async function loadReliefHi(r) {
   if (!API || !window.proj4 || RELHI[r.id] || !r.dem) return; const st = RELHI[r.id] = { busy: true };
   try {
     await loadScript("assets/vendor/geotiff-2.1.3.js");
-    const P = "EPSG:2180", crs = "EPSG:" + r.epsg;
-    if (!proj4.defs(P)) proj4.defs(P, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
+    const P = def2180(), crs = "EPSG:" + r.epsg;
     if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
     const f = proj4(crs, P), [bx0, by0, bx1, by1] = r.bounds, pts = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(q => f.forward(q));
     const e0 = Math.floor(Math.min(...pts.map(q => q[0])) - 20), e1 = Math.ceil(Math.max(...pts.map(q => q[0])) + 20);
@@ -623,9 +715,10 @@ function draw() {
   const r = R[state.loc]; clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
+  else if (layer === "permits") loadPermits(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && !aerBest(r) && !(AER.id === r.id && AER.failed);
-  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy);
-  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? (layer === "mpzp" ? "lg.mpzpWait" : "lg.detailWait") : "lg.aerialWait");
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
@@ -649,7 +742,7 @@ function draw() {
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : `Sentinel-2 · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
@@ -829,7 +922,7 @@ function renderReport(r) {
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
-  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r);
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r);
   $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
@@ -1090,6 +1183,9 @@ async function exportPdf() {
     if (r.parcel) para(parcelLine(r.parcel), M, W, 8.5, C.ink2);
     const mp = MPZP[r.id], mz = mp && mp.zones && mp.zones[0], mc = mz && mpClass(mz.symbol);
     if (mz || (mp && mp.plan)) para(t("pdf.mpzp", { v: mz ? [mz.symbol, mz.desc || (mc ? t("mp.c." + mc.code) : "")].filter(Boolean).join(" – ") : mp.plan.name }), M, W, 8.5, C.ink2);
+    const pmx = PERMITS[r.id]; if (pmx && pmx.items && !pmx.busy && !pmx.error && !pmx.none) {
+      const cnt = {}; pmx.items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
+      para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
     para(`${r.lat.toFixed(5)}°N ${r.lon.toFixed(5)}°E · MGRS ${r.tile} · EPSG:${r.epsg} · ${t("pdf.scenes", { n: r.metrics.n_scenes, a: r.first, b: r.last })} · ${t("pdf.generated", { d: new Date().toLocaleDateString(loc()) })}`, M, W, 7.5, C.ink3);
     y += 3;
 

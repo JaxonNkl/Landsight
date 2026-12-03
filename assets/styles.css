@@ -446,3 +446,18 @@ table.t td.r{text-align:right}
 .mp-links a:hover,.mp-foot a:hover{text-decoration:underline}
 .mp-info{margin-top:10px;font-size:14px;color:var(--ink-2)}
 .mp-foot{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;justify-content:space-between;margin-top:16px;padding-top:12px;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink-3)}
+
+/* budowy w okolicy */
+.pm-sum{font-size:15px;font-weight:500}
+.pm-chips{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:13px;color:var(--ink-2)}
+.pm-chips .cls,.legend .cls{display:inline-flex;align-items:center;gap:6px}
+.pm-chips .cls i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.pm-alert{margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--warn-bg);color:var(--ink);font-size:14px}
+.pm-list{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px 22px}
+.pm-list li{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);min-width:0}
+.pm-list li>div{min-width:0}
+.pm-n{flex:none;width:22px;height:22px;border-radius:50%;color:#fff;font:600 11px "IBM Plex Mono",monospace;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.pm-list b{display:block;font-size:14px;font-weight:600}
+.pm-meta{display:block;font-size:12.5px;color:var(--ink-3);margin-top:2px;font-family:"IBM Plex Mono",monospace}
+.pm-desc{display:block;font-size:13.5px;color:var(--ink-2);margin-top:4px;overflow-wrap:anywhere}
+.pm-addr{display:block;font-size:12.5px;color:var(--ink-3);margin-top:3px;overflow-wrap:anywhere}
