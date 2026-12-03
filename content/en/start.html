@@ -1,73 +1,88 @@
 <section class="hero wrap">
     <div class="hero-grid">
       <div>
-        <div class="eyebrow">Satellite property report · Poland</div>
-        <h1 style="margin-top:14px">Before you sign, look at the place <em>from&nbsp;orbit</em>.</h1>
-        <p class="lead">Landsight turns hundreds of satellite images from recent years into one clear report. In a minute you can see whether the plot has flooded, how hot the area gets, how much greenery has gone and what has been built nearby.</p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="#nysa">See the Nysa report
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-          <a class="btn btn-ghost" href="#plan">Product plan</a>
+        <span class="beta-badge">Beta · free</span>
+        <h1 style="margin-top:14px">Check a plot or a flat <em>before you buy</em>.</h1>
+        <p class="lead">A neighbourhood report in under a minute: flood risk, summer heat, greenery, nearby changes and terrain. From satellite data and Polish public registers.</p>
+        <div class="search hero-search" role="search" id="szukaj">
+          <svg width="22" height="22" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <input id="hq" type="text" autocomplete="off" placeholder="Address or plot number" aria-label="Search for an address" role="combobox" aria-expanded="false" aria-controls="hsugg">
+          <div class="sugg" id="hsugg" hidden></div>
         </div>
-        <div class="hero-meta">
-          <div><b class="num" id="m-scenes">557</b><span>Sentinel-2 scenes in the demo</span></div>
-          <div><b class="num">10 m</b><span>pixel resolution</span></div>
-          <div><b class="num">2017–2025</b><span>change history</span></div>
+        <div class="examples">
+          <span>See an example:</span>
+          <a href="#nysa">Nysa, house by the river</a>
+          <a href="#krakow">Kraków, Kazimierz</a>
+          <a href="#wilanow">Warsaw, Wilanów</a>
+          <a href="#szczyrk">Szczyrk, mountain plot</a>
         </div>
+        <p class="hero-note" data-api-only hidden>Type an address, pick it from the list and you are done. No sign-up.</p>
       </div>
       <figure class="sensor" style="margin:0">
-        <div class="sensor-head"><span>SENTINEL-2 MSI · L2A · 33UXR</span><span>NYSA · 4 × 4 KM</span></div>
+        <div class="sensor-head"><span>NYSA · SEPTEMBER 2024</span><span>BEFORE / AFTER THE FLOOD</span></div>
         <div class="compare scanning" id="hero-compare" style="--split:50%" role="slider" aria-label="Before and after the flood" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
           <img src="data/nysa/rgb_2024.jpg" alt="Nysa, July 2024, satellite image before the flood">
           <img class="after" src="data/nysa/rgb_event.jpg" alt="Nysa, 18 September 2024, three days after the flood peak">
           <div class="scanline"></div>
           <div class="handle"></div>
-          <span class="tag l">05.07.2024</span><span class="tag r">18.09.2024</span>
+          <span class="tag l">July 2024</span><span class="tag r">18.09.2024</span>
         </div>
-        <figcaption class="sensor-foot"><span>The Nysa Kłodzka river before and <b>3 days after the flood peak</b></span><span>drag ⟷</span></figcaption>
+        <figcaption class="sensor-foot"><span>The river after the flood, detected automatically from orbit</span><span>drag ⟷</span></figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="band">
+  <section class="band" id="co-sprawdzamy">
     <div class="section wrap">
       <div class="section-head">
-        <h2>Six questions to ask before you buy. The satellite knows the answers.</h2>
-        <p>Every indicator is computed from open Copernicus and NASA data, with the source scene listed. You can check every number.</p>
+        <h2>What the report covers</h2>
+        <p>Six topics worth asking about before you buy. Every number comes with its source.</p>
       </div>
       <div class="indicators">
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2 13c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity=".5"/><path d="M10 2v7M7 6l3 3 3-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Does it flood here?</h3><p>Actual water extents from flood days, surface water history since 1984 and the height of the ground above the nearest river.</p><span class="src">Sentinel-2 · Sentinel-1 · JRC GSW · DEM</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5M4 4l1.8 1.8M14.2 14.2 16 16M4 16l1.8-1.8M14.2 5.8 16 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>How hot does it get in summer?</h3><p>The urban heat island: how much warmer it is outside your window than the local average.</p><span class="src">Landsat 8/9 TIRS · Sentinel-2</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 18V9M10 9c0-4 3-6.5 7-7 0 4-3 7-7 7ZM10 12c0-3-2.5-5-6-5.5 0 3 2.5 5.5 6 5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>How much greenery is there, and is it disappearing?</h3><p>The share of active vegetation within 500 m and its trend across more than a hundred cloud-free scenes.</p><span class="src">Sentinel-2 NDVI · ESA WorldCover</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="8" width="5" height="9.5" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="3" width="7.5" height="14.5" stroke="currentColor" stroke-width="1.7"/><path d="M12.5 7h2.5M12.5 10.5h2.5M12.5 14h2.5" stroke="currentColor" stroke-width="1.5"/></svg></div><h3>What is being built nearby?</h3><p>Automatic detection of new construction, roads and clearing. Every change is marked on the map with its date.</p><span class="src">Sentinel-2 · change detection</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M1.5 17 7 8l3.5 5L13 9.5 18.5 17Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Is the ground stable?</h3><p>Slope, landslide risk and ground subsidence measured by radar to the millimetre.</p><span class="src">Copernicus DEM · EGMS (InSAR)</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2 7h10a2.5 2.5 0 1 0-2.5-2.5M2 11h13a2.5 2.5 0 1 1-2.5 2.5M2 15h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>What are you breathing?</h3><p>Average NO₂ and aerosol levels across the year, including the heating season.</p><span class="src">Sentinel-5P TROPOMI · CAMS</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2 13c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity=".5"/><path d="M10 2v7M7 6l3 3 3-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Flood risk</h3><p>Whether the place lies in an official hazard area, whether it has flooded before (e.g. 1997, 2024) and how high it sits above the river.</p><span class="src">Polish Waters · Sentinel-2 · GUGiK LiDAR</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5M4 4l1.8 1.8M14.2 14.2 16 16M4 16l1.8-1.8M14.2 5.8 16 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>Summer heat</h3><p>Whether the area heats up like an urban heat island or is cooled by greenery.</p><span class="src">Sentinel-2 · ESA WorldCover</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 18V9M10 9c0-4 3-6.5 7-7 0 4-3 7-7 7ZM10 12c0-3-2.5-5-6-5.5 0 3 2.5 5.5 6 5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Greenery nearby</h3><p>How many parks, woods and trees there are within 500 m and whether they are growing or disappearing.</p><span class="src">Sentinel-2, 2018–2025</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="8" width="5" height="9.5" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="3" width="7.5" height="14.5" stroke="currentColor" stroke-width="1.7"/><path d="M12.5 7h2.5M12.5 10.5h2.5M12.5 14h2.5" stroke="currentColor" stroke-width="1.5"/></svg></div><h3>What is being built</h3><p>New estates, roads and clearings since 2018, marked on the map with their distance from your address.</p><span class="src">Sentinel-2 · change detection</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M1.5 17 7 8l3.5 5L13 9.5 18.5 17Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Terrain and slope</h3><p>Elevation, slope and landform from the national laser scan.</p><span class="src">GUGiK LiDAR</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 4h14v12H3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M6 13l3-4 2.5 3L13 10l2 3" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></div><h3>Plot and aerial photo</h3><p>Plot boundaries from the land register and a sharp aerial photo. Save the finished report as a PDF.</p><span class="src">ULDK · GUGiK orthophoto</span></div>
       </div>
     </div>
   </section>
 
-  <section class="section wrap">
-    <div class="section-head">
-      <h2>Four real reports from the prototype</h2>
-      <p>Computed from original Sentinel-2 L2A scenes from 2017–2025. Click to open the full report with the map.</p>
+  <section class="section wrap" id="jak-to-dziala">
+    <div class="section-head"><h2>How it works</h2></div>
+    <div class="steps">
+      <div class="step"><span class="n">Step 1</span><h3>Enter an address or plot number</h3><p>Pick the right address from the suggestions. The plot number is usually in the listing or the notarial deed.</p></div>
+      <div class="step"><span class="n">Step 2</span><h3>Wait about half a minute</h3><p>Your browser goes through dozens of satellite images from recent years and data from public registers.</p></div>
+      <div class="step"><span class="n">Step 3</span><h3>Read and save the report</h3><p>A 0–100 score, a map and a short summary of what it means. Save it as a PDF or share it with a link.</p></div>
     </div>
-    <div class="loc-cards" id="loc-cards"></div>
   </section>
 
-  <section class="band">
+  <section class="band" id="przyklady">
     <div class="section wrap">
-      <div class="section-head"><h2>How a report is made</h2></div>
-      <div class="steps">
-        <div class="step"><span class="n">01 · 2 s</span><h3>You enter an address or plot number</h3><p>We locate the plot in the Polish land register (ULDK GUGiK) and set a 4 × 4 km analysis area.</p></div>
-        <div class="step"><span class="n">02 · ~40 s</span><h3>We process years of observations</h3><p>We read only the needed part of each scene, discard clouds and compute indicators for every 10 × 10 m pixel.</p></div>
-        <div class="step"><span class="n">03 · 5 s</span><h3>You get a report in plain language</h3><p>A 0–100 score, a layered map, charts and a summary that explains what it means for you.</p></div>
+      <div class="section-head">
+        <h2>Example reports</h2>
+        <p>Four different places, four different stories. Click to see the full report.</p>
       </div>
+      <div class="loc-cards" id="loc-cards"></div>
+    </div>
+  </section>
+
+  <section class="section wrap" id="pytania">
+    <div class="section-head"><h2>Frequently asked questions</h2></div>
+    <div class="faq">
+      <details open><summary>How much does it cost?</summary><p>Nothing during the beta. Reports are free and need no account.</p></details>
+      <details><summary>Where does the data come from?</summary><p>From open sources: Sentinel-2 satellite images (Copernicus programme), Polish Waters flood hazard maps, the national laser scan, GUGiK orthophotos and land register, and ESA land cover maps. Each report lists every scene and source used.</p></details>
+      <details><summary>Does the report replace an expert opinion?</summary><p>No. It is a quick look at the neighbourhood that helps you ask the right questions. Before buying, also check the local zoning plan, the land and mortgage register and the building's condition.</p></details>
+      <details><summary>How current is the information?</summary><p>Satellite images cover 2018–2025, and the flood hazard maps come from the 2025 Polish Waters update. The date of the latest image is shown in the report.</p></details>
+      <details><summary>Why does it take a few dozen seconds?</summary><p>The report is built live in your browser from original satellite images, about 30–50 MB of data. The finished report is saved on your device, so reopening it is instant.</p></details>
+      <details><summary>What happens to the address I enter?</summary><p>The address goes to the OpenStreetMap search service, which turns it into coordinates, and the area coordinates go to public map and data services (including GUGiK and Polish Waters). We do not collect them or link them to you. Finished reports are stored only in your browser.</p></details>
     </div>
   </section>
 
   <section class="section wrap">
     <div class="cta-band">
-      <div><h2>See what a full report looks like</h2><p>A map with 9 layers, a 2017–2025 timeline and a risk score for 4 locations.</p></div>
-      <a class="btn btn-primary" href="#demo">Open the demo</a>
+      <div><h2>Check your address</h2><p>Free, no sign-up, in under a minute.</p></div>
+      <a class="btn btn-primary" href="#szukaj">Check an address</a>
     </div>
   </section>
