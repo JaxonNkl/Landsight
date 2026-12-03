@@ -427,3 +427,22 @@ table.t td.r{text-align:right}
 .chips-label{font-size:13px;color:var(--ink-3)}
 @media (max-width:560px){.hero-search input{height:52px;font-size:16px}.hero-search .sugg{top:58px}}
 .lyr-more{border-style:dashed;color:#8B96AB}
+
+/* plan miejscowy */
+.mpzp{margin-top:20px}
+.mp-zone{display:flex;gap:14px;align-items:flex-start}
+.mp-zone b{display:block;font-size:15px;font-weight:600;line-height:1.35}
+.mp-sym{flex:none;min-width:52px;padding:8px 10px;border-radius:8px;text-align:center;font-family:"IBM Plex Mono",monospace;font-weight:500;font-size:15px;background:var(--sunk);color:var(--ink);border:1px solid var(--line)}
+.mp-sym.house,.mp-v.house{background:var(--good-bg);color:var(--good)}
+.mp-sym.build,.mp-v.build{background:var(--accent-2);color:var(--accent)}
+.mp-sym.nobuild,.mp-v.nobuild{background:var(--warn-bg);color:var(--warn)}
+.mp-sym.road,.mp-v.road{background:var(--sunk);color:var(--ink-2)}
+.mp-v{display:inline-block;margin-top:6px;font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:999px}
+.mp-more{margin-top:10px;font-size:13px;color:var(--ink-2)}
+.mp-plan{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin-top:14px;font-size:14px}
+.mp-plan .k{color:var(--ink-3);font-size:12px;text-transform:uppercase;letter-spacing:.06em;padding-top:2px}
+.mp-links{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:10px;font-size:14px}
+.mp-links a,.mp-foot a{color:var(--accent);text-decoration:none;font-weight:500}
+.mp-links a:hover,.mp-foot a:hover{text-decoration:underline}
+.mp-info{margin-top:10px;font-size:14px;color:var(--ink-2)}
+.mp-foot{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;justify-content:space-between;margin-top:16px;padding-top:12px;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink-3)}

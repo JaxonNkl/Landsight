@@ -5,6 +5,7 @@
 //   GET  /api/health             test, czy wersja z API jest dostępna
 //   GET  /api/geocode?q=&lang=   adres (OpenStreetMap Nominatim) albo działka: identyfikator lub obręb + numer (ULDK GUGiK), cache 7 dni
 //   GET  /api/reverse?lat=&lon=  nazwa miejsca dla raportu otwartego z linku
+//   GET  /api/mpzp?lat=&lon=     plan miejscowy w punkcie (zbiorcza usługa KIMPZP GUGiK), cache 7 dni
 //   GET  /api/proxy?u=<url>      odczyt fragmentów (Range) z archiwów bez CORS: ESA WorldCover, Copernicus DEM
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
 //   GET  /api/ortho?bbox=&px=    ortofotomapa GUGiK z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
@@ -58,6 +59,71 @@ async function geocode(q, lang) {
   return parcels.length ? parcels : places;           // znaleziona działka: adresy z OSM byłyby przypadkowe
 }
 
+// ---------- miejscowe plany zagospodarowania (MPZP) ----------
+// zbiorcza usługa GUGiK (KIMPZP) przekazuje zapytania do WMS-ów gmin; każda gmina odpowiada w innym formacie,
+// więc czytamy tabele HTML ogólnie (wiersze nagłówek→wartości albo pary klucz–wartość) i wybieramy pola po nazwach
+const KIMPZP = "https://mapy.geoportal.gov.pl/wss/ext/KrajowaIntegracjaMiejscowychPlanowZagospodarowaniaPrzestrzennego";
+function htmlRecords(html) {
+  const ent = { nbsp: " ", amp: "&", quot: '"', lt: "<", gt: ">", apos: "'" };
+  const clean = t => t.replace(/<a [^>]*href="([^"]+)"[^>]*>[\s\S]*?<\/a>/gi, " $1 ").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " ")
+    .replace(/&(#\d+|[a-z]+);/gi, (m, e) => e[0] === "#" ? String.fromCharCode(+e.slice(1)) : (ent[e.toLowerCase()] ?? m)).replace(/\s+/g, " ").trim();
+  const recs = [];
+  for (const tb of html.split(/<table/i).slice(1)) {
+    const rows = [...tb.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map(m => [...m[1].matchAll(/<(th|td)[^>]*>([\s\S]*?)<\/\1>/gi)].map(c => ({ h: c[1].toLowerCase() === "th", v: clean(c[2]) }))).filter(r => r.length);
+    if (!rows.length) continue;
+    if (rows.every(r => r.length === 2 && r[0].h)) { const o = {}; for (const r of rows) o[r[0].v] = r[1].v; recs.push(o); continue; }
+    const head = rows[0].map(c => c.v);
+    for (const r of rows.slice(1)) if (r.length === head.length) { const o = {}; head.forEach((k, i) => { o[k] = r[i].v; }); recs.push(o); }
+  }
+  return recs;
+}
+const pickField = (o, re, url = false) => {
+  for (const [k, v] of Object.entries(o || {})) {
+    if (!re.test(k.trim()) || !v || /^(null|brak|-)$/i.test(v)) continue;
+    if (url) { const m = v.match(/https?:\/\/\S+/); if (m) return m[0]; continue; }
+    return v.slice(0, 400);
+  }
+  return "";
+};
+const normDate = v => {                         // gminy podają daty jako 2010-03-31, 08.11.2017 albo 5/30/13, 12:00 AM
+  let m = v.match(/(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[3]}.${m[2]}.${m[1]}`;
+  m = v.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/); if (m) return `${m[1].padStart(2, "0")}.${m[2].padStart(2, "0")}.${m[3]}`;
+  m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) return `${m[2].padStart(2, "0")}.${m[1].padStart(2, "0")}.${m[3].length === 2 ? "20" + m[3] : m[3]}`;
+  return v;
+};
+async function kimpzp(layer, x, y) {
+  const r = 40, q = `SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=${layer}&QUERY_LAYERS=${layer}&STYLES=&CRS=EPSG:3857` +
+    `&BBOX=${x - r},${y - r},${x + r},${y + r}&WIDTH=81&HEIGHT=81&I=40&J=40&INFO_FORMAT=text/html&FEATURE_COUNT=5&FORMAT=image/png`;
+  const res = await fetch(`${KIMPZP}?${q}`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(20000) });
+  const html = new TextDecoder("utf-8").decode(await res.arrayBuffer());
+  const text = html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  return { recs: htmlRecords(html), text, noService: /brak serwisu/i.test(text), none: /brak wyniku/i.test(text), err: /ServiceException|WMS server error/i.test(html) };
+}
+async function mpzp(lat, lon) {
+  const x = lon * 20037508.34 / 180, y = Math.log(Math.tan((90 + lat) * Math.PI / 360)) * 6378137;
+  const [z, g] = await Promise.all([kimpzp("wektor-str", x, y).catch(() => null), kimpzp("plany_granice", x, y).catch(() => null)]);
+  const zones = [], seen = new Set();
+  for (const o of (z && z.recs) || []) {
+    const symbol = pickField(o, /^(oznaczenie|symbol|oznaczenie terenu|oznaczenie_terenu|symbol_terenu|symbol terenu|przeznaczenie)$/i);
+    const desc = pickField(o, /opis|nazwa przeznaczenia|funkcj|przeznaczenie terenu|kategoria/i);
+    if (!symbol && !desc) continue;
+    const k = symbol + "|" + desc; if (seen.has(k)) continue; seen.add(k); zones.push({ symbol, desc });
+  }
+  const P = /^(nazwa planu|nazwa mpzp|tytul|tytuł|name|nazwa)$/i;
+  const recs = [...((g && g.recs) || []), ...((z && z.recs) || [])];
+  const src = recs.find(o => pickField(o, P)) || recs[0];
+  const plan = src ? {
+    name: pickField(src, P),
+    resolution: pickField(src, /^(uchwała|uchwala|uchwalenie|nr uchwały|numer uchwały|numer uchwaly)$/i),
+    date: normDate(pickField(src, /data uchwał|data uchwal|obowiazujeod|obowiązuje od|wazny_od|data obowiązywania/i)),
+    level: pickField(src, /poziom informatyzacji/i),
+    text: pickField(src, /treść uchwały|tresc|^www$|dokumentuchwalajacy|uchwał|uchwal|dokument/i, true),
+    drawing: pickField(src, /rysunek/i, true),
+  } : null;
+  const status = zones.length || (plan && plan.name) ? "ok" : [z, g].some(v => v && v.noService) ? "no_service" : [z, g].some(v => v && v.none) ? "none" : "unavailable";
+  return { status, plan: plan && plan.name ? plan : null, zones: zones.slice(0, 4), source: "KIMPZP GUGiK" };
+}
+
 async function handleApi(req, url, ctx, env) {
   const p = url.pathname;
   if (p === "/api/health") return json({ ok: true, mode: "browser-engine" });
@@ -72,6 +138,18 @@ async function handleApi(req, url, ctx, env) {
     try { out = await geocode(q, lang); } catch { return json({ error: "geocoder_unavailable" }, 502); }
     const res = json(out, 200, { "cache-control": "public, max-age=604800" });
     ctx.waitUntil(caches.default.put(key, res.clone()));
+    return res;
+  }
+
+  if (p === "/api/mpzp" && req.method === "GET") {
+    const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon"));
+    if (!(lat > 48.9 && lat < 55 && lon > 14 && lon < 24.2)) return json({ error: "bad_request" }, 400);
+    const key = new Request(`https://cache.landsight/mpzp?v=1&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`);
+    const hit = await caches.default.match(key);
+    if (hit) return hit;
+    const out = await mpzp(lat, lon);
+    const res = json(out, 200, { "cache-control": out.status === "unavailable" ? "no-store" : "public, max-age=604800" });
+    if (out.status !== "unavailable") ctx.waitUntil(caches.default.put(key, res.clone()));
     return res;
   }
 
