@@ -746,15 +746,16 @@ async function loadLst(r) {
       fetch(PC + "sas/v1/token/landsat-c2-l2").then(x => x.json())]);
     const seen = new Set(), cand = (sr.features || []).filter(f => /-0[678]-/.test(f.properties.datetime.slice(4, 8)))
       .filter(f => { const d = f.properties.datetime.slice(0, 10); if (seen.has(d)) return false; seen.add(d); return true; }).slice(0, LST_CHECK);
-    const sign = u => u + (u.includes("?") ? "&" : "?") + tk.token, n = r.px, NN = n * n, ok = [];
+    const sign = u => u + (u.includes("?") ? "&" : "?") + tk.token, n = r.px, NN = n * n, ok = []; st.pending = 0;
     for (let i = 0; i < cand.length && ok.length < LST_MAX; i += 3) {
       await Promise.all(cand.slice(i, i + 3).map(async f => {
         const qa = await lsGrid(sign(f.assets.qa_pixel.href), r, true); let good = 0;
         const m = new Uint8Array(NN); for (let k = 0; k < NN; k++) { const q = qa[k]; if (q === q && !(q & 1) && (q & 192) && !(q & 58)) { m[k] = 1; good++; } }   // czyste niebo albo woda, bez chmur, cieni i śniegu
-        if (good < NN * 0.9 || ok.length >= LST_MAX) return;
+        if (good < NN * 0.9 || ok.length + st.pending >= LST_MAX) return;
+        st.pending++;
         const T = await lsGrid(sign(f.assets.lwir11.href), r, false); let s = 0, c = 0;
         for (let k = 0; k < NN; k++) if (m[k] && T[k] === T[k]) { s += T[k]; c++; } else T[k] = NaN;
-        if (c > NN * 0.85) ok.push({ d: f.properties.datetime.slice(0, 10), id: f.id, T, mean: s / c });
+        st.pending--; if (c > NN * 0.85) ok.push({ d: f.properties.datetime.slice(0, 10), id: f.id, T, mean: s / c });
       }));
       st.checked = Math.min(cand.length, i + 3); renderTemp(r);
     }
