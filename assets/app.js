@@ -256,6 +256,7 @@ const LAYERS = [
   { id: "water", sw: "linear-gradient(90deg,#BFE6FF,#0A3FC4)", more: true },
   { id: "heat", sw: "linear-gradient(90deg,#FFC94D,#D62828)" },
   { id: "relief", sw: "linear-gradient(90deg,#2F5D3A,#C8B77A,#F2EEE6)" },
+  { id: "mpzp", sw: "linear-gradient(135deg,#F4D35E,#E76F51 55%,#7FB069)" },
 ];
 const EVENT_LAYER = { id: "event", event: true };
 const ISOK_LAYER = { id: "isok", sw: "linear-gradient(90deg,#9ED8F5,#1F4FD1)" };
@@ -289,7 +290,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); loadAerial(r, 1024);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -347,6 +348,7 @@ function renderLegend(id) {
   else if (id === "water") h = `<span>${t("lg.rare")}</span><span class="ramp" style="background:${g("water", 2, 255)}"></span><span>${t("lg.always")}</span>`;
   else if (id === "heat") h = `<span>${t("lg.cool")}</span><span class="ramp" style="background:${g("heat", 90, 255)}"></span><span>${t("lg.hot")}</span>`;
   else if (id === "relief") h = `<span class="mono">${fmt0(r.dem.min)} m</span><span class="ramp" style="background:${g("relief")}"></span><span class="mono">${fmt0(r.dem.max)} ${t("ro.asl")}</span>`;
+  else if (id === "mpzp") { const st = MPT[r.id]; h = `<span>${esc(t(st && st.empty ? "lg.mpzpEmpty" : "lg.mpzp"))}</span>`; }
   else if (id === "event") h = cls("#5BC8F5", t("lg.eventHa", { ha: fmt(r.event.ha) })) + `<span class="mono">${esc(r.event.scene)}</span>`;
   $("legend").innerHTML = h;
 }
@@ -483,12 +485,20 @@ function composite(layer, yi) {                  // pełny obraz warstwy na podk
   return cput(key, c);
 }
 // warstwa na mapie: dane na przygaszonym zdjęciu lotniczym (pełna ostrość przy każdym przybliżeniu) albo obraz z composite()
+function dim(g, d, ox, oy, W) {
+  g.save(); g.globalCompositeOperation = "saturation"; g.globalAlpha = 1 - d[0]; g.fillStyle = "#808080"; g.fillRect(ox, oy, W, W);
+  g.globalCompositeOperation = "multiply"; g.globalAlpha = 1; const b = Math.round(d[1] * 255); g.fillStyle = `rgb(${b},${b},${b})`; g.fillRect(ox, oy, W, W); g.restore();
+}
 function paintLayer(g, k, r, layer, yi, ox, oy, s) {
   const n = r.px, d = OVL[layer], W = n * s;
+  if (layer === "mpzp") {                          // rysunek planu gminy na przygaszonym zdjęciu lotniczym
+    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    dim(g, [0.35, 0.8], ox, oy, W);
+    const st = MPT[r.id]; if (st) { g.save(); g.globalAlpha = 0.82; st.tiles.forEach(tl => drawAffine(g, k, tl.im, tl.c, ox, oy, s)); g.restore(); }
+    return;
+  }
   if (d && aerBest(r)) {
-    drawAerial(r, ox, oy, s, g, k);
-    g.save(); g.globalCompositeOperation = "saturation"; g.globalAlpha = 1 - d[0]; g.fillStyle = "#808080"; g.fillRect(ox, oy, W, W);
-    g.globalCompositeOperation = "multiply"; g.globalAlpha = 1; const b = Math.round(d[1] * 255); g.fillStyle = `rgb(${b},${b},${b})`; g.fillRect(ox, oy, W, W); g.restore();
+    drawAerial(r, ox, oy, s, g, k); dim(g, d, ox, oy, W);
     g.drawImage(overlay(layer, yi), ox, oy, W, W);
   } else {
     g.drawImage(composite(layer, yi), ox, oy, W, W);
@@ -503,6 +513,68 @@ function loadIsokHi(r) {
   const ld = src => new Promise((res, rej) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => res(i); i.onerror = rej; i.src = src; });
   Promise.all([ld(u("NZ.HazardArea")), ld(u("NZ.ObservedEvent"))]).then(([h, o]) => { st.haz = h; st.hist = o; st.ok = true; })
     .catch(() => { st.failed = true; }).finally(() => { st.busy = false; if (state.loc === r.id) draw(); });
+}
+// ---------- plan miejscowy (MPZP): zbiorcza usługa GUGiK (KIMPZP) z WMS-ów gmin ----------
+const KIMPZP = "https://mapy.geoportal.gov.pl/wss/ext/KrajowaIntegracjaMiejscowychPlanowZagospodarowaniaPrzestrzennego";
+const MPT = {}, MPZP = {};
+function loadMpzpMap(r) {                         // rysunek planu: 4 kafle 2048 px (~1:5500; gminy pokazują plany dopiero od ~1:10 000)
+  if (MPT[r.id] || !window.proj4) return; const st = MPT[r.id] = { busy: true, tiles: [] };
+  const [x0, y0, x1, y1] = aerialGeom(r).bbox, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  const quads = [[x0, my, mx, y1], [mx, my, x1, y1], [x0, y0, mx, my], [mx, y0, x1, my]];
+  Promise.all(quads.map(bb => new Promise(res => {
+    const im = new Image(); im.crossOrigin = "anonymous"; im.onload = () => res({ im, c: mercPx(r, bb) }); im.onerror = () => res(null);
+    im.src = `${KIMPZP}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=raster,wektor-str&STYLES=&CRS=EPSG:3857&BBOX=${bb.map(v => v.toFixed(1)).join(",")}&WIDTH=2048&HEIGHT=2048&FORMAT=image/png&TRANSPARENT=TRUE`;
+  }))).then(ts => {
+    st.tiles = ts.filter(Boolean); st.busy = false;
+    const c = canvasN(64), x = c.getContext("2d", { willReadFrequently: true }); st.empty = true;
+    for (const tl of st.tiles) { x.clearRect(0, 0, 64, 64); x.drawImage(tl.im, 0, 0, 64, 64); try { const d = x.getImageData(0, 0, 64, 64).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) { st.empty = false; break; } } catch (e) { st.empty = false; } }
+    if (state.loc === r.id) { if (state.layer === "mpzp") renderLegend("mpzp"); draw(); }
+  });
+}
+function pinLonLat(r) {
+  const crs = "EPSG:" + r.epsg; if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+  const [b0, b1, b2, b3] = r.bounds; return proj4(crs, "EPSG:4326", [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)]);
+}
+async function loadMpzp(r) {                      // przeznaczenie terenu pod pinezką (przez Workera: formaty gmin ujednolicone w /api/mpzp)
+  if (!API || !window.proj4 || MPZP[r.id] !== undefined) return renderMpzp(r);
+  MPZP[r.id] = null; renderMpzp(r);
+  const [lon, lat] = pinLonLat(r);
+  try { const res = await fetch(`api/mpzp?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}`); MPZP[r.id] = res.ok ? await res.json() : { status: "unavailable" }; }
+  catch (e) { MPZP[r.id] = { status: "unavailable" }; }
+  if (MPZP[r.id].status === "unavailable") setTimeout(() => { if (MPZP[r.id] && MPZP[r.id].status === "unavailable") delete MPZP[r.id]; }, 60000);
+  if (state.loc === r.id) renderMpzp(r);
+}
+// symbole przeznaczenia wg rozporządzenia w sprawie planów miejscowych (najdłuższe dopasowanie od lewej)
+const MP_CODES = [["MW", "house"], ["MN", "house"], ["MU", "house"], ["ML", "build"], ["RM", "house"], ["M", "house", "MU"], ["US", "build"], ["UT", "build", "US"], ["U", "build"],
+  ["PU", "build", "P"], ["P", "build"], ["RU", "build", "P"], ["R", "nobuild"], ["ZL", "nobuild"], ["L", "nobuild", "ZL"], ["ZP", "nobuild"], ["ZN", "nobuild"], ["ZD", "nobuild"], ["ZC", "nobuild"],
+  ["Z", "nobuild", "ZN"], ["WS", "nobuild"], ["KD", "road"], ["KS", "road", "KD"], ["KK", "road", "KD"], ["KP", "road", "KD"], ["K", "road", "IT"], ["E", "road", "IT"], ["G", "road", "IT"],
+  ["IT", "road"], ["W", "road", "IT"], ["C", "road", "IT"], ["T", "road", "IT"], ["O", "road", "IT"]];
+function mpClass(sym) {
+  const s = String(sym || "").toUpperCase().replace(/^[\d\s.]+/, "").replace(/[\s.]*\d.*$/, "").split(/[\/,\s-]/)[0];
+  if (!s) return null; const m = MP_CODES.find(c => s.startsWith(c[0])); return m ? { code: m[2] || m[0], kind: m[1] } : null;
+}
+function renderMpzp(r) {
+  const el = $("mpzp"); if (!el) return;
+  if (!API) { el.hidden = true; return; }
+  el.hidden = false; const d = MPZP[r.id], b = $("mpzp-b");
+  if (!d) { b.innerHTML = `<p class="muted">${esc(t("mp.loading"))}</p>`; return; }
+  let h = ""; const z = d.zones && d.zones[0], c = z && mpClass(z.symbol);
+  if (z) {
+    h += `<div class="mp-zone"><span class="mp-sym ${c ? c.kind : ""}">${esc(z.symbol || "—")}</span><div><b>${esc(z.desc || (c ? t("mp.c." + c.code) : ""))}</b>` +
+      (c ? `<span class="mp-v ${c.kind}">${esc(t("mp.v." + c.kind))}</span>` : "") + `</div></div>`;
+    if (d.zones.length > 1) h += `<p class="mp-more">${esc(t("mp.alsoNear"))} ${d.zones.slice(1).map(q => `<span class="mono">${esc(q.symbol)}</span> ${esc(q.desc)}`).join(" · ")}</p>`;
+  }
+  if (d.plan) {
+    const p = d.plan, meta = [p.resolution && t("mp.res", { n: p.resolution }), p.date].filter(Boolean).join(", ");
+    h += `<div class="mp-plan"><span class="k">${esc(t("mp.plan"))}</span><span>${esc(p.name)}${meta ? ` <span class="muted">(${esc(meta)})</span>` : ""}</span></div>`;
+    const links = [p.text && `<a href="${esc(p.text)}" target="_blank" rel="noopener">${esc(t("mp.text"))} ↗</a>`, p.drawing && `<a href="${esc(p.drawing)}" target="_blank" rel="noopener">${esc(t("mp.drawing"))} ↗</a>`].filter(Boolean);
+    if (links.length) h += `<div class="mp-links">${links.join("")}</div>`;
+    if (!z) h += `<p class="mp-info">${esc(t("mp.noZone"))}</p>`;
+  }
+  if (!z && !d.plan) h += `<p class="mp-info">${esc(t({ none: "mp.none", no_service: "mp.noService" }[d.status] || "mp.unavailable"))}</p>`;
+  h += `<div class="mp-foot"><a href="#" id="mp-map">${esc(t("mp.showMap"))}</a><span>${esc(t("mp.disclaimer"))}</span></div>`;
+  b.innerHTML = h;
+  $("mp-map").onclick = e => { e.preventDefault(); setLayer("mpzp"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
 }
 // rzeźba terenu z LiDAR GUGiK w ~3 m (przez Workera, cache 30 dni), cieniowanie liczone w przeglądarce
 const RELHI = {}, RK = 3;
@@ -550,10 +622,10 @@ function draw() {
   if (!ctx || comp.id !== state.loc || !comp.dem) return;
   const r = R[state.loc]; clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1);
-  if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r);
+  if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && !aerBest(r) && !(AER.id === r.id && AER.failed);
-  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy);
-  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? "lg.detailWait" : "lg.aerialWait");
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? (layer === "mpzp" ? "lg.mpzpWait" : "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
@@ -577,7 +649,7 @@ function draw() {
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : `Sentinel-2 · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
@@ -590,6 +662,18 @@ function toData(e) { const b = cv.getBoundingClientRect(), sx = e.clientX - b.le
 let AER = { id: "", img: {}, busy: {}, c: null, failed: false };
 const aerFor = r => (AER.id === r.id ? AER : (AER = { id: r.id, img: {}, busy: {}, c: null, bbox: null, failed: false }));
 const aerBest = r => (AER.id === r.id ? AER.img[4096] || AER.img[2048] || AER.img[1024] || null : null);
+function mercPx(r, bb) {                          // narożniki prostokąta w EPSG:3857 → piksele siatki raportu (UTM)
+  const crs = "EPSG:" + r.epsg;
+  if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+  const back = proj4("EPSG:3857", crs), [bx0, , , by1] = r.bounds, [x0, y0, x1, y1] = bb;
+  return [[x0, y1], [x1, y1], [x0, y0]].map(p => { const [X, Y] = back.forward(p); return [(X - bx0) / 10, (by1 - Y) / 10]; });
+}
+function drawAffine(g, k, im, c, ox, oy, s) {
+  const [p0, p1, p2] = c.map(([x, y]) => [ox + x * s, oy + y * s]), w = im.naturalWidth || im.width;
+  g.save(); g.imageSmoothingQuality = "high";
+  g.setTransform(k * (p1[0] - p0[0]) / w, k * (p1[1] - p0[1]) / w, k * (p2[0] - p0[0]) / w, k * (p2[1] - p0[1]) / w, k * p0[0], k * p0[1]);
+  g.drawImage(im, 0, 0); g.restore();
+}
 function aerialGeom(r) {
   const crs = "EPSG:" + r.epsg;
   if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
@@ -633,10 +717,7 @@ function drawAerial(r, ox, oy, s, g = ctx, k = dpr) {
   if (AER.id !== r.id || !AER.c) return false;
   if (g === ctx && state.zoom >= 2 && !AER.img[4096]) loadAerial(r, 4096);
   const im = aerBest(r); if (!im) return false;
-  const [p0, p1, p2] = AER.c.map(([x, y]) => [ox + x * s, oy + y * s]), w = im.naturalWidth;
-  g.save(); g.imageSmoothingQuality = "high";
-  g.setTransform(k * (p1[0] - p0[0]) / w, k * (p1[1] - p0[1]) / w, k * (p2[0] - p0[0]) / w, k * (p2[1] - p0[1]) / w, k * p0[0], k * p0[1]);
-  g.drawImage(im, 0, 0); g.restore(); return true;
+  drawAffine(g, k, im, AER.c, ox, oy, s); return true;
 }
 
 // ---------- podkład z nazwami ulic (CARTO, dane OpenStreetMap), rzutowany kafelek po kafelku na siatkę UTM ----------
@@ -748,7 +829,7 @@ function renderReport(r) {
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
-  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r);
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r);
   $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
@@ -1007,6 +1088,8 @@ async function exportPdf() {
     y += 2; para(locName(r.id), M, W, 20, C.ink, "bold");
     para(r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`, M, W, 10, C.ink2);
     if (r.parcel) para(parcelLine(r.parcel), M, W, 8.5, C.ink2);
+    const mp = MPZP[r.id], mz = mp && mp.zones && mp.zones[0], mc = mz && mpClass(mz.symbol);
+    if (mz || (mp && mp.plan)) para(t("pdf.mpzp", { v: mz ? [mz.symbol, mz.desc || (mc ? t("mp.c." + mc.code) : "")].filter(Boolean).join(" – ") : mp.plan.name }), M, W, 8.5, C.ink2);
     para(`${r.lat.toFixed(5)}°N ${r.lon.toFixed(5)}°E · MGRS ${r.tile} · EPSG:${r.epsg} · ${t("pdf.scenes", { n: r.metrics.n_scenes, a: r.first, b: r.last })} · ${t("pdf.generated", { d: new Date().toLocaleDateString(loc()) })}`, M, W, 7.5, C.ink3);
     y += 3;
 
