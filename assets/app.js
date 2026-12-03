@@ -258,6 +258,7 @@ const LAYERS = [
   { id: "heat", sw: "linear-gradient(90deg,#FFC94D,#D62828)" },
   { id: "relief", sw: "linear-gradient(90deg,#2F5D3A,#C8B77A,#F2EEE6)" },
   { id: "mpzp", sw: "linear-gradient(135deg,#F4D35E,#E76F51 55%,#7FB069)" },
+  { id: "slide", sw: "linear-gradient(135deg,#E63946 0 45%,#FFB703 45%)", more: true },
   { id: "view", sw: "conic-gradient(from 150deg at 50% 100%,#58A6FF 0 60deg,#3B4252 60deg)" },
   { id: "permits", sw: "radial-gradient(circle at 35% 40%,#2F9E6E 0 22%,transparent 24%),radial-gradient(circle at 70% 65%,#E8590C 0 22%,transparent 24%),#3B4252" },
 ];
@@ -293,7 +294,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r); loadSlide(r);   // zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -353,6 +354,7 @@ function renderLegend(id) {
     : `<span>${t("lg.cool")}</span><span class="ramp" style="background:${g("heat", 90, 255)}"></span><span>${t("lg.hot")}</span>`; }
   else if (id === "relief") h = `<span class="mono">${fmt0(r.dem.min)} m</span><span class="ramp" style="background:${g("relief")}"></span><span class="mono">${fmt0(r.dem.max)} ${t("ro.asl")}</span>`;
   else if (id === "permits") { const P = PERMITS[r.id]; h = PM_GROUPS.map(g => cls(g[1], t("pm.g." + g[0]))).join("") + (P && P.items ? `<span class="mono">${esc(t("pm.legendSrc", { d: P.d ? dateFmt(P.d) : "—" }))}</span>` : ""); }
+  else if (id === "slide") { const st = SLIDE[r.id]; h = cls("#E63946", t("lg.slideEv")) + cls("#FFB703", t("lg.slideHz")) + (st && st.ok ? `<span class="mono">${esc(t("lg.slideN", { a: st.nEv, b: st.nHz }))}</span>` : st && st.failed ? `<span>${esc(t("vd.slideNa"))}</span>` : ""); }
   else if (id === "view") { const st = VIEW[r.id]; h = st && st.ok && st.main ? cls("#58A6FF", t("lg.vwSector")) + cls("#D6336C", t("lg.vwFull")) + cls("#E8590C", t("lg.vwPart")) + `<span>${esc(t("lg.vwEye", { e: fmt(st.eye, 1) }))}</span>` : `<span>${esc(t(st && st.busy ? "vw.wait" : st && st.ok ? "vw.noneVisible" : st && st.none ? "vw.noneRange" : "vw.wait"))}</span>`; }
   else if (id === "mpzp") { const st = MPT[r.id]; h = `<span>${esc(t(st && st.empty ? "lg.mpzpEmpty" : "lg.mpzp"))}</span>`; }
   else if (id === "event") h = cls("#5BC8F5", t("lg.eventHa", { ha: fmt(r.event.ha) })) + `<span class="mono">${esc(r.event.scene)}</span>`;
@@ -501,6 +503,10 @@ function paintLayer(g, k, r, layer, yi, ox, oy, s) {
     if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
     dim(g, [0.2, 0.62], ox, oy, W); drawPermits(g, r, ox, oy, s); return;
   }
+  if (layer === "slide") {                         // osuwiska i tereny zagrożone (SOPO) na przygaszonym zdjęciu lotniczym
+    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    dim(g, [0.3, 0.7], ox, oy, W); drawSlide(g, r, ox, oy, s); return;
+  }
   if (layer === "view") {                          // widok na góry: klin kierunku i wysokości zasłaniające na zdjęciu lotniczym
     if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
     dim(g, [0.25, 0.6], ox, oy, W); drawView(g, r, ox, oy, s); return;
@@ -587,7 +593,7 @@ function renderMpzp(r) {
   }
   if (!z && !d.plan) h += `<p class="mp-info">${esc(t({ none: "mp.none", no_service: "mp.noService" }[d.status] || "mp.unavailable"))}</p>`;
   h += `<div class="mp-foot"><a href="#" id="mp-map">${esc(t("mp.showMap"))}</a><span>${esc(t("mp.disclaimer"))}</span></div>`;
-  b.innerHTML = h;
+  b.innerHTML = h; renderVerdict(r);
   $("mp-map").onclick = e => { e.preventDefault(); setLayer("mpzp"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
 }
 // ---------- budowy w okolicy: rejestr wniosków, decyzji i zgłoszeń GUNB ----------
@@ -659,7 +665,7 @@ function drawPermits(g, r, ox, oy, s) {
 function renderPermits(r) {
   const el = $("permits"); if (!el) return;
   if (!API) { el.hidden = true; return; }
-  el.hidden = false; const P = PERMITS[r.id], b = $("permits-b");
+  el.hidden = false; const P = PERMITS[r.id], b = $("permits-b"); renderVerdict(r);
   if (!P) { b.innerHTML = `<p class="muted">${esc(t("pm.idle"))}</p>`; return; }
   if (P.none || (P.error && !P.items.length)) { b.innerHTML = `<p class="mp-info">${esc(t(P.none ? "pm.noIndex" : "pm.error"))}</p>`; return; }
   const items = P.items || [];
@@ -825,7 +831,7 @@ function renderTemp(r) {
     `<text x="${x}" y="${H - 7}" text-anchor="middle">${s.d.slice(8, 10)}.${s.d.slice(5, 7)}.${s.d.slice(2, 4)}</text></g>`; });
   h += `<div class="clegend"><span><i class="tp-i pt"></i>${esc(t("tp.mPt"))}</span><span><i class="tp-i aoi"></i>${esc(t("tp.mAoi"))}</span></div><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("tp.aria"))}">${g}</svg></div>`;
   h += `<p class="tp-note">${esc(t("tp.note", { p: fmt0(Math.max(1, Math.min(99, st.rank * 100))) }))}</p><div class="mp-foot"><a href="#" id="tp-map">${esc(t("tp.showMap"))}</a><span>${esc(t("tp.src"))}</span></div>`;
-  b.innerHTML = h;
+  b.innerHTML = h; renderVerdict(r);
   $("tp-map").onclick = e => { e.preventDefault(); setLayer("heat"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
 }
 function renderClimate(r) {
@@ -998,7 +1004,7 @@ function renderView(r) {
     else if (mz === null) h += `<p class="tp-note">${esc(t("vw.mpWait"))}</p>`;
   }
   h += `<div class="mp-foot"><a href="#" id="vw-map">${esc(t("vw.showMap"))}</a><span>${esc(t("vw.src"))}</span></div>`;
-  b.innerHTML = h;
+  b.innerHTML = h; renderVerdict(r);
   b.querySelectorAll("[data-eye]").forEach(x => x.onclick = () => { VW.eye = +x.dataset.eye; vwCompute(st); renderView(r); if (state.layer === "view") { renderLegend("view"); draw(); } });
   $("vw-map").onclick = e => { e.preventDefault(); state.zoom = 1.6; state.cx = r.pin[0] * r.px; state.cy = r.pin[1] * r.px; setLayer("view"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
   if (st.main && st.mpzp === undefined) vwMpzp(r, st);
@@ -1051,6 +1057,102 @@ function drawView(g, r, ox, oy, s) {              // klin w kierunku widocznych 
     g.fillStyle = "#fff"; g.font = "600 10px 'IBM Plex Mono', monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(x.it.n, px, py + .5); }
   g.restore();
 }
+// ---------- osuwiska: System Osłony Przeciwosuwiskowej PIG-PIB (OGC API Features INSPIRE „Zagrożenia geologiczne”, CORS) ----------
+// ObservedEvent = zarejestrowane osuwiska, HazardArea = tereny zagrożone ruchami masowymi; granice w WGS84 rzutujemy na siatkę raportu
+const SOPO = "https://inspire.pgi.gov.pl/ows/datasets/org.2.2cdb57ed-6490-4a04-af42-a030bb52cc2c_ogcapi/collections/", SLIDE = {};
+async function sopoItems(coll, bbox) {
+  let url = `${SOPO}${coll}/items?f=json&limit=500&bbox=${bbox.map(v => v.toFixed(5)).join(",")}`; const out = [];
+  for (let i = 0; i < 8 && url; i++) {
+    const res = await fetch(url); if (!res.ok) throw new Error("sopo " + res.status);
+    const j = await res.json(); out.push(...(j.features || []));
+    const nx = (j.links || []).find(l => l.rel === "next"); url = nx && (j.features || []).length ? nx.href : null;
+  }
+  return out;
+}
+async function loadSlide(r) {
+  if (!window.proj4 || SLIDE[r.id]) return;
+  const st = SLIDE[r.id] = { busy: true }; renderVerdict(r);
+  try {
+    const crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, inv = proj4(crs, "EPSG:4326"), fwd = proj4("EPSG:4326", crs);
+    const ll = [[b0, b1], [b2, b1], [b0, b3], [b2, b3]].map(p => inv.forward(p));
+    const bbox = [Math.min(...ll.map(p => p[0])), Math.min(...ll.map(p => p[1])), Math.max(...ll.map(p => p[0])), Math.max(...ll.map(p => p[1]))];
+    const toGrid = fs => fs.filter(f => f.geometry).map(f => { const g = f.geometry, P = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
+      return P.map(poly => poly.map(ring => { const a = new Float32Array(ring.length * 2); ring.forEach((c, i) => { const [x, y] = fwd.forward(c); a[2 * i] = (x - b0) / 10; a[2 * i + 1] = (b3 - y) / 10; }); return a; })); });
+    const [ev, hz] = await Promise.all([sopoItems("ObservedEvent", bbox), sopoItems("HazardArea", bbox)]);
+    st.ev = toGrid(ev).flat(); st.hz = toGrid(hz).flat(); st.nEvF = ev.length; st.nHzF = hz.length;   // [wielokąt][pierścień]
+    // wskaźniki pod pinezką: maska 400×400 i odległość do najbliższej granicy osuwiska
+    const n = r.px, mask = polys => { const c = canvasN(n), x = c.getContext("2d", { willReadFrequently: true }); x.fillStyle = "#fff"; x.beginPath();
+      polys.flat().forEach(ring => { x.moveTo(ring[0], ring[1]); for (let i = 2; i < ring.length; i += 2) x.lineTo(ring[i], ring[i + 1]); x.closePath(); }); x.fill("evenodd");
+      const d = x.getImageData(0, 0, n, n).data, m = new Uint8Array(n * n); for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 127 ? 1 : 0; return m; };
+    const me = mask(st.ev), mh = mask(st.hz), px = r.pin[0] * n, py = r.pin[1] * n;
+    const at = (m, rad) => { for (let y = Math.floor(py - rad); y <= Math.ceil(py + rad); y++) for (let x = Math.floor(px - rad); x <= Math.ceil(px + rad); x++) if (x >= 0 && y >= 0 && x < n && y < n && (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 <= rad * rad && m[y * n + x]) return true; return false; };
+    const dist = polys => { let best = Infinity; for (const poly of polys) for (const ring of poly) for (let i = 0; i + 3 < ring.length; i += 2) {
+      const ax = ring[i], ay = ring[i + 1], bx = ring[i + 2], by = ring[i + 3], dx = bx - ax, dy = by - ay, u = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(ax + u * dx - px, ay + u * dy - py)); } return best * 10; };
+    const share = (m, rad) => { let s = 0, c = 0; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if ((x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 <= rad * rad) { c++; s += m[y * n + x]; } return c ? s / c * 100 : 0; };
+    const evPt = at(me, 1.5), hzPt = at(mh, 1.5), evD = evPt ? 0 : dist(st.ev), hzD = hzPt ? 0 : dist(st.hz);
+    const near = st.ev.filter(p => dist([p]) <= 500).length;
+    let evAoi = 0, hzAoi = 0; for (let i = 0; i < me.length; i++) { evAoi += me[i]; hzAoi += mh[i]; }
+    Object.assign(st, { ok: true, evPt, hzPt, evD: Math.round(evD), hzD: Math.round(hzD), near, nEv: st.nEvF, nHz: st.nHzF, hz250: share(mh, 25), evHa: evAoi / 100, hzHa: hzAoi / 100 });
+  } catch (e) { st.failed = true; setTimeout(() => { if (SLIDE[r.id] && SLIDE[r.id].failed) delete SLIDE[r.id]; }, 60000); }
+  st.busy = false;
+  if (state.loc === r.id) { renderVerdict(r); if (state.layer === "slide") { renderLegend("slide"); draw(); } }
+}
+function drawSlide(g, r, ox, oy, s) {             // granice wektorowo: ostre przy każdym przybliżeniu
+  const st = SLIDE[r.id]; if (!st || !st.ok) return;
+  const path = polys => { g.beginPath(); polys.flat().forEach(ring => { g.moveTo(ox + ring[0] * s, oy + ring[1] * s); for (let i = 2; i < ring.length; i += 2) g.lineTo(ox + ring[i] * s, oy + ring[i + 1] * s); g.closePath(); }); };
+  g.save(); g.lineJoin = "round";
+  path(st.hz); g.fillStyle = "rgba(255,183,3,.30)"; g.fill("evenodd"); g.lineWidth = 1.5; g.strokeStyle = "rgba(255,200,60,.95)"; g.stroke();
+  path(st.ev); g.fillStyle = "rgba(230,57,70,.45)"; g.fill("evenodd"); g.lineWidth = 2; g.strokeStyle = "rgba(255,120,120,1)"; g.stroke();
+  g.restore();
+}
+// ---------- łączna ocena: czy to dobre miejsce do budowy i zamieszkania ----------
+// lista kontrolna z wyników raportu i danych urzędowych; status: good / warn / bad / wait (jeszcze się wczytuje) / na (brak danych)
+function verdictItems(r) {
+  const s = r.scores, m = r.metrics, I = [], cat = k => catsFor(r).find(c => c.k === k), lv = v => v >= 75 ? "good" : v >= 45 ? "warn" : "bad";
+  const fl = cat("flood"); I.push({ k: "flood", st: lv(s.flood), txt: fl.why, go: fl.layer });
+  const sl = SLIDE[r.id];
+  I.push(!sl || sl.busy ? { k: "slide", st: "wait", txt: t("vd.slideWait") } : !sl.ok ? { k: "slide", st: "na", txt: t("vd.slideNa") }
+    : sl.evPt ? { k: "slide", st: "bad", txt: t("vd.slideAt"), go: "slide" }
+    : sl.hzPt ? { k: "slide", st: "bad", txt: t("vd.slideHz"), go: "slide" }
+    : sl.evD <= 250 || sl.hzD <= 100 ? { k: "slide", st: "warn", txt: t("vd.slideNear", { d: fmt0(Math.min(sl.evD, sl.hzD)), n: sl.near }), go: "slide" }
+    : sl.near ? { k: "slide", st: "good", txt: t("vd.slideFar", { n: sl.near, d: fmt0(sl.evD) }), go: "slide" }
+    : { k: "slide", st: "good", txt: t("vd.slideNone") });
+  if (API) {
+    const mp = MPZP[r.id], z = mp && mp.zones && mp.zones[0], c = z && mpClass(z.symbol);
+    I.push(!mp ? { k: "mpzp", st: "wait", txt: t("mp.loading") }
+      : c ? { k: "mpzp", st: c.kind === "house" ? "good" : c.kind === "nobuild" ? "bad" : "warn", txt: `${z.symbol}: ${t("mp.v." + c.kind)}`, go: "mpzp" }
+      : mp.plan ? { k: "mpzp", st: "warn", txt: t("vd.mpPlan"), go: "mpzp" }
+      : mp.status === "none" ? { k: "mpzp", st: "warn", txt: t("vd.mpNone") } : { k: "mpzp", st: "na", txt: t("vd.mpNa") });
+    const P = PERMITS[r.id];
+    if (!P || P.busy) I.push({ k: "permits", st: "wait", txt: t("pm.wait") });
+    else if (P.items && !P.error && !P.none) {
+      const big = P.items.filter(it => it.kind !== "D" && (it.cat === "XIII" || ["XVI", "XVII", "XVIII"].includes(it.cat))).sort((a, b) => a.dist - b.dist)[0];
+      I.push(big && big.dist <= 200 ? { k: "permits", st: "warn", txt: t("vd.pmBig", { what: pmCat(big), d: big.dist }), go: "permits" }
+        : { k: "permits", st: "good", txt: P.items.length ? t("vd.pmSome", { n: P.items.length }) : t("vd.pmNone"), go: "permits" });
+    } else I.push({ k: "permits", st: "na", txt: t("pm.error") });
+  }
+  const te = cat("terrain"); I.push({ k: "terrain", st: lv(s.terrain), txt: te.why, go: "relief" });
+  const L = LST[r.id];
+  I.push(!L || L.busy ? { k: "heat", st: "wait", txt: t("tp.loading") } : L.ok ? { k: "heat", st: L.pt - L.aoi > 4 ? "warn" : "good", txt: t("vd.heat", { v: degC(L.pt), d: sgnC(L.pt - L.aoi) }), go: "heat" }
+    : { k: "heat", st: lv(s.heat), txt: cat("heat").why, go: "heat" });
+  I.push({ k: "green", st: lv(s.green), txt: cat("green").why, go: "ndvi" });
+  const V = VIEW[r.id];
+  if (V && V.ok && V.main) I.push({ k: "view", st: V.main.block[2].top < 10 ? "warn" : "good", txt: t("vd.view", { p: V.main.top.name, h: fmt(V.main.block[2].top, 0) }), go: "view" });
+  return I;
+}
+function renderVerdict(r) {
+  const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
+  el.hidden = false; const I = verdictItems(r), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
+  const head = nb ? ["bad", t("vd.headBad", { n: nb })] : nw ? ["warn", t("vd.headWarn", { n: nw })] : ["good", t("vd.headOk")];
+  const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" };
+  $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
+    I.map(i => `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}${i.go ? ` <a href="#" data-goto="${i.go}">${esc(t("cat.layer"))}</a>` : ""}</small></div></li>`).join("") +
+    `</ul><p class="vd-foot">${esc(t("vd.foot"))}</p>`;
+  $("verdict-b").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); const g = a.dataset.goto;
+    if (g === "mpzp" || g === "permits") { const sec = $(g); if (g === "mpzp" && sec) return sec.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    setLayer(g); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
+}
 function view() { const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
 function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
 function draw() {
@@ -1058,10 +1160,10 @@ function draw() {
   const r = R[state.loc]; clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
-  else if (layer === "permits") loadPermits(r); else if (layer === "view") loadView(r);
+  else if (layer === "permits") loadPermits(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && !aerBest(r) && !(AER.id === r.id && AER.failed);
-  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy);
-  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait" }[layer] || "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
@@ -1085,7 +1187,7 @@ function draw() {
   if (hover) { ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.sx, 0); ctx.lineTo(hover.sx, size); ctx.moveTo(0, hover.sy); ctx.lineTo(size, hover.sy); ctx.stroke(); }
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
@@ -1265,7 +1367,7 @@ function renderReport(r) {
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
-  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderView(r);
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderView(r); renderVerdict(r);
   $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
@@ -1395,6 +1497,8 @@ async function ask(question) {
   if (askAbort) askAbort.abort(); askAbort = new AbortController();
   const facts = { location: locName(r.id), type: locKind(r.id), scores_0_100: r.scores, metrics: r.metrics, elevation_m: r.dem, flood_2024: r.event, land_cover_pct: r.landcover, greenery_lost_ha_by_year: r.sealed, years: `${r.first}-${r.last}` };
   const lsf = LST[r.id], clf = CLIM[r.id];
+  facts.checklist = verdictItems(r).filter(i => i.st !== "wait").map(i => ({ item: t("vd.k." + i.k), status: i.st, detail: i.txt }));
+  const slf = SLIDE[r.id]; if (slf && slf.ok) facts.landslides_sopo = { on_registered_landslide: slf.evPt, in_hazard_area: slf.hzPt, nearest_landslide_m: slf.evD, landslides_within_500m: slf.near };
   const vwf = VIEW[r.id];
   if (vwf && vwf.ok) facts.mountain_view = { eye_height_m: vwf.eye, visible_peaks: vwf.vis.slice(0, 12).map(v => ({ name: v.name, ele_m: v.ele, km: +(v.d / 1000).toFixed(1), azimuth_deg: Math.round(v.az / D2R) })),
     building_height_to_hide_main_peak_m: vwf.main ? vwf.main.block.map(b => ({ at_m: b.d, starts_hiding: +b.base.toFixed(1), hides_peak: +b.top.toFixed(1) })) : null, note: "terrain model only; existing buildings and trees near the address are not included" };
@@ -1536,6 +1640,8 @@ async function exportPdf() {
       const cnt = {}; pmx.items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
       para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
     const lsx = LST[r.id], clx = CLIM[r.id];
+    const vdx = verdictItems(r).filter(i => i.st !== "wait");
+    if (vdx.length) { y += 1; para(t("pdf.verdict"), M, W, 9, C.ink, "bold"); vdx.forEach(i => para(`${t("vd.s." + i.st)} · ${t("vd.k." + i.k)}: ${i.txt}`, M, W, 8, i.st === "bad" ? C.bad : i.st === "warn" ? C.warn : C.ink2)); y += 1; }
     const vwx = VIEW[r.id]; if (vwx && vwx.ok) para(vwx.main ? t("pdf.view", { p: vwx.main.top.name, e: fmt0(vwx.main.top.ele), d: fmt(vwx.main.top.d / 1000, 0), h: fmt(vwx.main.block[2].top, 0), eye: fmt(vwx.eye, 1) }) : t("pdf.viewNone"), M, W, 8.5, C.ink2);
     if (lsx && lsx.ok) para(t("pdf.lst", { v: degC(lsx.pt), a: degC(lsx.aoi), n: lsx.scenes.length }), M, W, 8.5, C.ink2);
     if (clx && clx.mean != null) para(t("pdf.clim", { v: degC(clx.mean), h: fmt(clx.hot), f: fmt(clx.frost), a: clx.y0, b: clx.y1 }), M, W, 8.5, C.ink2);
