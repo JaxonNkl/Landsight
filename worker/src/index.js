@@ -17,20 +17,45 @@ const TERYT = /^\d{6}_\d\.\d{4}(\.[\w/]+)*\.[\w/]+$/;
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
 
-async function geocode(q, lang) {
-  if (TERYT.test(q)) {
-    const r = await fetch(`https://uldk.gugik.gov.pl/?request=GetParcelById&id=${encodeURIComponent(q)}&result=geom_wkt,teryt&srid=4326`, { headers: { "user-agent": UA } });
-    const lines = (await r.text()).trim().split("\n");
-    if (lines[0].trim() !== "0" || lines.length < 2) return [];
-    const pts = [...lines[1].matchAll(/(-?\d+\.\d+) (-?\d+\.\d+)/g)].map(m => [+m[1], +m[2]]);
-    if (!pts.length) return [];
-    const lon = pts.reduce((s, p) => s + p[0], 0) / pts.length, lat = pts.reduce((s, p) => s + p[1], 0) / pts.length;
-    return [{ label: (lang === "en" ? "Plot " : "Działka ") + q, lat, lon, kind: "parcel" }];
+// działki z ULDK: pełny identyfikator (146516_8.1037.2/52) albo "obręb numer" (S-13 84/1, Śródmieście 40/1);
+// po przecinku można dopisać miejscowość, żeby zawęzić wyniki ("Śródmieście 40/1, Lublin")
+const PARCEL_NR = /^(.+?)\s+(\d+[a-zA-Z]?(?:\/\d+[a-zA-Z]?)*)$/;
+async function uldkParcels(q, lang, filter) {
+  const r = await fetch(`https://uldk.gugik.gov.pl/?request=GetParcelByIdOrNr&id=${encodeURIComponent(q)}&result=geom_wkt,id,region,commune,county&srid=4326`, { headers: { "user-agent": UA } });
+  const lines = (await r.text()).trim().split("\n");
+  if (!/^\d+/.test(lines[0]) || lines[0].trim() === "0" && lines.length < 2 || lines[0].startsWith("-1")) return [];
+  const norm = s => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l");
+  const out = [];
+  for (const line of lines.slice(1, 40)) {
+    const [wkt, id, region, commune, county] = line.split("|");
+    if (filter && !norm([commune, county, region].join(" ")).includes(norm(filter))) continue;
+    const pts = [...(wkt || "").matchAll(/(-?\d+\.\d+) (-?\d+\.\d+)/g)].map(m => [+m[1], +m[2]]);
+    if (!pts.length) continue;
+    const lon = pts.reduce((s2, p2) => s2 + p2[0], 0) / pts.length, lat = pts.reduce((s2, p2) => s2 + p2[1], 0) / pts.length;
+    const nr = (id || "").split(".").pop();
+    const place = [region && (lang === "en" ? "precinct " : "obręb ") + region, commune, county].filter(Boolean).join(", ");
+    out.push({ label: `${lang === "en" ? "Plot" : "Działka"} ${nr}, ${place}`, lat, lon, kind: "parcel", id });
+    if (out.length >= 8) break;
   }
-  const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=pl&limit=6&q=${encodeURIComponent(q)}`;
-  const r = await fetch(u, { headers: { "user-agent": UA, "accept-language": lang } });
+  return out;
+}
+
+async function nominatim(q, lang) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=pl&limit=6&q=${encodeURIComponent(q)}`, { headers: { "user-agent": UA, "accept-language": lang } });
   if (!r.ok) throw new Error("nominatim " + r.status);
   return (await r.json()).map(x => ({ label: x.display_name, lat: +x.lat, lon: +x.lon, kind: x.type || "" }));
+}
+
+async function geocode(q, lang) {
+  if (TERYT.test(q)) return uldkParcels(q, lang);
+  const [main, filter] = q.split(",").map(s => s.trim());
+  const m = (main || "").match(PARCEL_NR);
+  // "coś + numer" może być adresem ("Długa 5") albo działką ("S-13 84/1"): pytamy oba źródła, działki na początku
+  const [parcels, places] = await Promise.all([
+    m ? uldkParcels(main, lang, filter).catch(() => []) : Promise.resolve([]),
+    nominatim(q, lang).catch(e => (m ? [] : Promise.reject(e))),
+  ]);
+  return parcels.concat(places);
 }
 
 async function handleApi(req, url, ctx, env) {

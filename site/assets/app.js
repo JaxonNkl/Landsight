@@ -264,12 +264,13 @@ const layerDef = id => id === "isok" ? ISOK_LAYER : id === "event" ? EVENT_LAYER
 // ---------- demo ----------
 let mapReady = false, cv, ctx, dpr = 1, size = 600, comp = {}, playing = null, hover = null;
 function renderChips() {
+  if (!$("loc-chips")) return;
   $("loc-chips").innerHTML = LOCS.map(id => `<button class="chip" data-loc="${id}" aria-pressed="${state.loc === id}"><span class="dot" style="background:${gradeColor(R[id].scores.total)}"></span>${esc(locName(id))}</button>`).join("");
 }
 function initDemo() {
   mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
   renderChips();
-  $("loc-chips").addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
+  $("loc-chips")?.addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
   bindSearch($("q"), $("sugg")); bindMap(); bindAsk(); bindDynamic();
   new ResizeObserver(resizeMap).observe($("stage"));
   const h = location.hash.slice(1);
@@ -692,7 +693,7 @@ function bindSearch(q, sg) {
     const hits = LOCS.filter(id => !v || norm(locName(id) + " " + R[id].name + " " + R[id].addr).includes(v));
     let h = hits.map((id, i) => `<button type="button" data-loc="${id}" class="${i === hl ? "hl" : ""}">${pin}<span>${esc(locName(id))}<small>${esc(R[id].addr)}</small></span></button>`).join("");
     if (API) {
-      h = (hits.length ? `<div class="sg-h">${esc(t("dyn.demo"))}</div>` + h : "");
+      h = "";                            // w wersji z API nie pokazujemy przykładów, tylko Twoje raporty i wyniki wyszukiwania
       const mine = recent.get().filter(x => x.id !== state.loc && /^r-\d+-\d+$/.test(x.id) && (!v || norm(x.name).includes(v))).slice(0, 5);
       if (mine.length) h = `<div class="sg-h">${esc(t("dyn.recent"))}</div>` + mine.map(x => `<button type="button" data-loc="${esc(x.id)}">${pin}<span>${esc(shortLabel(x.name))}<small>${esc(t("dyn.kind"))} · ${x.total}/100</small></span></button>`).join("") + h;
       if (v.length >= 3) {
