@@ -30,7 +30,9 @@ way["power"~"^(line|minor_line|cable)$"](around:700,${A});out tags geom;
  nwr["leisure"~"^(park|playground)$"](around:1000,${A}););out tags center 600;
 is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
 (rel["boundary"~"^(protected_area|national_park)$"](around:2000,${A});way["boundary"~"^(protected_area|national_park)$"](around:2000,${A});
- rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;`; };
+ rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;
+(way["highway"~"^(motorway|trunk|primary|secondary)$"](around:500,${A});way["railway"~"^(rail|tram)$"][!"service"](around:500,${A}););out tags geom;
+way["aeroway"="runway"](around:5000,${A});out tags geom;`; };
 const SHARE_MAX = 12e6;   // udostępniony raport (gzip) najwyżej 12 MB; limit wartości KV to 25 MiB
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
@@ -282,7 +284,7 @@ async function handleApi(req, url, ctx, env) {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon"));
     if (!(lat >= 48.9 && lat <= 55 && lon >= 14 && lon <= 24.3)) return json({ error: "bad_request" }, 400);
     const la = lat.toFixed(4), lo = lon.toFixed(4);
-    const key = new Request(`${url.origin}/api/osm?v=1&lat=${la}&lon=${lo}`);
+    const key = new Request(`${url.origin}/api/osm?v=2&lat=${la}&lon=${lo}`);
     const hit = await caches.default.match(key);
     if (hit) return hit;
     const q = osmQuery(lat, lon);

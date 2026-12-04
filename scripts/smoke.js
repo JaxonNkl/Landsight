@@ -31,6 +31,7 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
       r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ t: "2026-12-01T00:00:00Z", osm3s: { timestamp_osm_base: "2026-12-01T00:00:00Z" }, elements: [
         { type: "way", id: 1, tags: { power: "line", voltage: "110000" }, geometry: [{ lat: la - 0.004, lon: lo + dx }, { lat: la + 0.004, lon: lo + dx }] },
         { type: "node", id: 2, lat: la + 0.002, lon: lo, tags: { shop: "supermarket", name: "Sklep" } },
+        { type: "way", id: 9, tags: { highway: "primary", ref: "7" }, geometry: [{ lat: la + 0.0005, lon: lo - 0.01 }, { lat: la + 0.0005, lon: lo + 0.01 }] },
         { type: "node", id: 3, lat: la - 0.001, lon: lo, tags: { highway: "bus_stop", name: "Przystanek" } },
         { type: "area", id: 4, tags: { boundary: "protected_area", name: "Dolina Testowa", protection_title: "Obszar Natura 2000" } }] }) }); });
     await p.route(/basemaps\.cartocdn\.com|\/api\/(tiles|ortho|kiut)|mapy\.geoportal\.gov\.pl|integracja\.gugik\.gov\.pl/, r => r.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: PNG1 }));
