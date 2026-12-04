@@ -273,6 +273,7 @@ const LAYERS = [
   { id: "media", sw: "linear-gradient(90deg,#2F6BFF 0 33%,#E63946 33% 66%,#F2B705 66%)" },
   { id: "osm", sw: "linear-gradient(135deg,#FF4D3D 0 30%,#3B4252 30% 45%,#FFA62B 45% 60%,#3B4252 60%)", more: true },
   { id: "view", sw: "conic-gradient(from 150deg at 50% 100%,#58A6FF 0 60deg,#3B4252 60deg)" },
+  { id: "sun", sw: "linear-gradient(135deg,#FFC94D 0 50%,#1F2A48 50%)" },
   { id: "permits", sw: "radial-gradient(circle at 35% 40%,#2F9E6E 0 22%,transparent 24%),radial-gradient(circle at 70% 65%,#E8590C 0 22%,transparent 24%),#3B4252" },
 ];
 const EVENT_LAYER = { id: "event", event: true };
@@ -335,11 +336,11 @@ async function selectLoc(id, force) {
 }
 // warstwy: kilka głównych jako zakładki, reszta w menu „Więcej warstw” pogrupowana tematycznie
 const LY_MAIN = ["aerial", "rgb", "event", "isok", "mpzp"];
-const LY_GROUPS = [["risk", ["flood", "water", "slide", "heat"]], ["near", ["permits", "media", "osm", "view", "change"]], ["land", ["relief", "landcover", "ndvi"]]];
+const LY_GROUPS = [["risk", ["flood", "water", "slide", "heat"]], ["near", ["permits", "media", "osm", "view", "sun", "change"]], ["land", ["relief", "landcover", "ndvi"]]];
 const EVENT_SW = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>';
 const lySw = l => l.event ? EVENT_SW : `<span class="sw" style="background:${l.sw}"></span>`;
 function renderLayers(r) {
-  const L = LAYERS.filter(l => API || (l.id !== "media" && l.id !== "osm")); if (r.event) L.splice(1, 0, EVENT_LAYER);
+  const L = LAYERS.filter(l => API || (l.id !== "media" && l.id !== "osm" && l.id !== "sun")); if (r.event) L.splice(1, 0, EVENT_LAYER);
   if (r.isok) L.splice(r.event ? 2 : 1, 0, ISOK_LAYER);
   const has = id => L.some(l => l.id === id), main = LY_MAIN.filter(has).map(layerDef);
   const groups = LY_GROUPS.map(([g, ids]) => [g, ids.filter(has).map(layerDef)]).filter(([, a]) => a.length);
@@ -359,13 +360,16 @@ function syncLayerMenu() {
 }
 function setLayer(id) {
   if (id === "media" && state.layer !== "media" && R[state.loc] && state.zoom < 8) { const r0 = R[state.loc]; zoomTo(r0.pin[0] * r0.px, r0.pin[1] * r0.px, 10, true); }   // okno sieci ma tylko 200 m
+  if (id === "sun" && state.layer !== "sun" && R[state.loc] && state.zoom < 4) { const r0 = R[state.loc]; zoomTo(r0.pin[0] * r0.px, r0.pin[1] * r0.px, 6, true); }   // cienie liczymy w oknie 400 × 400 m
   if (!GLON() && id !== "media" && state.zoom > 6) state.zoom = 6;   // większe przybliżenie tylko dla okna sieci
   state.layer = id;
   document.querySelectorAll("#layers [data-layer]").forEach(b => { b.setAttribute("aria-pressed", b.dataset.layer === id); if (b.classList.contains("lyr-i")) b.setAttribute("aria-checked", b.dataset.layer === id); });
   syncLayerMenu();
   const r0 = R[state.loc];
   if (id !== "aerial" && r0 && AERT[r0.id] && AERT[r0.id].i !== AERT[r0.id].list.length - 1) { AERT[r0.id].i = AERT[r0.id].list.length - 1; glAerYear(r0); }   // inne warstwy leżą na bieżącym zdjęciu
-  const timed = !!layerDef(id).time || !!aerT(r0), cmpOK = !!layerDef(id).time || id === "event" || !!aerT(r0);
+  if (id === "sun" && r0) loadSun(r0);
+  $("sun-dw").hidden = id !== "sun";
+  const timed = !!layerDef(id).time || !!aerT(r0) || !!shT(r0), cmpOK = !!layerDef(id).time || id === "event" || !!aerT(r0);
   syncSlider();
   $("play").disabled = !timed; $("year").disabled = !timed; $("play").style.opacity = timed ? 1 : .35; $("year").parentElement.style.opacity = timed ? 1 : .35;
   $("cmp").disabled = !cmpOK; $("cmp").parentElement.style.opacity = cmpOK ? 1 : .35;
@@ -380,6 +384,8 @@ function renderLegend(id) {
   if (id === "isok") h = `<span class="cls"><i style="background:#9ED8F5"></i>${esc(t("lg.isokHaz"))}</span><span class="cls"><i style="background:#1F4FD1"></i>${esc(t("lg.isokHist"))}${r.isok && histDate(r.isok) ? " (" + esc(histDate(r.isok)) + ")" : ""}</span><span class="cls"><i style="background:#FFD60A"></i>${esc(t("lg.parcel"))}</span>`;
   else if (id === "rgb") h = `<span class="mono">${esc(t("lg.scene", { s: r.years[state.yi].scene }))}</span>`;
   else if (id === "aerial") h = `<span>${esc(t("lg.aerial"))}</span>`;
+  else if (id === "sun") { const st = SUNS[r.id], S = shT(r), e = S && S.list[S.i];
+    h = cls("rgba(12,18,44,.75)", t("lg.shade")) + cls("#FFC94D", t("lg.sunDir")) + (e ? `<span>${esc(t(shLit(st, e) ? "lg.pinSun" : "lg.pinShade"))}</span>` : ""); }
   else if (id === "ndvi") h = `<span>${fmt(0)}</span><span class="ramp" style="background:${g("ndvi", 128, 255)}"></span><span>${fmt(0.9)} NDVI</span>`;
   else if (id === "change") h = cls("#FF4D3D", t("lg.loss")) + cls("#3FD6C2", t("lg.gain")) + `<span class="mono">${r.first} → ${r.last}</span>`;
   else if (id === "landcover") h = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi).map(v => cls(WCC[v.code], wcName(v.code))).join("");
@@ -553,6 +559,9 @@ function paintLayer(g, k, r, layer, yi, ox, oy, s) {
   if (layer === "view") {                          // widok na góry: klin kierunku i wysokości zasłaniające na zdjęciu lotniczym
     aerBase(g, k, r, ox, oy, s, W);
     dim(g, [0.25, 0.6], ox, oy, W); drawView(g, r, ox, oy, s); return;
+  }
+  if (layer === "sun") {                           // cienie budynków i drzew w wybranej chwili (NMPT) na przygaszonym zdjęciu lotniczym
+    aerBase(g, k, r, ox, oy, s, W); dim(g, [0.6, 0.85], ox, oy, W); drawShade(g, k, r, ox, oy, s); return;
   }
   if (layer === "osm") {                           // linie energetyczne i usługi z OpenStreetMap na przygaszonym zdjęciu lotniczym
     aerBase(g, k, r, ox, oy, s, W); dim(g, [0.3, 0.7], ox, oy, W); drawOsm(g, r, ox, oy, s); return;
@@ -1219,7 +1228,7 @@ async function loadSun(r) {
     sunCompute(r, st); st.ok = true;
   } catch (e) { st.failed = true; console.warn(e); }
   st.busy = false;
-  if (state.loc === r.id) { renderSun(r); renderVerdict(r); }
+  if (state.loc === r.id) { renderSun(r); renderVerdict(r); if (state.layer === "sun") setLayer("sun"); }
 }
 function sunHorizon(r, st, eye) {                // wysokość horyzontu (°) w przedziałach co 0,5° azymutu (od północy geograficznej)
   const N = 360 * SUN_BIN, hor = new Float32Array(N).fill(-90), src = new Uint8Array(N), G = st.g;
@@ -1323,9 +1332,64 @@ function renderSun(r) {
   h += `<div class="sun-grid"><div>${leg}${sunChart(st)}</div><div>${sunMonths(st)}</div></div>`;
   const B = q.block; if (B.ang > 2) h += `<p class="tp-note">${esc(t("sun.block", { dir: vwAzName(B.az * D2R), a: fmt(B.ang, 0), src: t("sun.src." + B.src) }))}</p>`;
   if (st.onObj) h += `<p class="tp-note">${esc(t("sun.onObj"))}</p>`;
+  h += `<p><button type="button" class="retry" data-sunmap="1">${esc(t("sun.onMap"))}</button></p>`;
   h += `<p class="tp-note">${esc(t("sun.note"))}</p><div class="mp-foot"><span>${esc(t("sun.srcLine"))}</span></div>`;
   b.innerHTML = h;
-  b.querySelectorAll("[data-seye]").forEach(x => x.onclick = () => { SUN.eye = +x.dataset.seye; sunCompute(r, st); renderSun(r); renderVerdict(r); });
+  b.querySelectorAll("[data-seye]").forEach(x => x.onclick = () => { SUN.eye = +x.dataset.seye; sunCompute(r, st); renderSun(r); renderVerdict(r); if (state.layer === "sun") draw(); });
+  b.querySelector("[data-sunmap]").onclick = () => { setLayer("sun"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+// ---------- cienie na mapie: animacja słońca w wybranym dniu (NMPT GUGiK 400 × 400 m co 2 m, krok 15 min, czas polski) ----------
+const SHD = { d: "", key: "", list: [], i: 0, fr: new Map() }, SHD_STEP = 15;
+const shDate = () => SHD.d || new Date(Date.now() + sunOff(Date.now()) * 6e4).toISOString().slice(0, 10);
+const shHm = lm => `${String(lm / 60 | 0).padStart(2, "0")}:${String(lm % 60).padStart(2, "0")}`;
+function shList(r, st) {                         // chwile ze Słońcem nad horyzontem w wybranym dniu
+  const k = r.id + "|" + shDate(); if (SHD.key === k) return SHD.list;
+  const [y, m, d] = shDate().split("-").map(Number), t0 = Date.UTC(y, m - 1, d), off = sunOff(t0 + 12 * 36e5), L = [];
+  for (let lm = 0; lm < 1440; lm += SHD_STEP) { const ms = t0 + (lm - off) * 6e4, [alt, az] = sunPos(ms, st.lat, st.lon); if (alt > 0.5) L.push({ lm, ms, alt, az }); }
+  SHD.key = k; SHD.list = L; SHD.fr.clear();
+  // na start: bieżąca chwila (dziś za dnia), w pozostałe dni najwyższe Słońce
+  const now = Date.now(); let i = L.length && now >= L[0].ms && now <= L[L.length - 1].ms + SHD_STEP * 6e4 ? L.findIndex(e => e.ms + SHD_STEP * 3e4 >= now) : -1;
+  if (i < 0) { i = 0; L.forEach((e, j) => { if (e.alt > L[i].alt) i = j; }); }
+  SHD.i = i; return L;
+}
+const shT = r => (r && state.layer === "sun" && SUNS[r.id] && SUNS[r.id].ok && shList(r, SUNS[r.id]).length > 1 ? SHD : null);
+function shFrame(st, e) {                        // maska cienia: z każdej komórki idziemy w stronę Słońca; cień, gdy coś wystaje ponad promień
+  let c = SHD.fr.get(e.ms); if (c) return c;
+  const G = st.g, w = G.w, h = G.h, z = G.z, g = e.az * D2R + st.conv, sx = Math.sin(g), sy = -Math.cos(g), m = Math.max(Math.abs(sx), Math.abs(sy));
+  const dx = sx / m, dy = sy / m, rise = G.cs / m * Math.tan(e.alt * D2R);
+  if (st.zmax === undefined) { st.zmax = -Infinity; for (const v of z) if (v > st.zmax) st.zmax = v; }
+  c = document.createElement("canvas"); c.width = w; c.height = h;
+  const cx = c.getContext("2d"), im = cx.createImageData(w, h), D = im.data, zmax = st.zmax;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const q = j * w + i, z0 = z[q]; if (z0 !== z0) continue;
+    for (let k = 1; ; k++) {
+      const hh = z0 + k * rise; if (hh > zmax) break;
+      const x = Math.round(i + k * dx), y = Math.round(j + k * dy); if (x < 0 || y < 0 || x >= w || y >= h) break;
+      if (z[y * w + x] > hh + 0.4) { const o = q * 4; D[o] = 12; D[o + 1] = 18; D[o + 2] = 44; D[o + 3] = 165; break; }
+    }
+  }
+  cx.putImageData(im, 0, 0); SHD.fr.set(e.ms, c);
+  if (SHD.fr.size > 120) SHD.fr.delete(SHD.fr.keys().next().value);
+  return c;
+}
+function shGeom(r, st) {                         // narożniki okna NMPT (EPSG:2180) w pikselach siatki raportu
+  if (st.c) return st.c; const G = st.g, f = proj4(def2180(), utmCrs(r)), [bx0, , , by1] = r.bounds;
+  return st.c = [[G.x0, G.y1], [G.x0 + G.w * G.cs, G.y1], [G.x0, G.y1 - G.h * G.cs]].map(p => { const [X, Y] = f.forward(p); return [(X - bx0) / 10, (by1 - Y) / 10]; });
+}
+const shLit = (st, e) => e.alt > st.hor[Math.floor(e.az * SUN_BIN) % st.hor.length];
+function drawShade(g, k, r, ox, oy, s) {
+  const st = SUNS[r.id], S = shT(r); if (!S) return;
+  const e = S.list[S.i], c = shGeom(r, st); drawAffine(g, k, shFrame(st, e), c, ox, oy, s);
+  const [p0, p1, p2] = c.map(([x, y]) => [ox + x * s, oy + y * s]), p3 = [p1[0] + p2[0] - p0[0], p1[1] + p2[1] - p0[1]];
+  g.save(); g.setLineDash([6, 5]); g.lineWidth = 1.5; g.strokeStyle = "rgba(255,255,255,.7)";
+  g.beginPath(); g.moveTo(...p0); g.lineTo(...p1); g.lineTo(...p3); g.lineTo(...p2); g.closePath(); g.stroke(); g.setLineDash([]);
+  // kierunek Słońca od pinezki (azymut siatki UTM = azymut geograficzny + zbieżność)
+  const n = r.px, px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, a = e.az * D2R + st.uconv, L = Math.max(46, Math.min(120, 14 * s));
+  const qx = px + Math.sin(a) * L, qy = py - Math.cos(a) * L;
+  g.strokeStyle = "rgba(255,201,77,.9)"; g.lineWidth = 2; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(px, py); g.lineTo(qx, qy); g.stroke(); g.setLineDash([]);
+  g.fillStyle = "#FFC94D"; g.strokeStyle = "#FFC94D"; g.lineWidth = 2;
+  for (let j = 0; j < 8; j++) { const b = j * Math.PI / 4; g.beginPath(); g.moveTo(qx + Math.cos(b) * 12, qy + Math.sin(b) * 12); g.lineTo(qx + Math.cos(b) * 16, qy + Math.sin(b) * 16); g.stroke(); }
+  g.beginPath(); g.arc(qx, qy, 8.5, 0, Math.PI * 2); g.fill(); g.restore();
 }
 // ---------- okolica z OpenStreetMap (Overpass przez Workera /api/osm): linie energetyczne, obszary chronione, usługi ----------
 const OSM = {};
@@ -1667,10 +1731,10 @@ function draw() {
   const r = R[state.loc], gl = GLON(); if (!gl) clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1.001); $("stage").classList.toggle("gl", gl); $("stage").classList.toggle("cmp", !!state.cmp);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
-  else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r); else if (layer === "osm") loadOsm(r);
+  else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r); else if (layer === "osm") loadOsm(r); else if (layer === "sun") loadSun(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && (gl ? (!GL.ok[r.id] || GL.aerBusy) && !glBad(r) : !aerBest(r) && !(AER.id === r.id && AER.failed));
-  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy) || (layer === "osm" && OSM[r.id] && OSM[r.id].busy);
-  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait", osm: "osm.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy) || (layer === "sun" && SUNS[r.id] && SUNS[r.id].busy) || (layer === "osm" && OSM[r.id] && OSM[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait", osm: "osm.wait", sun: "sun.loading" }[layer] || "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; GL.opaque = false; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
@@ -1703,14 +1767,14 @@ function draw() {
   if (gl) glApply();   // nazwy ulic: nad zdjęciem z MapLibre ostre na każdym przybliżeniu, nad obrazem z Sentinel-2 rysowane na nakładce
   if (!gl || GL.opaque) drawLabels(ox, oy, s);
   const L = layerDef(layer);
-  const AT = aerT(r);
-  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : AT ? t("lg.aerYear", { y: AT.list[AT.i].y }) : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
+  const AT = aerT(r), HT = shT(r), he = HT && HT.list[HT.i];
+  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : AT ? t("lg.aerYear", { y: AT.list[AT.i].y }) : he ? t("lg.sunAt", { d: dateFmt(shDate()), t: shHm(he.lm), a: fmt(he.alt, 0) }) : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "sun" ? "NMPT LiDAR GUGiK" : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   const ti = sliderI(); document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === ti));
   document.querySelectorAll("#strip [data-yi]").forEach(b => { const on = +b.dataset.yi === ti; if (b.getAttribute("aria-pressed") !== String(on)) { b.setAttribute("aria-pressed", on); const st = $("strip"); if (on && !st.hidden) st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: "smooth" }); } });
-  if (layer === "rgb") renderLegend("rgb");
+  if (layer === "rgb" || layer === "sun") renderLegend(layer);
 }
 function toData(e) { const b = cv.getBoundingClientRect(), sx = e.clientX - b.left, sy = e.clientY - b.top, { s, ox, oy, n } = view(); return { sx, sy, x: (sx - ox) / s, y: (sy - oy) / s, n }; }
 
@@ -1863,19 +1927,21 @@ async function loadAerTime(r) {
 const aerT = r => (GLON() && r && state.layer === "aerial" && AERT[r.id] && AERT[r.id].list.length > 1 ? AERT[r.id] : null);
 // suwak lat: lata zdjęć lotniczych albo lata scen Sentinel-2
 function syncSlider() {
-  const r = R[state.loc], S = aerT(r), yi = $("year");
-  const ys = S ? S.list.map(e => e.y) : r.years.map(e => e.year);
-  yi.max = ys.length - 1; yi.value = S ? S.i : state.yi;
-  const key = ys.join(), st = $("strip");
+  const r = R[state.loc], S = aerT(r), H = !S && shT(r), yi = $("year");
+  const ys = S ? S.list.map(e => e.y) : H ? H.list.map(e => e.lm) : r.years.map(e => e.year);
+  yi.max = ys.length - 1; yi.value = S ? S.i : H ? H.i : state.yi;
+  if (H) $("sun-d").value = shDate();
+  const key = (H ? "h" : "") + ys.join(), st = $("strip");
   st.hidden = !S; $("ticks").hidden = !!S;
   if (S && st.dataset.k !== key) { st.dataset.k = key;
     st.innerHTML = S.list.map((e, i) => `<button type="button" data-yi="${i}" aria-pressed="${i === S.i}"><img src="${e.th}" alt="" width="64" height="64"><span>${e.y}</span></button>`).join(""); }
-  if ($("ticks").dataset.k !== key) { $("ticks").dataset.k = key; $("ticks").innerHTML = ys.map((y, i) => `<span data-i="${i}">’${String(y).slice(2)}</span>`).join(""); }
+  if ($("ticks").dataset.k !== key) { $("ticks").dataset.k = key; $("ticks").innerHTML = ys.map((y, i) => `<span data-i="${i}">${H ? (y % 180 ? "" : y / 60) : "’" + String(y).slice(2)}</span>`).join(""); }
 }
-const sliderI = () => { const S = aerT(R[state.loc]); return S ? S.i : state.yi; };
+const sliderI = () => { const r = R[state.loc], S = aerT(r) || shT(r); return S ? S.i : state.yi; };
 function setYi(v) {
   const r = R[state.loc], S = aerT(r); $("year").value = v;
-  if (S) { S.i = v; glAerYear(r); } else state.yi = v;
+  const H = !S && shT(r);
+  if (S) { S.i = v; glAerYear(r); } else if (H) H.i = v; else state.yi = v;
   draw();
 }
 // nowe źródła zamiast setTiles: MapLibre trzymałby kafle poprzedniego rocznika i na brzegach mieszał lata
@@ -2090,6 +2156,7 @@ function bindMap() {
   cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
   // uchwyt linii podziału w trybie MapLibre: mapę dalej można przesuwać, a linię przeciąga się tylko za uchwyt
   $("strip").addEventListener("click", e => { const b = e.target.closest("[data-yi]"); if (b) { stopPlay(); setYi(+b.dataset.yi); } });
+  $("sun-d").addEventListener("change", e => { SHD.d = e.target.value || ""; stopPlay(); syncSlider(); draw(); });
   $("cmp-l").addEventListener("change", e => { const S = aerT(R[state.loc]); if (S) { S.l = +e.target.value; draw(); } });
   const sh = $("split-h"); let shd = false;
   const shAt = e => { const b = $("stage").getBoundingClientRect(); state.split = Math.max(0.02, Math.min(0.98, (e.clientX - b.left) / b.width)); draw(); };
@@ -2103,7 +2170,7 @@ function bindMap() {
 const PLAY = '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg>', PAUSE = '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2" y="1.5" width="3" height="9" fill="currentColor"/><rect x="7" y="1.5" width="3" height="9" fill="currentColor"/></svg>';
 function startPlay() { if ($("year").disabled) return; const n = +$("year").max, aer = !!aerT(R[state.loc]); if (sliderI() >= n) setYi(0);
   $("play").innerHTML = PAUSE; $("play").setAttribute("aria-label", t("demo.pause"));
-  playing = setInterval(() => { if (GL && GL.aerBusy) return; const v = sliderI(); if (v >= n) return stopPlay(); setYi(v + 1); }, aer ? 1500 : 900); }   // zdjęcia lotnicze potrzebują chwili na kafelki
+  playing = setInterval(() => { if (GL && GL.aerBusy) return; const v = sliderI(); if (v >= n) return stopPlay(); setYi(v + 1); }, aer ? 1500 : shT(R[state.loc]) ? 280 : 900); }   // zdjęcia lotnicze potrzebują chwili na kafelki
 function stopPlay() { if (playing) clearInterval(playing); playing = null; $("play").innerHTML = PLAY; $("play").setAttribute("aria-label", t("demo.play")); }
 function updateReadout(d) {
   const r = R[state.loc], n = r.px; if (!r) return;
