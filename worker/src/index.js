@@ -214,13 +214,21 @@ async function handleApi(req, url, ctx, env) {
     if (bbox.length !== 4 || bbox.some(v => !Number.isFinite(v)) || ![256, 512, 1024, 2048, 4096].includes(px) || bbox[2] - bbox[0] > 20000 || bbox[3] - bbox[1] > 20000) return json({ error: "bad_request" }, 400);
     const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
       `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
-    const key = new Request(`${url.origin}/api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}`);
+    const key = new Request(`${url.origin}/api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}&v=2`);
     const hit = await caches.default.match(key);
     if (hit) return hit;
-    const r = await fetch(u, { headers: { "user-agent": UA } });
-    if (!r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) return json({ error: "ortho_unavailable" }, 502);
-    const res = new Response(r.body, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=2592000" } });
-    ctx.waitUntil(caches.default.put(key, res.clone()));
+    // GUGiK co kilka zapytań oddaje jednolity biały/czarny obraz (~0,03 B/px zamiast ~0,17): ponawiamy, a pustego nie zapisujemy
+    let buf = null;
+    for (let i = 0; i < 4; i++) {
+      const r = await fetch(u, { headers: { "user-agent": UA } }).catch(() => null);
+      if (!r || !r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) continue;
+      buf = await r.arrayBuffer();
+      if (buf.byteLength > px * px * 0.06) break;
+    }
+    if (!buf) return json({ error: "ortho_unavailable" }, 502);
+    const ok = buf.byteLength > px * px * 0.06;
+    const res = new Response(buf, { headers: { "content-type": "image/jpeg", "cache-control": ok ? "public, max-age=2592000" : "no-store" } });
+    if (ok) ctx.waitUntil(caches.default.put(key, res.clone()));
     return res;
   }
 

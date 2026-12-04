@@ -1681,7 +1681,7 @@ function aerialGeom(r) {
   return { bbox: [x0, y0, x1, y1], c };
 }
 function aerialUrl(bbox, px) {
-  if (API) return `api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}`;   // przez Workera: cache na brzegu Cloudflare
+  if (API) return `api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}&v=2`;   // przez Workera: cache na brzegu Cloudflare
   return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
     `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
 }
@@ -1728,7 +1728,7 @@ const glBad = r => (GL.err[r.id] || 0) >= 6 && !GL.ok[r.id];       // kafelki or
 const glRoot = () => location.href.replace(/[?#].*$/, "").replace(/[^/]*$/, "");   // adres bezwzględny (kafelki pobiera MapLibre), bez kodowania {…}
 function glOrtoUrl() {
   const px = (window.devicePixelRatio || 1) > 1.3 ? 512 : 256;
-  if (API) return glRoot() + `api/ortho?bbox={bbox-epsg-3857}&px=${px}`;
+  if (API) return glRoot() + `api/ortho?bbox={bbox-epsg-3857}&px=${px}&v=2`;
   return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
     `&BBOX={bbox-epsg-3857}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
 }
