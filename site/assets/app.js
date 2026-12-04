@@ -307,15 +307,17 @@ async function selectLoc(id, force) {
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
+  // najpierw pierwszy i ostatni rok (mapa, porównanie, PDF), pozostałe lata dla suwaka czasu w tle
+  const yrs = y => Promise.all(y.flatMap(o => [gl(`ndvi_${o.year}.png`), il(`rgb_${o.year}.jpg`)]));
   const [g] = await Promise.all([
     Promise.all(grays.map(n => gl(n + ".png"))),
-    Promise.all(r.years.map(y => gl(`ndvi_${y.year}.png`))),
-    Promise.all(r.years.map(y => il(`rgb_${y.year}.jpg`))),
+    yrs([r.years[0], r.years[r.years.length - 1]]),
     r.event ? il("rgb_event.jpg") : null,
     r.event && r.layers && r.layers["rgb_event_pre.jpg"] ? il("rgb_event_pre.jpg") : null,
   ]);
   if (state.loc !== id) return;
   grays.forEach((n, i) => comp[n] = g[i]);
+  yrs(r.years.slice(1, -1)).then(() => { if (state.loc === id) { draw(); updateReadout(hover); } }, () => {});
   comp.hill = hillshade(comp.dem, r);
   if (isDyn(id) && !(r.isok && r.parcel !== undefined)) ensureGov(r).then(async ok => {
     if (!ok || state.loc !== id) return;
@@ -1286,6 +1288,7 @@ function view() {
   if (GLON()) { const n = R[state.loc].px, a = GL.map.project(GL.ll0), b = GL.map.project(GL.ll1); return { s: Math.hypot(b.x - a.x, b.y - a.y) / n, ox: a.x, oy: a.y, n }; }
   const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
 function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
+const yearOK = (r, yi) => !!(IMGS[`${r.id}/rgb_${r.years[yi].year}.jpg`] && ARRV[`${r.id}/ndvi_${r.years[yi].year}.png`]);
 function draw() {
   if (!ctx || comp.id !== state.loc || !comp.dem) return;
   const r = R[state.loc], gl = GLON(); if (!gl) clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
@@ -1298,13 +1301,14 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; GL.opaque = false; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
+  const yi = yearOK(r, state.yi) ? state.yi : r.years.length - 1;   // rok jeszcze się wczytuje: na chwilę ostatni
   if (state.cmp && (layer === "rgb" || layer === "ndvi" || layer === "event")) {
     paintLayer(ctx, dpr, r, layer === "event" ? "event-pre" : layer, 0, ox, oy, s);
-    const sx = size * state.split; ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, size - sx, size); ctx.clip(); paintLayer(ctx, dpr, r, layer, state.yi, ox, oy, s); ctx.restore();
+    const sx = size * state.split; ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, size - sx, size); ctx.clip(); paintLayer(ctx, dpr, r, layer, yi, ox, oy, s); ctx.restore();
     ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, size); ctx.beginPath(); ctx.arc(sx, size / 2, 14, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
     left = layer === "event" ? evPre(r) : String(r.years[0].year); right = layer === "event" ? dateFmt(r.event.date) : String(r.years[state.yi].year);
-  } else paintLayer(ctx, dpr, r, layer, state.yi, ox, oy, s);
+  } else paintLayer(ctx, dpr, r, layer, yi, ox, oy, s);
   drawParcel(r, ox, oy, s);
   const px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, rad = 50 * s;
   ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
