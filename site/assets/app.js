@@ -357,8 +357,13 @@ function syncLayerMenu() {
   const inMenu = !LY_MAIN.includes(state.layer) && document.querySelector(`#layers .lyr-pop [data-layer="${state.layer}"]`), l = inMenu && layerDef(state.layer);
   mb.innerHTML = (l ? `${lySw(l)}${esc(t("ly." + l.id))}` : esc(t("ly.menu"))) + '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>';
   mb.setAttribute("aria-pressed", !!l); mb.setAttribute("aria-expanded", !!state.moreLayers);
-  const pop = document.querySelector("#layers .lyr-pop"); if (pop) pop.hidden = !state.moreLayers;
+  const pop = document.querySelector("#layers .lyr-pop"); if (pop) { pop.hidden = !state.moreLayers; if (!pop.hidden) placeLayerMenu(pop); }
 }
+function placeLayerMenu(pop) {                   // menu od lewej krawędzi przycisku, dosunięte tak, by całe mieściło się w oknie (16 px marginesu)
+  pop.style.left = "0px"; const d = pop.parentElement.getBoundingClientRect(), w = pop.offsetWidth, vw = document.documentElement.clientWidth;
+  const x = Math.max(16, Math.min(d.left, vw - 16 - w)); pop.style.left = Math.round(x - d.left) + "px";
+}
+addEventListener("resize", () => { const pop = document.querySelector("#layers .lyr-pop"); if (pop && !pop.hidden) placeLayerMenu(pop); });
 function setLayer(id) {
   if (id === "media" && state.layer !== "media" && R[state.loc] && state.zoom < 8) { const r0 = R[state.loc]; zoomTo(r0.pin[0] * r0.px, r0.pin[1] * r0.px, 10, true); }   // okno sieci ma tylko 200 m
   if (id === "sun" && state.layer !== "sun" && R[state.loc] && state.zoom < 4) { const r0 = R[state.loc]; zoomTo(r0.pin[0] * r0.px, r0.pin[1] * r0.px, 6, true); }   // cienie liczymy w oknie 400 × 400 m
