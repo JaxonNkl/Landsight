@@ -1413,7 +1413,7 @@ async function initGL() {
     map.on("error", e => { if (e.sourceId === "orto") { GL.err[state.loc] = (GL.err[state.loc] || 0) + 1; if (glBad(R[state.loc])) draw(); } });
     map.on("data", e => { if (e.sourceId === "orto" && e.tile && !GL.ok[state.loc]) { GL.ok[state.loc] = 1; draw(); } });
     map.on("move", () => { if (!GLON()) return; state.zoom = 2 ** (map.getZoom() - GL.fit); draw(); });
-    await new Promise(res => map.once("load", res));
+    await new Promise(res => { map.once("style.load", res); map.once("load", res); });   // nie czekamy na kafelki ("load" czeka na pierwszy pełny obraz)
     GL.ready = true;
     if (R[state.loc]) { glSetLoc(R[state.loc]); draw(); }
   } catch (e) {
