@@ -3,7 +3,7 @@
       <div>
         <span class="beta-badge">Beta · free</span>
         <h1 style="margin-top:14px">Check a plot or a flat <em>before you buy</em>.</h1>
-        <p class="lead">A neighbourhood report in under a minute: flood risk, summer heat, greenery, nearby changes and terrain. From satellite data and Polish public registers.</p>
+        <p class="lead">A neighbourhood report in under a minute: flood risk, zoning plan, construction nearby, sunlight, greenery and aerial photos from the last 20 years. From satellite data and Polish public registers.</p>
         <div class="search hero-search" role="search" id="szukaj">
           <svg width="22" height="22" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <input id="hq" type="text" autocomplete="off" placeholder="Address or plot number" aria-label="Search for an address" role="combobox" aria-expanded="false" aria-controls="hsugg">
@@ -15,15 +15,15 @@
         </div>
       </div>
       <figure class="sensor" style="margin:0">
-        <div class="sensor-head"><span>NYSA · SEPTEMBER 2024</span><span>BEFORE / AFTER THE FLOOD</span></div>
-        <div class="compare scanning" id="hero-compare" style="--split:50%" role="slider" aria-label="Before and after the flood" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
-          <img src="data/nysa/rgb_2024.jpg" alt="Nysa, July 2024, satellite image before the flood">
-          <img class="after" src="data/nysa/rgb_event.jpg" alt="Nysa, 18 September 2024, three days after the flood peak">
+        <div class="sensor-head"><span>WARSAW · MIASTECZKO WILANÓW</span><span>2003 / 2025</span></div>
+        <div class="compare scanning" id="hero-compare" style="--split:50%" role="slider" aria-label="Aerial photos from 2003 and 2025 compared" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+          <img src="assets/img/hero-2003.jpg" alt="Miasteczko Wilanów in 2003: fields and meadows, GUGiK aerial photo">
+          <img class="after" src="assets/img/hero-2025.jpg" alt="Miasteczko Wilanów in 2025: housing estate, church and streets, GUGiK aerial photo">
           <div class="scanline"></div>
           <div class="handle"></div>
-          <span class="tag l">July 2024</span><span class="tag r">18.09.2024</span>
+          <span class="tag l">2003</span><span class="tag r">2025</span>
         </div>
-        <figcaption class="sensor-foot"><span>The river after the flood, detected automatically from orbit</span><span>drag ⟷</span></figcaption>
+        <figcaption class="sensor-foot"><span>GUGiK aerial photos, about 25 cm per pixel</span><span>drag ⟷</span></figcaption>
       </figure>
     </div>
   </section>
@@ -40,7 +40,7 @@
         <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 18V9M10 9c0-4 3-6.5 7-7 0 4-3 7-7 7ZM10 12c0-3-2.5-5-6-5.5 0 3 2.5 5.5 6 5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Greenery nearby</h3><p>How many parks, woods and trees there are within 500 m and whether they are growing or disappearing.</p><span class="src">Sentinel-2, 2018–2025</span></div>
         <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="8" width="5" height="9.5" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="3" width="7.5" height="14.5" stroke="currentColor" stroke-width="1.7"/><path d="M12.5 7h2.5M12.5 10.5h2.5M12.5 14h2.5" stroke="currentColor" stroke-width="1.5"/></svg></div><h3>What is being built</h3><p>New estates, roads and clearings since 2018, marked on the map with their distance from your address.</p><span class="src">Sentinel-2 · change detection</span></div>
         <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M1.5 17 7 8l3.5 5L13 9.5 18.5 17Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Terrain and slope</h3><p>Elevation, slope and landform from the national laser scan.</p><span class="src">GUGiK LiDAR</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 4h14v12H3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M6 13l3-4 2.5 3L13 10l2 3" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></div><h3>Plot and aerial photo</h3><p>Plot boundaries from the land register and a sharp aerial photo. Save the finished report as a PDF.</p><span class="src">ULDK · GUGiK orthophoto</span></div>
+        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 4h14v12H3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M6 13l3-4 2.5 3L13 10l2 3" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></div><h3>Plot and aerial photo</h3><p>Plot boundaries from the land register and sharp aerial photos from every survey since 2003, so you can see how the area changed. Save the finished report as a PDF.</p><span class="src">ULDK · GUGiK orthophoto</span></div>
       </div>
     </div>
   </section>
