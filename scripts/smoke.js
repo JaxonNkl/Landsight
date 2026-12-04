@@ -11,6 +11,7 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
     // zewnętrzne kafelki etykiet podmieniamy na pusty PNG, żeby test nie zależał od sieci
     // obrazy z zewnętrznych serwisów (kafelki ulic, zdjęcie lotnicze) podmieniamy na pusty PNG, żeby test nie zależał od sieci
     // OpenStreetMap: przykładowa odpowiedź Workera wokół zapytanego punktu (linia 110 kV ~100 m na wschód, sklep, przystanek, Natura 2000)
+    await p.route(/\/osm\/meta\.json$/, r => r.fulfill({ status: 200, contentType: "application/json", body: "{}" }));   // bez indeksu OSM: ścieżka Overpass (fikstura niżej)
     await p.route(/overpass-api\.de|\/api\/osm\?/, r => { const u = new URL(r.request().url()), m = /around:700,([\d.]+),([\d.]+)/.exec(decodeURIComponent((r.request().postData() || "").replace(/\+/g, " ")));
       const la = m ? +m[1] : +u.searchParams.get("lat"), lo = m ? +m[2] : +u.searchParams.get("lon"), dx = 100 / (111320 * Math.cos(la * Math.PI / 180));
       r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ t: "2026-12-01T00:00:00Z", osm3s: { timestamp_osm_base: "2026-12-01T00:00:00Z" }, elements: [

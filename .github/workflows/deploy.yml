@@ -23,6 +23,20 @@ jobs:
       - if: steps.check.outputs.ok == 'true'
         uses: actions/setup-node@v5
         with: { node-version: "22" }
+      # indeks OSM (scripts/osm_index.py): wyciąg Geofabrik ~2 GB, więc przebudowa raz w tygodniu, w pozostałe dni z cache
+      - if: steps.check.outputs.ok == 'true'
+        id: week
+        run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - if: steps.check.outputs.ok == 'true'
+        id: osmcache
+        uses: actions/cache@v4
+        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v1-${{ steps.week.outputs.w }}" }
+      - if: steps.check.outputs.ok == 'true' && steps.osmcache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y -q osmium-tool >/dev/null && pip install -q shapely \
+            && python3 scripts/osm_index.py "$RUNNER_TEMP/osm" "$RUNNER_TEMP/pbf" \
+            || { echo "::warning::Indeks OSM niedostępny, wdrażam bez niego (przeglądarka użyje Overpass)."; rm -rf "$RUNNER_TEMP/osm"; }
+          rm -rf "$RUNNER_TEMP/pbf"
       - if: steps.check.outputs.ok == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -32,6 +46,7 @@ jobs:
         run: |
           python3 scripts/check_i18n.py
           LANDSIGHT_API=1 ./scripts/build_pages.sh
+          if [ -f "$RUNNER_TEMP/osm/meta.json" ]; then cp -r "$RUNNER_TEMP/osm" _site/osm; fi
           python3 scripts/permits_index.py _site/permits "$RUNNER_TEMP/gunb" || echo "::warning::Indeks budów GUNB niedostępny, wdrażam bez niego."
           cd worker
           npm ci --no-audit --no-fund

@@ -30,6 +30,8 @@ cat > _site/_headers <<'EOF'
   Cache-Control: public, max-age=31536000, immutable
 /data/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/osm/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 EOF
 touch _site/.nojekyll
 echo "Zbudowano _site/"
