@@ -390,6 +390,7 @@ function renderLegend(id) {
   if (id === "isok") h = `<span class="cls"><i style="background:#9ED8F5"></i>${esc(t("lg.isokHaz"))}</span><span class="cls"><i style="background:#1F4FD1"></i>${esc(t("lg.isokHist"))}${r.isok && histDate(r.isok) ? " (" + esc(histDate(r.isok)) + ")" : ""}</span><span class="cls"><i style="background:#FFD60A"></i>${esc(t("lg.parcel"))}</span>`;
   else if (id === "rgb") h = `<span class="mono">${esc(t("lg.scene", { s: r.years[state.yi].scene }))}</span>`;
   else if (id === "aerial") h = `<span>${esc(t("lg.aerial"))}</span>`;
+  else if (id === "noise" && OSM[r.id] && OSM[r.id].off && OSM[r.id].off.polys.length) h = [55, 60, 65, 70, 75].map(l => cls(NZ_COL[l], nzRange(l) + " dB")).join("") + `<span>${esc(t("lg.nzMap"))}</span>`;
   else if (id === "noise") h = cls("#E63946", t("lg.nz65")) + cls("#FFA62B", t("lg.nz55")) + cls("#C77DFF", t("nz.k.runway")) + `<span>${esc(t("lg.nzNote"))}</span>`;
   else if (id === "sun") { const st = SUNS[r.id], S = shT(r), e = S && S.list[S.i];
     h = cls("rgba(12,18,44,.75)", t("lg.shade")) + cls("#FFC94D", t("lg.sunDir")) + (e ? `<span>${esc(t(e.alt <= 0.5 ? "lg.pinNight" : shLit(st, e) ? "lg.pinSun" : "lg.pinShade"))}</span>` : ""); }
@@ -1523,6 +1524,7 @@ async function loadOsm(r) {
   try {
     const [lon, lat] = pinLonLat(r);
     // najpierw prosto z Overpass (CORS, limit liczony na adres użytkownika), a gdy nie odpowie: Worker z cache i zapasowymi serwerami
+    const offP = noiseTile(lat, lon).catch(() => null);   // mapy hałasu GIOŚ równolegle
     let j = await osmTile(lat, lon).catch(() => null);
     if (!j) try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: osmQuery(lat, lon) }), signal: AbortSignal.timeout(15000) });
       const x = res.ok ? await res.json() : null; if (x && Array.isArray(x.elements) && !(x.remark && /runtime error|timed out/i.test(x.remark))) j = { t: x.osm3s && x.osm3s.timestamp_osm_base, elements: x.elements }; } catch (e) {}
@@ -1565,7 +1567,7 @@ async function loadOsm(r) {
       if (P.length === 1) d = Math.hypot(...P[0]);
       if (d <= (kind === "runway" ? 5000 : 500)) st.noise.push({ kind, d: Math.round(d), ref: e.tags.ref || e.tags.name || "", g: e.geometry.map(grid) });
     });
-    st.noise.sort((a, b) => a.d - b.d); st.nz = nzEst(st.noise);
+    st.noise.sort((a, b) => a.d - b.d); st.nz = nzEst(st.noise); st.off = nzOfficial(await offP, lat, lon, kx, ky, grid);
     st.t = j.t; st.ok = true;
   } catch (e) { console.warn(e); st.failed = true; }
   st.busy = false;
@@ -1575,6 +1577,38 @@ async function loadOsm(r) {
 // Poziom Lden w odległości d od osi: L10 − 15·log10(d / 10 m), czyli źródło liniowe z tłumieniem gruntu; L10 dobrane tak, by izolinie
 // 55 i 65 dB wypadały tam, gdzie zwykle na mapach akustycznych (autostrada ~470/100 m, droga krajowa ~135/30 m, kolej ~215/45 m).
 // Bez ekranów, budynków, natężenia ruchu i prędkości: to orientacyjny szacunek, nie pomiar.
+// strategiczne mapy hałasu GIOŚ (4. runda, 2022): statyczny indeks scripts/noise_index.py w kaflach jak OSM;
+// null = brak indeksu (wtedy sam szacunek); { N: [] } = komórka bez map
+let nzMeta = null;
+async function noiseTile(lat, lon) {
+  const meta = nzMeta || (nzMeta = fetch("noise/meta.json?v=1").then(r => r.ok ? r.json() : null).catch(() => null));
+  const m = await meta; if (!m || m.v !== 1 || !Array.isArray(m.c)) return null;
+  const key = `${Math.floor(lat / m.dy)}_${Math.floor(lon / m.dx)}`;
+  if (!(m.set || (m.set = new Set(m.c))).has(key)) return { r: m.r, N: [] };
+  const res = await fetch(`noise/${key}.json?v=1`); if (!res.ok) return null;
+  return { r: m.r, N: (await res.json()).N || [] };
+}
+const NZ_COL = { 55: "#F7E463", 60: "#F4A73B", 65: "#E8613C", 70: "#C62F3F", 75: "#8E1E5A", 80: "#4B1650" };
+const nzRange = lv => lv >= 80 ? "≥ 80" : `${lv}–${lv + 4}`;
+function nzOfficial(T, lat, lon, kx, ky, grid) {  // poziom w punkcie (najwyższy przedział każdego źródła), czy mapy sięgają w promieniu 1 km, wielokąty do rysowania
+  if (!T) return null;
+  const at = {}, P = []; let near = Infinity;
+  for (const [src, lv, rings] of T.N) {
+    let inside = false, dm = Infinity, bb = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside;
+      const ax = (xj - lon) * kx, ay = (yj - lat) * ky, dx = (xi - xj) * kx, dy = (yi - yj) * ky, u = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+      dm = Math.min(dm, Math.hypot(ax + u * dx, ay + u * dy));
+      bb = [Math.min(bb[0], xi), Math.min(bb[1], yi), Math.max(bb[2], xi), Math.max(bb[3], yi)];
+    }
+    if (inside) { at[src] = Math.max(at[src] || 0, lv); dm = 0; }
+    near = Math.min(near, dm);
+    if (dm <= 2500) P.push({ src, lv, g: rings.map(r => r.map(([x, y]) => grid({ lon: x, lat: y }))) });
+  }
+  const top = Object.entries(at).sort((a, b) => b[1] - a[1])[0];
+  return { r: T.r, at, top: top ? { src: top[0], lv: top[1] } : null, near: near <= 1000, polys: P.sort((a, b) => a.lv - b.lv) };
+}
 const NZ_L10 = { motorway: 80, trunk: 77, primary: 72, secondary: 67, rail: 75, tram: 66 };
 const nzAt = (k, d) => NZ_L10[k] - 15 * Math.log10(Math.max(d, 10) / 10), nzDist = (k, L) => 10 * 10 ** ((NZ_L10[k] - L) / 15);
 function nzEst(S) {                              // najbliższe źródło każdego rodzaju, suma energetyczna
@@ -1585,6 +1619,9 @@ function nzEst(S) {                              // najbliższe źródło każde
 }
 const nzBand = L => L >= 70 ? "70" : L >= 65 ? "65" : L >= 60 ? "60" : L >= 55 ? "55" : L >= 50 ? "50" : "lo";
 function noiseVerdict(st) {
+  const O = st.off;
+  if (O && O.top) return { k: "noise", st: O.top.lv >= 65 ? "bad" : "warn", txt: t("vd.nzMap", { r: nzRange(O.top.lv), src: t("nz.s." + O.top.src) }), go: "noise" };
+  if (O && O.near) return { k: "noise", st: "good", txt: t("vd.nzMapLow"), go: "noise" };
   const N = st.nz, rw = N.rw, top = N.src[0], v = { L: fmt0(Math.round(N.L)), src: top ? t("nz.k." + top.kind) : "", d: top ? fmt0(top.d) : "", r: rw ? fmt0(rw.d) : "" };
   if (rw && rw.d <= 1500) return { k: "noise", st: "bad", txt: t("vd.nzAir", v), go: "noise" };
   if (N.L >= 65) return { k: "noise", st: "bad", txt: t("vd.nzLoud", v), go: "noise" };
@@ -1597,7 +1634,13 @@ function renderNoise(r) {
   const st = OSM[r.id];
   if (!st || st.busy) { b.innerHTML = skel(t("osm.wait")); return; }
   if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("osm.error"))}${retryBtn("osm")}</p>`; return; }
-  const N = st.nz, v = noiseVerdict(st), band = nzBand(N.L);
+  const N = st.nz, v = noiseVerdict(st), band = nzBand(N.L), O = st.off;
+  if (O && (O.top || O.near)) {                   // oficjalna mapa akustyczna
+    let h = `<div class="tp-top"><div class="tp-big"><b class="num">${O.top ? "L<sub>den</sub> " + esc(nzRange(O.top.lv)) + " dB" : "&lt; 55 dB"}</b><span>${esc(t(O.top ? "nz.mapAt" : "nz.mapLow"))}</span></div> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></div>`;
+    h += `<ul class="osm-list nz-list">` + ["road", "rail", "air", "ind"].map(k => `<li><span>${esc(t("nz.s." + k))}</span><b class="mono">${O.at[k] ? esc(nzRange(O.at[k])) + " dB" : `<span class="muted">&lt; 55 dB</span>`}</b></li>`).join("") + `</ul>`;
+    h += `<p class="tp-note">${esc(t("nz.mapNote"))}</p><p class="md-src">${esc(t("nz.mapSrc"))}</p>`;
+    b.innerHTML = h; return;
+  }
   let h = `<div class="tp-top"><div class="tp-big"><b class="num">${N.src.length ? esc(t("nz.est", { L: fmt0(Math.round(N.L)) })) : "&lt; 45 dB"}</b><span>${esc(t("nz.band." + (N.src.length ? band : "lo")))}</span></div> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></div>`;
   h += `<ul class="osm-list nz-list">` + (N.src.length ? N.src.map(x => `<li><span>${esc(t("nz.k." + x.kind))}${x.ref ? ` <span class="muted">${esc(x.ref)}</span>` : ""}</span><b class="mono">${esc(t("osm.dist", { d: fmt0(x.d) }))} · ~${fmt0(Math.round(x.L))} dB</b></li>`).join("")
     : `<li><span class="muted">${esc(t("nz.none"))}</span></li>`);
@@ -1612,6 +1655,11 @@ function drawNoise(g, r, ox, oy, s) {             // izolinie 55 i 65 dB wokół
   const W = g.canvas.width, H = g.canvas.height, c = NZC.c || (NZC.c = document.createElement("canvas")); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
   const x = c.getContext("2d"), path = q => { x.beginPath(); q.g.forEach(([a, b], i) => i ? x.lineTo(ox + a * s, oy + b * s) : x.moveTo(ox + a * s, oy + b * s)); };
   const k = g.getTransform().a; x.setTransform(k, 0, 0, k, 0, 0); x.lineJoin = x.lineCap = "round";
+  if (st.off && st.off.polys.length) {           // oficjalne zasięgi: wyższy przedział na wierzchu, całość jednym przezroczystym obrazem
+    x.clearRect(0, 0, W, H);
+    for (const q of st.off.polys) { x.beginPath(); for (const ring of q.g) ring.forEach(([a, b], i) => i ? x.lineTo(ox + a * s, oy + b * s) : x.moveTo(ox + a * s, oy + b * s)); x.fillStyle = NZ_COL[q.lv] || NZ_COL[80]; x.fill("evenodd"); }
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 0.55; g.drawImage(c, 0, 0); g.restore(); return;
+  }
   for (const [L, col, al] of [[55, "#FFA62B", 0.42], [65, "#E63946", 0.5]]) {
     x.clearRect(0, 0, W, H);
     for (const q of st.noise) if (q.kind !== "runway") { const d = nzDist(q.kind, L); if (d < 5) continue; path(q); x.lineWidth = 2 * d / 10 * s; x.strokeStyle = col; x.stroke(); }
@@ -1899,7 +1947,7 @@ function draw() {
   const L = layerDef(layer);
   const AT = aerT(r), HT = shT(r), he = HT && HT.list[HT.i];
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : AT ? t("lg.aerYear", { y: AT.list[AT.i].y }) : he ? t(he.alt > 0.5 ? "lg.sunAt" : "lg.sunNight", { d: dateFmt(shDate()), t: shHm(he.lm), a: fmt(he.alt, 0) }) : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "sun" ? "NMPT LiDAR GUGiK" : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "noise" ? t("lg.nzTr") : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "sun" ? "NMPT LiDAR GUGiK" : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "noise" ? (OSM[r.id] && OSM[r.id].off && OSM[r.id].off.polys.length ? "GIOŚ · mapy akustyczne" : t("lg.nzTr")) : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   const ti = sliderI(); document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === ti));

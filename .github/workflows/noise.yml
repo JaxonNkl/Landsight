@@ -1,0 +1,33 @@
+name: Noise index
+# Indeks strategicznych map hałasu GIOŚ (scripts/noise_index.py): pobranie całej Polski trwa długo, więc osobno od wdrożenia,
+# raz w miesiącu i na żądanie. Wynik w actions/cache (klucz noise-index-v1-<rok-miesiąc>); deploy.yml dokleja najnowszy.
+on:
+  schedule:
+    - cron: "17 2 3 * *"   # 3. dnia miesiąca w nocy
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: noise-index
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+      - id: month
+        run: echo "m=$(date -u +%Y-%m)-${{ github.run_id }}" >> "$GITHUB_OUTPUT"
+      - run: pip install -q shapely pyproj numpy
+      - id: build
+        run: |
+          python3 -u scripts/noise_index.py "$RUNNER_TEMP/noise"
+          if [ -f "$RUNNER_TEMP/noise/meta.json" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.build.outputs.ok == 'true'
+        uses: actions/cache/save@v4
+        with: { path: "${{ runner.temp }}/noise", key: "noise-index-v1-${{ steps.month.outputs.m }}" }
+      # po zapisie indeksu: wdrożenie, żeby trafił na stronę
+      - if: steps.build.outputs.ok == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run deploy.yml --ref main
