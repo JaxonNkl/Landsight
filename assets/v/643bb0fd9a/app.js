@@ -1268,7 +1268,8 @@ function verdictItems(r) {
   }
   const te = cat("terrain"); I.push({ k: "terrain", st: lv(s.terrain), txt: te.why, go: "relief" });
   const L = LST[r.id];
-  I.push(!L || L.busy ? { k: "heat", st: "wait", txt: t("tp.loading") } : L.ok ? { k: "heat", st: L.pt - L.aoi > 4 ? "warn" : "good", txt: t("vd.heat", { v: degC(L.pt), d: sgnC(L.pt - L.aoi) }), go: "heat" }
+  I.push(L && L.busy ? { k: "heat", st: "wait", txt: t("tp.loading") } :   // bez Landsata (wczytywany leniwie) ocena z silnika
+    L && L.ok ? { k: "heat", st: L.pt - L.aoi > 4 ? "warn" : "good", txt: t("vd.heat", { v: degC(L.pt), d: sgnC(L.pt - L.aoi) }), go: "heat" }
     : { k: "heat", st: lv(s.heat), txt: cat("heat").why, go: "heat" });
   I.push({ k: "green", st: lv(s.green), txt: cat("green").why, go: "ndvi" });
   const V = VIEW[r.id];
