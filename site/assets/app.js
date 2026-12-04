@@ -1521,10 +1521,13 @@ async function osmTile(lat, lon) {
 async function loadOsm(r) {
   if (!API || !window.proj4 || OSM[r.id]) return state.loc === r.id && renderOsm(r);
   const st = OSM[r.id] = { busy: true }; renderOsm(r); renderVerdict(r);
+  const offP = (async () => {                       // mapy hałasu GIOŚ równolegle i niezależnie od OSM
+    const [lon, lat] = pinLonLat(r), fwd = proj4("EPSG:4326", utmCrs(r)), [b0, , , b3] = r.bounds;
+    return nzOfficial(await noiseTile(lat, lon), lat, lon, 111320 * Math.cos(lat * Math.PI / 180), 110540, p => { const [X, Y] = fwd.forward([p.lon, p.lat]); return [(X - b0) / 10, (b3 - Y) / 10]; });
+  })().catch(() => null);
   try {
     const [lon, lat] = pinLonLat(r);
     // najpierw prosto z Overpass (CORS, limit liczony na adres użytkownika), a gdy nie odpowie: Worker z cache i zapasowymi serwerami
-    const offP = noiseTile(lat, lon).catch(() => null);   // mapy hałasu GIOŚ równolegle
     let j = await osmTile(lat, lon).catch(() => null);
     if (!j) try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: osmQuery(lat, lon) }), signal: AbortSignal.timeout(15000) });
       const x = res.ok ? await res.json() : null; if (x && Array.isArray(x.elements) && !(x.remark && /runtime error|timed out/i.test(x.remark))) j = { t: x.osm3s && x.osm3s.timestamp_osm_base, elements: x.elements }; } catch (e) {}
@@ -1567,10 +1570,10 @@ async function loadOsm(r) {
       if (P.length === 1) d = Math.hypot(...P[0]);
       if (d <= (kind === "runway" ? 5000 : 500)) st.noise.push({ kind, d: Math.round(d), ref: e.tags.ref || e.tags.name || "", g: e.geometry.map(grid) });
     });
-    st.noise.sort((a, b) => a.d - b.d); st.nz = nzEst(st.noise); st.off = nzOfficial(await offP, lat, lon, kx, ky, grid);
+    st.noise.sort((a, b) => a.d - b.d); st.nz = nzEst(st.noise);
     st.t = j.t; st.ok = true;
   } catch (e) { console.warn(e); st.failed = true; }
-  st.busy = false;
+  st.off = await offP; st.busy = false;
   if (state.loc === r.id) { renderOsm(r); renderNoise(r); renderVerdict(r); if (state.layer === "osm" || state.layer === "noise") { renderLegend(state.layer); draw(); } }
 }
 // ---------- hałas: szacunek z odległości od dróg głównych, kolei i lotnisk (OSM), bo mapy akustyczne EEA są niedostępne ----------
@@ -1633,14 +1636,16 @@ function renderNoise(r) {
   sec.hidden = !API; if (!API) return;
   const st = OSM[r.id];
   if (!st || st.busy) { b.innerHTML = skel(t("osm.wait")); return; }
-  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("osm.error"))}${retryBtn("osm")}</p>`; return; }
-  const N = st.nz, v = noiseVerdict(st), band = nzBand(N.L), O = st.off;
+  const O = st.off;
   if (O && (O.top || O.near)) {                   // oficjalna mapa akustyczna
+    const v = noiseVerdict(st);
     let h = `<div class="tp-top"><div class="tp-big"><b class="num">${O.top ? "L<sub>den</sub> " + esc(nzRange(O.top.lv)) + " dB" : "&lt; 55 dB"}</b><span>${esc(t(O.top ? "nz.mapAt" : "nz.mapLow"))}</span></div> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></div>`;
     h += `<ul class="osm-list nz-list">` + ["road", "rail", "air", "ind"].map(k => `<li><span>${esc(t("nz.s." + k))}</span><b class="mono">${O.at[k] ? esc(nzRange(O.at[k])) + " dB" : `<span class="muted">&lt; 55 dB</span>`}</b></li>`).join("") + `</ul>`;
     h += `<p class="tp-note">${esc(t("nz.mapNote"))}</p><p class="md-src">${esc(t("nz.mapSrc"))}</p>`;
     b.innerHTML = h; return;
   }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("osm.error"))}${retryBtn("osm")}</p>`; return; }
+  const N = st.nz, band = nzBand(N.L), v = noiseVerdict(st);
   let h = `<div class="tp-top"><div class="tp-big"><b class="num">${N.src.length ? esc(t("nz.est", { L: fmt0(Math.round(N.L)) })) : "&lt; 45 dB"}</b><span>${esc(t("nz.band." + (N.src.length ? band : "lo")))}</span></div> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></div>`;
   h += `<ul class="osm-list nz-list">` + (N.src.length ? N.src.map(x => `<li><span>${esc(t("nz.k." + x.kind))}${x.ref ? ` <span class="muted">${esc(x.ref)}</span>` : ""}</span><b class="mono">${esc(t("osm.dist", { d: fmt0(x.d) }))} · ~${fmt0(Math.round(x.L))} dB</b></li>`).join("")
     : `<li><span class="muted">${esc(t("nz.none"))}</span></li>`);
@@ -1650,7 +1655,7 @@ function renderNoise(r) {
 }
 const NZC = { c: null };
 function drawNoise(g, r, ox, oy, s) {             // izolinie 55 i 65 dB wokół źródeł (szacunek), pasy startowe
-  const st = OSM[r.id]; if (!st || !st.ok) return;
+  const st = OSM[r.id]; if (!st || st.busy || (!st.ok && !(st.off && st.off.polys.length))) return;
   const px = ox + r.pin[0] * r.px * s, py = oy + r.pin[1] * r.px * s, clip = q => { q.beginPath(); q.arc(px, py, 50 * s, 0, Math.PI * 2); q.clip(); };   // dane tylko do 500 m
   const W = g.canvas.width, H = g.canvas.height, c = NZC.c || (NZC.c = document.createElement("canvas")); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
   const x = c.getContext("2d"), path = q => { x.beginPath(); q.g.forEach(([a, b], i) => i ? x.lineTo(ox + a * s, oy + b * s) : x.moveTo(ox + a * s, oy + b * s)); };
@@ -1674,7 +1679,8 @@ const osmKv = l => l.kv ? `${fmt0(l.kv)} kV` : t("osm.kvUnk");
 function osmVerdicts(r) {
   const st = OSM[r.id];
   if (!st || st.busy) return ["power", "nature", "amen", "noise"].map(k => ({ k, st: "wait", txt: t("osm.wait") }));
-  if (!st.ok) return ["power", "nature", "amen", "noise"].map(k => ({ k, st: "na", txt: t("osm.error"), retry: "osm" }));
+  const offOk = st.off && (st.off.top || st.off.near);
+  if (!st.ok) return ["power", "nature", "amen", "noise"].map(k => k === "noise" && offOk ? noiseVerdict(st) : ({ k, st: "na", txt: t("osm.error"), retry: "osm" }));
   const hv = st.lines.find(l => l.cls === "hv" && !l.cable), mv = st.lines.find(l => l.cls === "mv" && !l.cable), out = [];
   out.push(hv && hv.d <= OSM_ZONE(hv.kv) ? { k: "power", st: "bad", txt: t("vd.pwZone", { kv: osmKv(hv), d: hv.d }), go: "osm" }
     : hv && hv.d <= 150 ? { k: "power", st: "warn", txt: t("vd.pwNear", { kv: osmKv(hv), d: hv.d }), go: "osm" }
@@ -1688,7 +1694,7 @@ function osmVerdicts(r) {
   const sh = st.am.shop, sp = [st.am.stop, st.am.rail].filter(Boolean).sort((a, b) => a.d - b.d)[0];
   out.push(sh && sp && sh.d <= 800 && sp.d <= 800 ? { k: "amen", st: "good", txt: t("vd.amOk", { s: fmt0(sh.d), p: fmt0(sp.d) }) }
     : { k: "amen", st: "warn", txt: t("vd.amFar", { s: sh ? t("osm.dist", { d: fmt0(sh.d) }) : t("osm.none"), p: sp ? t("osm.dist", { d: fmt0(sp.d) }) : t("osm.none") }) });
-  out.push(st.nz ? noiseVerdict(st) : { k: "noise", st: "na", txt: t("osm.error"), retry: "osm" });
+  out.push(st.nz || offOk ? noiseVerdict(st) : { k: "noise", st: "na", txt: t("osm.error"), retry: "osm" });
   return out;
 }
 function renderOsm(r) {
