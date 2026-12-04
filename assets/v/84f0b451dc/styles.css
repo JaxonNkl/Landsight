@@ -592,3 +592,34 @@ table.t td.r{text-align:right}
 @media (min-width:721px){.sun-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .sun-grid{display:grid;gap:8px 28px;margin-top:6px}
 @media (min-width:900px){.sun-grid{grid-template-columns:1.25fr 1fr;align-items:end}}
+
+/* porównanie adresów */
+.cmp-page{padding-top:28px;padding-bottom:56px}
+.cmp-page h1{margin:6px 0 4px}
+.cmp-page .lead{margin:0 0 18px}
+.cmp-add{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 18px}
+.cmp-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.cmp-tab{width:100%;border-collapse:collapse;font-size:13.5px;min-width:640px}
+.cmp-tab th,.cmp-tab td{padding:12px 14px;text-align:left;vertical-align:top;border-top:1px solid var(--line)}
+.cmp-tab thead th,.cmp-tab thead td{border-top:0;background:var(--sunk);position:relative}
+.cmp-tab thead th{padding-right:34px;min-width:200px}
+.cmp-tab tbody th{font-weight:600;white-space:nowrap;color:var(--ink-2);width:1%}
+.cmp-name{display:block;font-weight:700;font-size:15px;color:var(--ink);text-decoration:none}
+.cmp-name:hover{text-decoration:underline}
+.cmp-tab thead .muted{display:block;font-weight:400;font-size:12px;margin-top:2px}
+.cmp-sum{display:block;font-weight:400;font-size:12.5px;margin-top:8px;color:var(--ink-2)}
+.cmp-sum .num{font-size:18px;color:var(--ink)}
+.cmp-sum .bad{color:var(--bad)}.cmp-sum .warn{color:var(--warn)}
+.cmp-x{position:absolute;top:8px;right:8px;width:26px;height:26px;border-radius:50%;border:0;background:transparent;color:var(--ink-3);font-size:18px;line-height:1;cursor:pointer}
+.cmp-x:hover{background:var(--line);color:var(--ink)}
+.cmp-tab td .vd-ic{display:inline-grid;width:20px;height:20px;font-size:11px;margin-right:8px;vertical-align:-4px}
+.cmp-tab td.good .vd-ic{background:var(--good-bg);color:var(--good)}
+.cmp-tab td.warn .vd-ic{background:var(--warn-bg);color:var(--warn)}
+.cmp-tab td.bad .vd-ic{background:var(--bad-bg);color:var(--bad)}
+.cmp-tab td.bad{background:color-mix(in srgb,var(--bad-bg) 45%,transparent)}
+button.link{border:0;background:none;padding:0;color:var(--accent);font:inherit;cursor:pointer;text-decoration:underline}
+#cmpadd[aria-pressed="true"]{background:var(--accent-2);color:var(--accent);border-color:transparent}
+.cmp-tab tbody th,.cmp-tab thead td{position:sticky;left:0;z-index:1;background:var(--surface)}
+.cmp-tab thead td{background:var(--sunk)}
+@media (max-width:720px){.cmp-tab{min-width:0;font-size:13px}.cmp-tab thead th{min-width:210px}.cmp-tab td{min-width:210px}.cmp-tab tbody th{white-space:normal;width:92px;min-width:92px;padding:12px 10px;font-size:12.5px;box-shadow:1px 0 0 var(--line)}}
+@media (max-width:720px){.cmp-tab{table-layout:fixed;width:calc(96px + var(--n,2) * 220px)}.cmp-c0{width:96px}.cmp-tab thead th,.cmp-tab td{min-width:0}}
