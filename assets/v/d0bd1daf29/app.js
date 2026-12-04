@@ -274,6 +274,7 @@ const LAYERS = [
   { id: "osm", sw: "linear-gradient(135deg,#FF4D3D 0 30%,#3B4252 30% 45%,#FFA62B 45% 60%,#3B4252 60%)", more: true },
   { id: "view", sw: "conic-gradient(from 150deg at 50% 100%,#58A6FF 0 60deg,#3B4252 60deg)" },
   { id: "sun", sw: "linear-gradient(135deg,#FFC94D 0 50%,#1F2A48 50%)" },
+  { id: "noise", sw: "linear-gradient(90deg,#E63946 0 30%,#FFA62B 30% 65%,#3B4252 65%)" },
   { id: "permits", sw: "radial-gradient(circle at 35% 40%,#2F9E6E 0 22%,transparent 24%),radial-gradient(circle at 70% 65%,#E8590C 0 22%,transparent 24%),#3B4252" },
 ];
 const EVENT_LAYER = { id: "event", event: true };
@@ -336,11 +337,11 @@ async function selectLoc(id, force) {
 }
 // warstwy: kilka głównych jako zakładki, reszta w menu „Więcej warstw” pogrupowana tematycznie
 const LY_MAIN = ["aerial", "rgb", "event", "isok", "mpzp"];
-const LY_GROUPS = [["risk", ["flood", "water", "slide", "heat"]], ["near", ["permits", "media", "osm", "view", "sun", "change"]], ["land", ["relief", "landcover", "ndvi"]]];
+const LY_GROUPS = [["risk", ["flood", "water", "slide", "noise", "heat"]], ["near", ["permits", "media", "osm", "view", "sun", "change"]], ["land", ["relief", "landcover", "ndvi"]]];
 const EVENT_SW = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>';
 const lySw = l => l.event ? EVENT_SW : `<span class="sw" style="background:${l.sw}"></span>`;
 function renderLayers(r) {
-  const L = LAYERS.filter(l => API || (l.id !== "media" && l.id !== "osm" && l.id !== "sun")); if (r.event) L.splice(1, 0, EVENT_LAYER);
+  const L = LAYERS.filter(l => API || (l.id !== "media" && l.id !== "osm" && l.id !== "sun" && l.id !== "noise")); if (r.event) L.splice(1, 0, EVENT_LAYER);
   if (r.isok) L.splice(r.event ? 2 : 1, 0, ISOK_LAYER);
   const has = id => L.some(l => l.id === id), main = LY_MAIN.filter(has).map(layerDef);
   const groups = LY_GROUPS.map(([g, ids]) => [g, ids.filter(has).map(layerDef)]).filter(([, a]) => a.length);
@@ -384,6 +385,7 @@ function renderLegend(id) {
   if (id === "isok") h = `<span class="cls"><i style="background:#9ED8F5"></i>${esc(t("lg.isokHaz"))}</span><span class="cls"><i style="background:#1F4FD1"></i>${esc(t("lg.isokHist"))}${r.isok && histDate(r.isok) ? " (" + esc(histDate(r.isok)) + ")" : ""}</span><span class="cls"><i style="background:#FFD60A"></i>${esc(t("lg.parcel"))}</span>`;
   else if (id === "rgb") h = `<span class="mono">${esc(t("lg.scene", { s: r.years[state.yi].scene }))}</span>`;
   else if (id === "aerial") h = `<span>${esc(t("lg.aerial"))}</span>`;
+  else if (id === "noise") h = cls("#E63946", t("lg.nz65")) + cls("#FFA62B", t("lg.nz55")) + cls("#C77DFF", t("nz.k.runway")) + `<span>${esc(t("lg.nzNote"))}</span>`;
   else if (id === "sun") { const st = SUNS[r.id], S = shT(r), e = S && S.list[S.i];
     h = cls("rgba(12,18,44,.75)", t("lg.shade")) + cls("#FFC94D", t("lg.sunDir")) + (e ? `<span>${esc(t(shLit(st, e) ? "lg.pinSun" : "lg.pinShade"))}</span>` : ""); }
   else if (id === "ndvi") h = `<span>${fmt(0)}</span><span class="ramp" style="background:${g("ndvi", 128, 255)}"></span><span>${fmt(0.9)} NDVI</span>`;
@@ -562,6 +564,9 @@ function paintLayer(g, k, r, layer, yi, ox, oy, s) {
   }
   if (layer === "sun") {                           // cienie budynków i drzew w wybranej chwili (NMPT) na przygaszonym zdjęciu lotniczym
     aerBase(g, k, r, ox, oy, s, W); dim(g, [0.6, 0.85], ox, oy, W); drawShade(g, k, r, ox, oy, s); return;
+  }
+  if (layer === "noise") {                         // szacunkowe izolinie hałasu wokół dróg, kolei i lotnisk na przygaszonym zdjęciu
+    aerBase(g, k, r, ox, oy, s, W); dim(g, [0.3, 0.7], ox, oy, W); drawNoise(g, r, ox, oy, s); return;
   }
   if (layer === "osm") {                           // linie energetyczne i usługi z OpenStreetMap na przygaszonym zdjęciu lotniczym
     aerBase(g, k, r, ox, oy, s, W); dim(g, [0.3, 0.7], ox, oy, W); drawOsm(g, r, ox, oy, s); return;
@@ -1449,7 +1454,9 @@ way["power"~"^(line|minor_line|cable)$"](around:700,${A});out tags geom;
  nwr["leisure"~"^(park|playground)$"](around:1000,${A}););out tags center 600;
 is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
 (rel["boundary"~"^(protected_area|national_park)$"](around:2000,${A});way["boundary"~"^(protected_area|national_park)$"](around:2000,${A});
- rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;`; };
+ rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;
+(way["highway"~"^(motorway|trunk|primary|secondary)$"](around:500,${A});way["railway"~"^(rail|tram)$"][!"service"](around:500,${A}););out tags geom;
+way["aeroway"="runway"](around:5000,${A});out tags geom;`; };
 // pas techniczny linii (połowa szerokości od osi, wartości ostrożne): 110 kV ~20 m, 220 kV ~30 m, 400 kV ~40 m
 const OSM_ZONE = kv => kv >= 380 ? 40 : kv >= 200 ? 30 : 20;
 const OSM_AM = [["stop", t => t.highway === "bus_stop" || t.railway === "tram_stop"], ["rail", t => t.railway === "station" || t.railway === "halt"],
@@ -1474,13 +1481,14 @@ let osmMeta = null;
 const OSM_R = { "highway=bus_stop": 1000, "leisure=park": 1000, "leisure=playground": 1000 };
 async function osmTile(lat, lon) {
   const meta = osmMeta || (osmMeta = fetch("osm/meta.json").then(r => r.ok ? r.json() : null).catch(() => null));
-  const m = await meta; if (!m || !m.dy || !Array.isArray(m.c)) return null;
+  const m = await meta; if (!m || !m.dy || !Array.isArray(m.c) || !(m.v >= 2)) return null;   // v2: ze źródłami hałasu
   const key = `${Math.floor(lat / m.dy)}_${Math.floor(lon / m.dx)}`;
   if (!(m.set || (m.set = new Set(m.c))).has(key)) return { t: m.t, elements: [] };
   const res = await fetch(`osm/${key}.json`); if (!res.ok) return null;
   const d = await res.json(), E = [];
   const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, dist = ([x, y]) => Math.hypot((x - lon) * kx, (y - lat) * ky);
   (d.L || []).forEach(([voltage, power, name, g]) => E.push({ type: "way", tags: { power, voltage, name }, geometry: g.map(([x, y]) => ({ lat: y, lon: x })) }));
+  (d.R || []).forEach(([k, ref, g]) => E.push({ type: "way", tags: k === "runway" ? { aeroway: k } : k === "rail" || k === "tram" ? { railway: k, ref } : { highway: k, ref }, geometry: g.map(([x, y]) => ({ lat: y, lon: x })) }));
   (d.P || []).forEach(([x, y, kv, name]) => { if (dist([x, y]) > (OSM_R[kv] || 1500)) return; const [k, v] = kv.split("="); E.push({ type: "node", lat: y, lon: x, tags: { [k]: v, name } }); });
   // ochrona przyrody: punkt w wielokącie (z otworami) → jak is_in; inaczej odległość od krawędzi ≤ 2 km
   const segD = (a, b) => { const P = [a, b].map(([x, y]) => [(x - lon) * kx, (y - lat) * ky]), [[ax, ay], [bx, by]] = P, dx = bx - ax, dy = by - ay,
@@ -1507,7 +1515,7 @@ async function loadOsm(r) {
     let j = await osmTile(lat, lon).catch(() => null);
     if (!j) try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: osmQuery(lat, lon) }), signal: AbortSignal.timeout(15000) });
       const x = res.ok ? await res.json() : null; if (x && Array.isArray(x.elements) && !(x.remark && /runtime error|timed out/i.test(x.remark))) j = { t: x.osm3s && x.osm3s.timestamp_osm_base, elements: x.elements }; } catch (e) {}
-    if (!j) { const res = await fetch(`api/osm?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`); if (!res.ok) throw new Error("osm " + res.status); j = await res.json(); }
+    if (!j) { const res = await fetch(`api/osm?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&v=2`); if (!res.ok) throw new Error("osm " + res.status); j = await res.json(); }
     const E = j.elements || [];
     const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, mx = p => [(p.lon - lon) * kx, (p.lat - lat) * ky];
     const fwd = proj4("EPSG:4326", utmCrs(r)), [b0, , , b3] = r.bounds, grid = p => { const [X, Y] = fwd.forward([p.lon, p.lat]); return [(X - b0) / 10, (b3 - Y) / 10]; };
@@ -1535,16 +1543,78 @@ async function loadOsm(r) {
       const a = st.am[k] || (st.am[k] = { d: Infinity, name: "", n: 0, pts: [] });
       if (d <= 1000) a.n++; if (d < a.d) { a.d = d; a.name = e.tags.name || ""; } a.pts.push(grid(p));
     });
+    // źródła hałasu: drogi główne, kolej i tramwaje do 500 m, pasy startowe ≥ 1800 m (bez trawiastych) do 5 km
+    st.noise = [];
+    E.filter(e => e.type === "way" && e.geometry && e.tags && !e.tags.power && (NZ_L10[e.tags.highway] || NZ_L10[e.tags.railway] || e.tags.aeroway === "runway")).forEach(e => {
+      const kind = e.tags.aeroway === "runway" ? "runway" : NZ_L10[e.tags.highway] ? e.tags.highway : e.tags.railway, P = e.geometry.map(mx);
+      if (kind === "runway") { let len = 0; for (let i = 0; i + 1 < P.length; i++) len += Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]);
+        if (len < 1800 || /grass|dirt|ground|sand/.test(e.tags.surface || "")) return; }
+      let d = Infinity; for (let i = 0; i + 1 < P.length; i++) { const [ax, ay] = P[i], [bx, by] = P[i + 1], dx = bx - ax, dy = by - ay, u = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+        d = Math.min(d, Math.hypot(ax + u * dx, ay + u * dy)); }
+      if (P.length === 1) d = Math.hypot(...P[0]);
+      if (d <= (kind === "runway" ? 5000 : 500)) st.noise.push({ kind, d: Math.round(d), ref: e.tags.ref || e.tags.name || "", g: e.geometry.map(grid) });
+    });
+    st.noise.sort((a, b) => a.d - b.d); st.nz = nzEst(st.noise);
     st.t = j.t; st.ok = true;
-  } catch (e) { st.failed = true; }
+  } catch (e) { console.warn(e); st.failed = true; }
   st.busy = false;
-  if (state.loc === r.id) { renderOsm(r); renderVerdict(r); if (state.layer === "osm") { renderLegend("osm"); draw(); } }
+  if (state.loc === r.id) { renderOsm(r); renderNoise(r); renderVerdict(r); if (state.layer === "osm" || state.layer === "noise") { renderLegend(state.layer); draw(); } }
+}
+// ---------- hałas: szacunek z odległości od dróg głównych, kolei i lotnisk (OSM), bo mapy akustyczne EEA są niedostępne ----------
+// Poziom Lden w odległości d od osi: L10 − 15·log10(d / 10 m), czyli źródło liniowe z tłumieniem gruntu; L10 dobrane tak, by izolinie
+// 55 i 65 dB wypadały tam, gdzie zwykle na mapach akustycznych (autostrada ~470/100 m, droga krajowa ~135/30 m, kolej ~215/45 m).
+// Bez ekranów, budynków, natężenia ruchu i prędkości: to orientacyjny szacunek, nie pomiar.
+const NZ_L10 = { motorway: 80, trunk: 77, primary: 72, secondary: 67, rail: 75, tram: 66 };
+const nzAt = (k, d) => NZ_L10[k] - 15 * Math.log10(Math.max(d, 10) / 10), nzDist = (k, L) => 10 * 10 ** ((NZ_L10[k] - L) / 15);
+function nzEst(S) {                              // najbliższe źródło każdego rodzaju, suma energetyczna
+  const near = {}; for (const x of S) if (x.kind !== "runway" && (!near[x.kind] || x.d < near[x.kind].d)) near[x.kind] = x;
+  const src = Object.values(near).map(x => ({ ...x, L: nzAt(x.kind, x.d) })).sort((a, b) => b.L - a.L);
+  const L = src.length ? 10 * Math.log10(src.reduce((a, x) => a + 10 ** (x.L / 10), 0)) : 0;
+  return { L, src, rw: S.find(x => x.kind === "runway") || null };
+}
+const nzBand = L => L >= 70 ? "70" : L >= 65 ? "65" : L >= 60 ? "60" : L >= 55 ? "55" : L >= 50 ? "50" : "lo";
+function noiseVerdict(st) {
+  const N = st.nz, rw = N.rw, top = N.src[0], v = { L: fmt0(Math.round(N.L)), src: top ? t("nz.k." + top.kind) : "", d: top ? fmt0(top.d) : "", r: rw ? fmt0(rw.d) : "" };
+  if (rw && rw.d <= 1500) return { k: "noise", st: "bad", txt: t("vd.nzAir", v), go: "noise" };
+  if (N.L >= 65) return { k: "noise", st: "bad", txt: t("vd.nzLoud", v), go: "noise" };
+  if (N.L >= 55 || (rw && rw.d <= 4000)) return { k: "noise", st: "warn", txt: rw && rw.d <= 4000 && N.L < 55 ? t("vd.nzAirNear", v) : t("vd.nzMid", v), go: "noise" };
+  return { k: "noise", st: "good", txt: top ? t("vd.nzLow", v) : t("vd.nzNone"), go: top ? "noise" : undefined };
+}
+function renderNoise(r) {
+  const sec = $("noise"), b = $("noise-b"); if (!sec || !b || state.loc !== r.id) return;
+  sec.hidden = !API; if (!API) return;
+  const st = OSM[r.id];
+  if (!st || st.busy) { b.innerHTML = skel(t("osm.wait")); return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("osm.error"))}${retryBtn("osm")}</p>`; return; }
+  const N = st.nz, v = noiseVerdict(st), band = nzBand(N.L);
+  let h = `<div class="tp-top"><div class="tp-big"><b class="num">${N.src.length ? esc(t("nz.est", { L: fmt0(Math.round(N.L)) })) : "&lt; 45 dB"}</b><span>${esc(t("nz.band." + (N.src.length ? band : "lo")))}</span></div> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></div>`;
+  h += `<ul class="osm-list nz-list">` + (N.src.length ? N.src.map(x => `<li><span>${esc(t("nz.k." + x.kind))}${x.ref ? ` <span class="muted">${esc(x.ref)}</span>` : ""}</span><b class="mono">${esc(t("osm.dist", { d: fmt0(x.d) }))} · ~${fmt0(Math.round(x.L))} dB</b></li>`).join("")
+    : `<li><span class="muted">${esc(t("nz.none"))}</span></li>`);
+  if (N.rw) h += `<li><span>${esc(t("nz.k.runway"))}${N.rw.ref ? ` <span class="muted">${esc(N.rw.ref)}</span>` : ""}</span><b class="mono">${esc(t("osm.dist", { d: fmt0(N.rw.d) }))}</b></li>`;
+  h += `</ul><p class="tp-note">${esc(t("nz.note"))}</p><p class="md-src">${esc(t("nz.src", { d: st.t ? dateFmt(st.t.slice(0, 10)) : "—" }))}</p>`;
+  b.innerHTML = h;
+}
+const NZC = { c: null };
+function drawNoise(g, r, ox, oy, s) {             // izolinie 55 i 65 dB wokół źródeł (szacunek), pasy startowe
+  const st = OSM[r.id]; if (!st || !st.ok) return;
+  const W = g.canvas.width, H = g.canvas.height, c = NZC.c || (NZC.c = document.createElement("canvas")); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const x = c.getContext("2d"), path = q => { x.beginPath(); q.g.forEach(([a, b], i) => i ? x.lineTo(ox + a * s, oy + b * s) : x.moveTo(ox + a * s, oy + b * s)); };
+  const k = g.getTransform().a; x.setTransform(k, 0, 0, k, 0, 0); x.lineJoin = x.lineCap = "round";
+  for (const [L, col, al] of [[55, "#FFA62B", 0.42], [65, "#E63946", 0.5]]) {
+    x.clearRect(0, 0, W, H);
+    for (const q of st.noise) if (q.kind !== "runway") { const d = nzDist(q.kind, L); if (d < 5) continue; path(q); x.lineWidth = 2 * d / 10 * s; x.strokeStyle = col; x.stroke(); }
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = al; g.drawImage(c, 0, 0); g.restore();
+  }
+  g.save(); g.lineJoin = g.lineCap = "round";
+  for (const q of st.noise) { g.beginPath(); q.g.forEach(([a, b], i) => i ? g.lineTo(ox + a * s, oy + b * s) : g.moveTo(ox + a * s, oy + b * s));
+    g.lineWidth = q.kind === "runway" ? 6 : 2; g.strokeStyle = q.kind === "runway" ? "#C77DFF" : q.kind === "rail" || q.kind === "tram" ? "#2B2D42" : "#FFFFFF"; g.setLineDash(q.kind === "rail" ? [6, 4] : []); g.stroke(); }
+  g.restore();
 }
 const osmKv = l => l.kv ? `${fmt0(l.kv)} kV` : t("osm.kvUnk");
 function osmVerdicts(r) {
   const st = OSM[r.id];
-  if (!st || st.busy) return ["power", "nature", "amen"].map(k => ({ k, st: "wait", txt: t("osm.wait") }));
-  if (!st.ok) return ["power", "nature", "amen"].map(k => ({ k, st: "na", txt: t("osm.error"), retry: "osm" }));
+  if (!st || st.busy) return ["power", "nature", "amen", "noise"].map(k => ({ k, st: "wait", txt: t("osm.wait") }));
+  if (!st.ok) return ["power", "nature", "amen", "noise"].map(k => ({ k, st: "na", txt: t("osm.error"), retry: "osm" }));
   const hv = st.lines.find(l => l.cls === "hv" && !l.cable), mv = st.lines.find(l => l.cls === "mv" && !l.cable), out = [];
   out.push(hv && hv.d <= OSM_ZONE(hv.kv) ? { k: "power", st: "bad", txt: t("vd.pwZone", { kv: osmKv(hv), d: hv.d }), go: "osm" }
     : hv && hv.d <= 150 ? { k: "power", st: "warn", txt: t("vd.pwNear", { kv: osmKv(hv), d: hv.d }), go: "osm" }
@@ -1558,6 +1628,7 @@ function osmVerdicts(r) {
   const sh = st.am.shop, sp = [st.am.stop, st.am.rail].filter(Boolean).sort((a, b) => a.d - b.d)[0];
   out.push(sh && sp && sh.d <= 800 && sp.d <= 800 ? { k: "amen", st: "good", txt: t("vd.amOk", { s: fmt0(sh.d), p: fmt0(sp.d) }) }
     : { k: "amen", st: "warn", txt: t("vd.amFar", { s: sh ? t("osm.dist", { d: fmt0(sh.d) }) : t("osm.none"), p: sp ? t("osm.dist", { d: fmt0(sp.d) }) : t("osm.none") }) });
+  out.push(st.nz ? noiseVerdict(st) : { k: "noise", st: "na", txt: t("osm.error"), retry: "osm" });
   return out;
 }
 function renderOsm(r) {
@@ -1778,10 +1849,10 @@ function draw() {
   const r = R[state.loc], gl = GLON(); if (!gl) clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1.001); $("stage").classList.toggle("gl", gl); $("stage").classList.toggle("cmp", !!state.cmp);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
-  else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r); else if (layer === "osm") loadOsm(r); else if (layer === "sun") loadSun(r);
+  else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r); else if (layer === "osm" || layer === "noise") loadOsm(r); else if (layer === "sun") loadSun(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && (gl ? (!GL.ok[r.id] || GL.aerBusy) && !glBad(r) : !aerBest(r) && !(AER.id === r.id && AER.failed));
-  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy) || (layer === "sun" && SUNS[r.id] && SUNS[r.id].busy) || (layer === "osm" && OSM[r.id] && OSM[r.id].busy);
-  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait", osm: "osm.wait", sun: "sun.loading" }[layer] || "lg.detailWait") : "lg.aerialWait");
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy) || (layer === "sun" && SUNS[r.id] && SUNS[r.id].busy) || (layer === "noise" && OSM[r.id] && OSM[r.id].busy) || (layer === "osm" && OSM[r.id] && OSM[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait", osm: "osm.wait", noise: "osm.wait", sun: "sun.loading" }[layer] || "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; GL.opaque = false; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
@@ -1816,7 +1887,7 @@ function draw() {
   const L = layerDef(layer);
   const AT = aerT(r), HT = shT(r), he = HT && HT.list[HT.i];
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : AT ? t("lg.aerYear", { y: AT.list[AT.i].y }) : he ? t("lg.sunAt", { d: dateFmt(shDate()), t: shHm(he.lm), a: fmt(he.alt, 0) }) : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "sun" ? "NMPT LiDAR GUGiK" : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "sun" ? "NMPT LiDAR GUGiK" : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "noise" ? t("lg.nzTr") : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   const ti = sliderI(); document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === ti));
@@ -2253,7 +2324,7 @@ function renderReport(r) {
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
-  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderAir(r); renderView(r); renderVerdict(r);
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderAir(r); renderNoise(r); renderView(r); renderVerdict(r);
   $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
