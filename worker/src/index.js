@@ -220,7 +220,7 @@ async function handleApi(req, url, ctx, env) {
     if (hit) return hit;
     // GUGiK co kilka zapytań oddaje jednolity biały/czarny obraz (~0,03 B/px zamiast ~0,17; przy 96 px nagłówek JPEG to ~0,8 kB): ponawiamy, a pustego nie zapisujemy
     let buf = null;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0, n = px <= 96 ? 2 : 4; i < n; i++) {   // miniatury roczników: lata bez zdjęć są naprawdę puste, więc krócej
       const r = await fetch(u, { headers: { "user-agent": UA } }).catch(() => null);
       if (!r || !r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) continue;
       buf = await r.arrayBuffer();
