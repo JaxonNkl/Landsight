@@ -135,6 +135,21 @@ function prefixOf(id) {
   const [, tile, date] = id.split("_");
   return `sentinel-s2-l2a-cogs/${parseInt(tile.slice(0, 2), 10)}/${tile[2]}/${tile.slice(3, 5)}/${date.slice(0, 4)}/${parseInt(date.slice(4, 6), 10)}/${id}`;
 }
+// Zasięg kafla Sentinel-2 w jego strefie UTM: kwadrat MGRS 100 km wydłużony do 109,8 km na wschód i na południe
+// (zakładka jest tylko z tych dwóch stron), z marginesem 40 m na przesunięcia siatki kafli. Obszar przy zachodniej
+// albo północnej krawędzi kwadratu wystaje więc poza „swój” kafel i trzeba go brać z sąsiedniego.
+const MGRS_COLS = ["STUVWXYZ", "ABCDEFGH", "JKLMNPQR"], MGRS_ROWS = "ABCDEFGHJKLMNPQRSTUV";
+function tileCovers(tile, a) {
+  const zone = parseInt(tile.slice(0, 2), 10), col = MGRS_COLS[zone % 3].indexOf(tile[3]);
+  const row = (MGRS_ROWS.indexOf(tile[4]) - (zone % 2 ? 0 : 5) + 20) % 20;
+  if (col < 0 || row < 0) return false;
+  const crs = utmDef(32600 + zone);
+  const pts = [[a.x0, a.y0], [a.x1, a.y0], [a.x0, a.y1], [a.x1, a.y1]].map(p => proj4(a.crs, crs, p));
+  const ym = pts.reduce((s, p) => s + p[1], 0) / 4;
+  const n0 = row * 1e5 + Math.round((ym - row * 1e5 - 5e4) / 2e6) * 2e6;      // litera wiersza powtarza się co 2000 km
+  const e0 = (col + 1) * 1e5;
+  return pts.every(([x, y]) => x >= e0 && x <= e0 + 109760 && y <= n0 + 1e5 && y >= n0 + 1e5 - 109760);
+}
 async function stacSearch(a, api) {
   const body = {
     collections: ["sentinel-2-l2a"], bbox: aoiLonLat(a), limit: 250,
@@ -294,10 +309,12 @@ async function compute({ lat, lon, label, api }) {
   let cat = await stacSearch(a, api);
   if (!cat || !cat.length) cat = await s3Catalog(a);
   if (!cat.length) throw new EngineError("too_few_scenes");
-  // jedna scena na dzień; preferujemy kafel MGRS ze środkiem obszaru (dzięki zakładkom zawsze obejmuje całe 4×4 km),
-  // potem mniej braków danych w kaflu, potem nowsze przetworzenie (_1_ przed _0_)
-  const homeTile = mgrs.forward([a.lon, a.lat], 0);
-  const rank = c => { const [, tile, , ver] = c.id.split("_"); return [tile === homeTile ? 0 : 1, c.nodata, -Number(ver || 0)]; };
+  // jedna scena na dzień; preferujemy kafel, który obejmuje całe 4×4 km (tileCovers; kafel ze środkiem obszaru
+  // nie zawsze: zakładki są tylko od wschodu i południa), potem kafel ze środkiem, potem mniej braków danych w kaflu,
+  // potem nowsze przetworzenie (_1_ przed _0_)
+  const homeTile = mgrs.forward([a.lon, a.lat], 0), covers = new Map();
+  const cov = t => { if (!covers.has(t)) covers.set(t, tileCovers(t, a)); return covers.get(t); };
+  const rank = c => { const [, tile, , ver] = c.id.split("_"); return [cov(tile) ? 0 : 1, tile === homeTile ? 0 : 1, c.nodata, -Number(ver || 0)]; };
   const better = (x, y) => { const p = rank(x), q = rank(y); for (let k = 0; k < p.length; k++) if (p[k] !== q[k]) return p[k] < q[k]; return false; };
   const byDate = new Map();
   for (const c of cat) { const d = c.id.split("_")[2]; const prev = byDate.get(d); if (!prev || better(c, prev)) byDate.set(d, c); }
