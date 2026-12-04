@@ -1849,7 +1849,7 @@ async function loadAerTime(r) {
   const y1 = new Date().getFullYear(), years = []; for (let y = AERT_Y0; y < y1; y++) years.push(y);
   const endP = aerTimeEnd();   // równolegle z miniaturami; bieżący rok dopiero, gdy jest już w archiwum
   const one = async y => { try {
-    const b = await aerFetch(aerialUrl(bb, 96, y), null, 2), buf = await b.arrayBuffer();
+    const b = await aerFetch(aerialUrl(bb, 96, y), null, API ? 1 : 2), buf = await b.arrayBuffer();   // Worker sam ponawia puste; lata bez zdjęć są puste naprawdę
     const hs = crypto.subtle ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", buf)).slice(0, 8)).join() : "";
     return { y, b, hs, g: await aerSig(b) }; } catch (e) { return null; } };
   const res = await Promise.all([...years.map(one), endP.then(e => e >= y1 ? one(y1) : null)]);
