@@ -1,0 +1,2015 @@
+/* Landsight: logika aplikacji (routing, język, mapa warstw, raport, wykresy, asystent AI). */
+(() => {
+"use strict";
+const LOCS = ["wilanow", "nysa", "krakow", "szczyrk"];
+const VIEWS = ["start", "demo"];
+const CONTENT_VIEWS = ["start"];
+const R = {}, IMG = {}, IMGS = {}, ARR = {}, ARRV = {};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+
+// ---------- język ----------
+const DICT = window.LS_I18N;
+function pickLang() {
+  try { const q = new URLSearchParams(location.search).get("lang"); if (q && DICT[q]) return q; } catch (e) {}
+  const s = ls.get("landsight.lang"); if (s && DICT[s]) return s;
+  return (navigator.language || "pl").toLowerCase().startsWith("pl") ? "pl" : "en";
+}
+let LANG = pickLang();
+function t(key, vars) {
+  let v = DICT[LANG][key]; if (v === undefined) v = DICT.pl[key]; if (v === undefined) return key;
+  if (vars) v = v.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? vars[k] : ""));
+  return v;
+}
+const loc = () => t("meta.locale");
+const fmt = (v, d = 1) => Number(v).toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt0 = v => Math.round(v).toLocaleString(loc());
+const isDyn = id => !LOCS.includes(id);
+// Nominatim podaje "16, Działkowicza, Zabobrze, …, Polska": numer domu przenosimy za ulicę, kraj pomijamy
+const HOUSE_NR = /^\d+[a-zA-Z]?(\s*[/-]\s*\d+[a-zA-Z]?)?$/;
+const addrParts = s => { const p = String(s || "").split(",").map(x => x.trim()).filter(Boolean);
+  if (p.length > 1 && /^(Polska|Poland)$/i.test(p[p.length - 1])) p.pop();
+  if (p.length > 1 && HOUSE_NR.test(p[0]) && !/^\d/.test(p[1])) return { p: [`${p[1]} ${p[0]}`, ...p.slice(2)], house: true };
+  return { p, house: false }; };
+const fmtAddr = s => addrParts(s).p.join(", ");
+const shortLabel = s => { const { p, house } = addrParts(s); return p.slice(0, house ? 1 : 2).join(", "); };
+const locName = id => isDyn(id) ? (shortLabel(R[id] && R[id].name) || id) : t(`loc.${id}.name`);
+const locKind = id => isDyn(id) ? t("dyn.kind") : t(`loc.${id}.kind`);
+// warstwy: demo z plików data/<id>/, raporty na żądanie z data URI w pakiecie
+const asset = (r, name) => r.layers ? r.layers[name] : `data/${r.id}/${name}`;
+const AK = (r, name) => `${r.id}/${name}`;
+const wcName = code => t("wc." + code);
+const dateFmt = d => d.split("-").reverse().join(".");
+const evPre = r => r.event && r.event.pre_date && r.layers ? dateFmt(r.event.pre_date) : (r.years.find(y => y.year === 2024) ? dateFmt(r.years.find(y => y.year === 2024).date) : "");
+
+function applyStatic() {
+  document.documentElement.lang = LANG;
+  document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-attr]").forEach(el => el.dataset.i18nAttr.split(";").forEach(p => { const [a, k] = p.split(":"); el.setAttribute(a, t(k)); }));
+  document.querySelectorAll(".lang button").forEach(b => b.setAttribute("aria-pressed", b.dataset.lang === LANG));
+}
+const contentCache = {};
+async function loadContent() {
+  await Promise.all(CONTENT_VIEWS.map(async v => {
+    const key = LANG + "/" + v;
+    if (!contentCache[key]) contentCache[key] = fetch(`content/${key}.html`).then(r => { if (!r.ok) throw new Error(key); return r.text(); });
+    $("v-" + v).innerHTML = await contentCache[key];
+  }));
+  if (reportsLoaded) renderLocCards();
+  const hc = $("hero-compare"); if (hc) bindCompare(hc);
+  bindSearch($("hq"), $("hsugg"));
+  apiReady.then(() => document.querySelectorAll("[data-api-only]").forEach(el => { el.hidden = !API; }));
+}
+async function setLang(l) {
+  if (!DICT[l] || l === LANG) return; LANG = l; ls.set("landsight.lang", l);
+  applyStatic(); await loadContent();
+  if (mapReady) { renderChips(); bindAskChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest(".lang button"); if (b) setLang(b.dataset.lang);
+  const a = e.target.closest("[data-scroll]");
+  if (a) { e.preventDefault(); const el = document.getElementById(a.getAttribute("href").slice(1)); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+});
+
+// ---------- routing ----------
+let state = { loc: "wilanow", layer: "aerial", yi: -1, cmp: false, split: 0.5, zoom: 1, cx: 200, cy: 200 };
+function route() {
+  if (!reportsLoaded) return;                      // pierwsze wywołanie następuje po wczytaniu raportów demo
+  const h = (location.hash || "#start").slice(1);
+  let view = "start";
+  if (VIEWS.includes(h)) view = h;
+  else if (LOCS.includes(h)) { view = "demo"; if (state.loc !== h) selectLoc(h); }
+  else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (mapReady) openDynamic(h); }
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
+  document.querySelectorAll(".nav-links a").forEach(a => { if (a.dataset.route === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  const anchor = document.getElementById(h);
+  if (h === "szukaj") { window.scrollTo({ top: 0, behavior: "instant" }); setTimeout(() => { const q = $("hq"); if (q) q.focus(); }, 30); }
+  else if (anchor && !anchor.classList.contains("view")) setTimeout(() => anchor.scrollIntoView({ block: "start" }), 30); else window.scrollTo({ top: 0, behavior: "instant" });
+  if (view === "demo") { if (!mapReady) initDemo(); else resizeMap(); }
+}
+window.addEventListener("hashchange", route);
+
+// ---------- ładowanie ----------
+function loadImg(key, src) {
+  if (!IMG[key]) IMG[key] = new Promise((res, rej) => { const i = new Image(); i.onload = () => { IMGS[key] = i; res(i); }; i.onerror = () => rej(new Error(key)); i.src = src; });
+  return IMG[key];
+}
+function loadGray(key, src) {
+  if (!ARR[key]) ARR[key] = (async () => {
+    const im = await loadImg(key, src); const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
+    const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(im, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data; const a = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < a.length; i++) a[i] = d[i * 4];
+    ARRV[key] = a; return a;
+  })();
+  return ARR[key];
+}
+let reportsLoaded = false;
+const loadReports = () => Promise.all(LOCS.map(async id => { R[id] = applyGov(await (await fetch(`data/${id}/report.json`)).json()); })).then(() => { reportsLoaded = true; });
+
+// ---------- oceny i teksty raportu ----------
+const lvl = s => s >= 75 ? ["good", t("lvl.low")] : s >= 45 ? ["warn", t("lvl.mid")] : ["bad", t("lvl.high")];
+const grade = v => t(v >= 85 ? "grade.a" : v >= 70 ? "grade.b" : v >= 55 ? "grade.c" : "grade.d");
+const gradeColor = v => v >= 70 ? "var(--good)" : v >= 55 ? "var(--warn)" : "var(--bad)";
+function catsFor(r) {
+  const m = r.metrics, s = r.scores, noWater = m.water_dist >= 4000;
+  return [
+    { k: "flood", s: s.flood, layer: r.isok ? "isok" : r.event ? "event" : "flood",
+      why: (r.isok ? isokWhy(r) + " " : "") + (r.event ? (r.event.near_pct > 0 ? t("why.floodEvent", { d: dateFmt(r.event.date), p: fmt(r.event.near_pct), h: fmt(m.hand) }) : t("why.floodEventFar", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), h: fmt(m.hand) })) : noWater ? t("why.floodNone") : m.water_dist > 1000 ? t("why.floodFar", { d: fmt0(m.water_dist) }) : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) })) },
+    { k: "heat", s: s.heat, layer: "heat", why: t("why.heat", { v: fmt(m.heat * 100, 0), a: fmt(m.heat_aoi * 100, 0) }) },
+    { k: "green", s: s.green, layer: "ndvi", inv: true, why: t("why.green", { g: fmt(m.green500), y: r.first, g0: fmt(m.green_first) }) },
+    { k: "terrain", s: s.terrain, layer: "relief", why: t("why.terrain", { s: fmt(m.slope), e: fmt0(r.dem.at) }) + (m.slope > 12 ? t("why.terrainSteep") : "") },
+    { k: "stability", s: s.stability, layer: "change", why: t("why.change", { c: fmt(m.change_1k), y: r.first, l: fmt(m.loss_ha) }) },
+  ];
+}
+function summaryFor(r) {
+  const m = r.metrics, s = r.scores, P = [], g = fmt(m.green500, 0);
+  const i = r.isok;
+  if (i && (i.hist_pt || i.haz_pt || i.hist_near > 5)) P.push(i.hist_pt ? t("sum.isokHistPt", { d: histDate(i) || "—" }) : i.haz_pt ? t("sum.isokHazPt") : t("sum.isokHistNear", { p: fmt(i.hist_near, 0), d: histDate(i) || "—" }));
+  const govFlood = i && (i.hist_pt || i.haz_pt || i.hist_near > 5);
+  if (r.event && govFlood) P.push(t("sum.eventShort", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }));
+  else if (r.event) P.push(t("sum.event", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), near: r.event.near_pct > 0 ? t("sum.eventNear") : "" }));
+  else if (i && (i.hist_pt || i.haz_pt || i.hist_near > 5)) { /* ocena powodzi już opisana danymi urzędowymi */ }
+  else if (s.flood >= 80) P.push(m.water_dist >= 4000 ? t("sum.floodNone") : m.water_dist > 1000 ? t("sum.floodFar", { d: fmt0(m.water_dist) }) : t("sum.floodLow", { h: fmt(m.hand) }));
+  else P.push(t("sum.floodMid", { h: fmt(m.hand) }));
+  P.push(t(s.heat < 40 ? "sum.heatHigh" : s.heat >= 70 ? "sum.heatLow" : "sum.heatMid", { g }));
+  P.push(m.loss_ha > 40 ? t("sum.chgHigh", { y: r.first, l: fmt(m.loss_ha, 0) }) : m.loss_ha > 12 ? t("sum.chgMid", { y: r.first, l: fmt(m.loss_ha, 0) }) : t("sum.chgLow"));
+  if (m.slope > 12) P.push(t("sum.slope", { s: fmt(m.slope, 0) }));
+  return P;
+}
+
+
+// ---------- dane urzędowe: ISOK/WORP (Wody Polskie) i działka (ULDK GUGiK) ----------
+// Ta sama logika co scripts/gov_data.py (raporty demo mają te pola policzone z góry).
+function applyGov(r) {
+  if (!r.scores_raw) r.scores_raw = { ...r.scores };
+  const s = { ...r.scores_raw }, i = r.isok;
+  if (i) {
+    const cap = i.hist_pt ? 20 : i.haz_pt ? 50 : i.hist_near > 5 ? 55 : i.haz_near > 20 ? 70 : 100;
+    s.flood = Math.min(s.flood, cap);
+  }
+  let total = Math.round(s.flood * 0.32 + s.heat * 0.2 + s.green * 0.2 + s.terrain * 0.16 + s.stability * 0.12);
+  if (s.flood < 40) total = Math.min(total, 55);
+  s.total = total; r.scores = s; return r;
+}
+const histDate = i => i && i.hist_dates && i.hist_dates.length ? i.hist_dates.map(d => monthYear(d)).join(", ") : "";
+const monthYear = ym => { const [y, m] = ym.split("-").map(Number); return new Date(y, m - 1, 15).toLocaleDateString(loc(), { month: "long", year: "numeric" }); };
+function isokWhy(r) {
+  const i = r.isok; if (!i) return "";
+  if (i.hist_pt) return t("why.isokHistPt", { d: histDate(i) || "—" });
+  if (i.haz_pt) return t("why.isokHazPt") + (i.hist_near > 0 ? " " + t("why.isokHistNear", { p: fmt(i.hist_near, 0), d: histDate(i) || "—" }) : "");
+  if (i.hist_near > 0) return t("why.isokHistNear", { p: fmt(i.hist_near, 0), d: histDate(i) || "—" });
+  if (i.haz_near > 0) return t("why.isokHazNear", { p: fmt(i.haz_near, 0) });
+  return t("why.isokNone");
+}
+const WORP = "https://wody.isok.gov.pl/wss/INSPIRE/INSPIRE_NZ_HY_WORP_WMS?SERVICE=WMS&VERSION=1.3.0&";
+async function ensureGov(r) {
+  if (r.isok && r.parcel !== undefined) return false;
+  const n = r.px, epsg = 25800 + r.epsg % 100, b = r.bounds.join(","), px = Math.min(n - 1, Math.floor(r.pin[0] * n)), py = Math.min(n - 1, Math.floor(r.pin[1] * n));
+  const c = document.createElement("canvas"); c.width = c.height = n; const x = c.getContext("2d", { willReadFrequently: true });
+  const mask = async layer => {
+    const blob = await (await fetch(`${WORP}REQUEST=GetMap&LAYERS=${layer}&STYLES=&CRS=EPSG:${epsg}&BBOX=${b}&WIDTH=${n}&HEIGHT=${n}&FORMAT=image/png&TRANSPARENT=TRUE`)).blob();
+    const bmp = await createImageBitmap(blob); x.clearRect(0, 0, n, n); x.drawImage(bmp, 0, 0);
+    const d = x.getImageData(0, 0, n, n).data, m = new Uint8Array(n * n);
+    for (let k = 0; k < m.length; k++) m[k] = d[k * 4 + 3] > 0 ? 1 : 0;
+    const out = x.createImageData(n, n); for (let k = 0; k < m.length; k++) { const v = m[k] * 255; out.data[k * 4] = out.data[k * 4 + 1] = out.data[k * 4 + 2] = v; out.data[k * 4 + 3] = 255; }
+    x.putImageData(out, 0, 0); return { m, uri: c.toDataURL("image/png") };
+  };
+  try {
+    if (!r.isok) {
+      const [haz, hist] = await Promise.all([mask("NZ.HazardArea"), mask("NZ.ObservedEvent")]);
+      let nd = 0, hz = 0, hs = 0, best = -1, bd = 1e9;
+      for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) { const d2 = (yy - py) ** 2 + (xx - px) ** 2; if (d2 * 100 > 250 * 250) continue;
+        const k = yy * n + xx; nd++; hz += haz.m[k]; hs += hist.m[k]; if (hist.m[k] && d2 < bd) { bd = d2; best = k; } }
+      let dates = [];
+      if (best >= 0) { try { const tx = await (await fetch(`${WORP}REQUEST=GetFeatureInfo&LAYERS=NZ.ObservedEvent&QUERY_LAYERS=NZ.ObservedEvent&STYLES=&CRS=EPSG:${epsg}&BBOX=${b}&WIDTH=${n}&HEIGHT=${n}&I=${best % n}&J=${Math.floor(best / n)}&INFO_FORMAT=text/plain&FEATURE_COUNT=5`)).text();
+        dates = [...new Set([...tx.matchAll(/validfrom = (\d{4}-\d{2})/g)].map(m => m[1]))].sort(); } catch (e) {} }
+      r.isok = { haz_pt: !!haz.m[py * n + px], hist_pt: !!hist.m[py * n + px], haz_near: +(hz / nd * 100).toFixed(1), hist_near: +(hs / nd * 100).toFixed(1), hist_dates: dates, source: "WORP 2025, Wody Polskie (INSPIRE)" };
+      r.layers["isok_haz.png"] = haz.uri; r.layers["isok_hist.png"] = hist.uri;
+    }
+    if (r.parcel === undefined) r.parcel = await fetchParcel(r);
+  } catch (e) { console.warn("dane urzędowe niedostępne", e); return false; }
+  applyGov(r);
+  const { layers, ...report } = r; await idb.put(r.id, { report, layers }); recent.add(r);
+  return true;
+}
+async function fetchParcel(r) {
+  try {
+    const crs0 = "EPSG:" + r.epsg; if (!proj4.defs(crs0)) proj4.defs(crs0, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+    const [b0, , b2, b3] = r.bounds, [plon, plat] = proj4(crs0, "EPSG:4326", [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - r.bounds[1])]);   // działka pod pinezką
+    const tx = await (await fetch(`https://uldk.gugik.gov.pl/?request=GetParcelByXY&xy=${plon},${plat},4326&result=geom_wkt,id,voivodeship,county,commune,region,parcel&srid=4326`)).text();
+    const lines = tx.trim().split("\n"); if (lines[0].trim() !== "0" || lines.length < 2) return null;
+    const parts = lines[1].split("|"), crs = "EPSG:" + r.epsg;
+    if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+    const tr = proj4("EPSG:4326", crs), [bx0, , , by1] = r.bounds;
+    const utm = [...parts[0].matchAll(/(-?\d+\.\d+) (-?\d+\.\d+)/g)].map(m => tr.forward([+m[1], +m[2]]));
+    let a = 0; for (let k = 0; k < utm.length; k++) { const [x0, y0] = utm[k], [x1, y1] = utm[(k + 1) % utm.length]; a += x0 * y1 - x1 * y0; }
+    return { id: parts[1] || "", commune: parts[4] || "", region: parts[5] || "", number: parts[6] || "", area_m2: Math.round(Math.abs(a) / 2),
+      ring: utm.map(([X, Y]) => [+((X - bx0) / 10).toFixed(2), +((by1 - Y) / 10).toFixed(2)]), source: "ULDK GUGiK" };
+  } catch (e) { return null; }
+}
+function drawParcel(r, ox, oy, s, g = ctx) {
+  const ring = r.parcel && r.parcel.ring; if (!ring || ring.length < 3) return;
+  g.beginPath(); ring.forEach(([x, y], k) => (k ? g.lineTo : g.moveTo).call(g, ox + x * s, oy + y * s)); g.closePath();
+  g.lineJoin = "round"; g.lineWidth = Math.max(3, s * 0.5); g.strokeStyle = "rgba(0,0,0,.55)"; g.stroke();
+  g.lineWidth = Math.max(1.6, s * 0.25); g.strokeStyle = "#FFD60A"; g.stroke();
+  g.fillStyle = "rgba(255,214,10,.12)"; g.fill();
+}
+const parcelLine = p => p ? t("parcel.line", { id: p.id, a: p.area_m2 >= 10000 ? fmt(p.area_m2 / 10000, 2) + " ha" : fmt0(p.area_m2) + " m²", r: [p.region, p.commune].filter(Boolean).join(", ") }) : "";
+
+// ---------- start ----------
+function renderLocCards() {
+  const el = $("loc-cards"); if (!el) return;
+  el.innerHTML = LOCS.map(id => { const r = R[id], v = r.scores.total, [cl, lb] = lvl(r.scores.flood);
+    return `<a class="loc-card" href="#${id}"><img src="${asset(r, `rgb_${r.last}.jpg`)}" alt="${esc(t("img.sat", { n: locName(id) }))}" loading="lazy"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="s"><span class="mono" style="font-size:22px;font-weight:500;color:${gradeColor(v)}">${v}<span style="font-size:12px;color:var(--ink-3)">/100</span></span><span class="pill ${cl}">${esc(t("card.floodShort", { lvl: lb.toLowerCase() }))}</span></span></div></a>`; }).join("");
+  const ms = $("m-scenes"); if (ms) ms.textContent = fmt0(LOCS.reduce((a, id) => a + R[id].metrics.n_scenes, 0));
+}
+function bindCompare(el) {
+  const set = p => { p = Math.max(0, Math.min(100, p)); el.style.setProperty("--split", p + "%"); el.setAttribute("aria-valuenow", Math.round(p)); };
+  let drag = false;
+  const at = e => { const b = el.getBoundingClientRect(); set((e.clientX - b.left) / b.width * 100); };
+  el.addEventListener("pointerdown", e => { drag = true; el.classList.remove("scanning"); el.setPointerCapture(e.pointerId); at(e); });
+  el.addEventListener("pointermove", e => { if (drag) at(e); });
+  el.addEventListener("pointerup", () => drag = false);
+  el.addEventListener("keydown", e => { const v = +el.getAttribute("aria-valuenow"); if (e.key === "ArrowLeft" || e.key === "ArrowRight") { el.classList.remove("scanning"); set(v + (e.key === "ArrowLeft" ? -5 : 5)); } });
+  el.addEventListener("animationend", e => { if (e.animationName === "fadein") el.classList.remove("scanning"); });
+}
+
+// ---------- palety ----------
+const WCC = { 10: "#006400", 20: "#FFBB22", 30: "#FFFF4C", 40: "#F096FF", 50: "#FA0000", 60: "#B4B4B4", 70: "#F0F0F0", 80: "#0064C8", 90: "#0096A0", 95: "#00CF75", 100: "#FAE6A0" };
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+function ramp(stops) {
+  const lut = new Uint8ClampedArray(256 * 4);
+  for (let i = 0; i < 256; i++) { const x = i / 255; let k = 0; while (k < stops.length - 2 && x > stops[k + 1][0]) k++;
+    const [t0, c0, a0] = stops[k], [t1, c1, a1] = stops[k + 1]; const u = Math.max(0, Math.min(1, (x - t0) / ((t1 - t0) || 1)));
+    const A = hex(c0), B = hex(c1); for (let j = 0; j < 3; j++) lut[i * 4 + j] = A[j] + (B[j] - A[j]) * u; lut[i * 4 + 3] = 255 * (a0 + (a1 - a0) * u); }
+  return lut;
+}
+const LUT = {
+  ndvi: ramp([[0, "#2A3140", 1], [0.45, "#6B6A72", 1], [0.5, "#A88B66", 1], [0.6, "#D9C77F", 1], [0.68, "#A9C46A", 1], [0.78, "#4E9A48", 1], [0.9, "#1A5C2C", 1], [1, "#0B3A1A", 1]]),
+  heat: ramp([[0, "#FFE08A", 0], [0.25, "#FFE08A", 0], [0.4, "#FFC94D", 0.55], [0.6, "#F77F00", 0.78], [0.8, "#D62828", 0.88], [1, "#6A040F", 0.95]]),
+  flood: ramp([[0, "#7CC6FF", 0], [0.06, "#7CC6FF", 0], [0.2, "#7CC6FF", 0.55], [0.55, "#2F6BFF", 0.8], [1, "#3A1FB8", 0.92]]),
+  water: ramp([[0, "#BFE6FF", 0], [0.004, "#BFE6FF", 0.5], [0.3, "#5AA9F0", 0.8], [1, "#0A3FC4", 0.95]]),
+  lst: ramp([[0, "#2C4BA0", 1], [0.2, "#4A8BC4", 1], [0.4, "#A6D6E0", 1], [0.52, "#FFF3B0", 1], [0.68, "#FDB863", 1], [0.84, "#EE6A3C", 1], [1, "#A3122A", 1]]),
+  relief: ramp([[0, "#2F5D3A", 1], [0.25, "#6E9A55", 1], [0.5, "#C8B77A", 1], [0.75, "#B08A62", 1], [1, "#F2EEE6", 1]]),
+};
+const LAYERS = [
+  { id: "aerial", sw: "linear-gradient(135deg,#8a8f7a,#d8d2bd)" },
+  { id: "rgb", sw: "linear-gradient(135deg,#5b7a4a,#b9a27f)", time: true },
+  { id: "ndvi", sw: "linear-gradient(90deg,#A88B66,#D9C77F,#4E9A48,#1A5C2C)", time: true, more: true },
+  { id: "change", sw: "linear-gradient(90deg,#FF4D3D,#3FD6C2)" },
+  { id: "landcover", sw: "linear-gradient(90deg,#006400,#FFFF4C,#FA0000,#0064C8)", more: true },
+  { id: "flood", sw: "linear-gradient(90deg,#7CC6FF,#3A1FB8)", more: true },
+  { id: "water", sw: "linear-gradient(90deg,#BFE6FF,#0A3FC4)", more: true },
+  { id: "heat", sw: "linear-gradient(90deg,#FFC94D,#D62828)" },
+  { id: "relief", sw: "linear-gradient(90deg,#2F5D3A,#C8B77A,#F2EEE6)" },
+  { id: "mpzp", sw: "linear-gradient(135deg,#F4D35E,#E76F51 55%,#7FB069)" },
+  { id: "slide", sw: "linear-gradient(135deg,#E63946 0 45%,#FFB703 45%)", more: true },
+  { id: "media", sw: "linear-gradient(90deg,#2F6BFF 0 33%,#E63946 33% 66%,#F2B705 66%)" },
+  { id: "view", sw: "conic-gradient(from 150deg at 50% 100%,#58A6FF 0 60deg,#3B4252 60deg)" },
+  { id: "permits", sw: "radial-gradient(circle at 35% 40%,#2F9E6E 0 22%,transparent 24%),radial-gradient(circle at 70% 65%,#E8590C 0 22%,transparent 24%),#3B4252" },
+];
+const EVENT_LAYER = { id: "event", event: true };
+const ISOK_LAYER = { id: "isok", sw: "linear-gradient(90deg,#9ED8F5,#1F4FD1)" };
+const layerDef = id => id === "isok" ? ISOK_LAYER : id === "event" ? EVENT_LAYER : LAYERS.find(l => l.id === id);
+
+// ---------- demo ----------
+let mapReady = false, cv, ctx, dpr = 1, size = 600, comp = {}, playing = null, hover = null;
+function renderChips() {
+  if (!$("loc-chips")) return;
+  $("loc-chips").innerHTML = LOCS.map(id => `<button class="chip" data-loc="${id}" aria-pressed="${state.loc === id}"><span class="dot" style="background:${gradeColor(R[id].scores.total)}"></span>${esc(locName(id))}</button>`).join("");
+}
+function initDemo() {
+  mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
+  renderChips();
+  $("loc-chips")?.addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
+  bindSearch($("q"), $("sugg")); bindMap(); bindAsk(); bindDynamic(); initGL();
+  new ResizeObserver(resizeMap).observe($("stage"));
+  const h = location.hash.slice(1);
+  const saved = ls.get("landsight.loc");
+  if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { selectLoc(state.loc, true); openDynamic(h); }
+  else selectLoc(LOCS.includes(h) ? h : (LOCS.includes(saved) ? saved : state.loc), true);
+}
+function resizeMap() {
+  if (!cv) return; const b = $("stage").getBoundingClientRect(); if (!b.width) return;
+  dpr = Math.min(window.devicePixelRatio || 1, 2); size = b.width; cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.width * dpr); glResize(); draw();
+}
+async function selectLoc(id, force) {
+  if (!R[id]) return; if (!force && state.loc === id && mapReady && comp.id === id) return;
+  if (state.loc !== id) state.layer = "aerial";   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego
+  state.loc = id; if (!isDyn(id)) ls.set("landsight.loc", id); const r = R[id];
+  if (!mapReady) return;
+  state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
+  if (state.layer === "event" && !r.event) state.layer = "rgb";
+  document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
+  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadView(r); loadSlide(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  $("loading").hidden = false; comp = { id };
+  const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
+  const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
+  const [g] = await Promise.all([
+    Promise.all(grays.map(n => gl(n + ".png"))),
+    Promise.all(r.years.map(y => gl(`ndvi_${y.year}.png`))),
+    Promise.all(r.years.map(y => il(`rgb_${y.year}.jpg`))),
+    r.event ? il("rgb_event.jpg") : null,
+    r.event && r.layers && r.layers["rgb_event_pre.jpg"] ? il("rgb_event_pre.jpg") : null,
+  ]);
+  if (state.loc !== id) return;
+  grays.forEach((n, i) => comp[n] = g[i]);
+  comp.hill = hillshade(comp.dem, r);
+  if (isDyn(id) && !(r.isok && r.parcel !== undefined)) ensureGov(r).then(async ok => {
+    if (!ok || state.loc !== id) return;
+    await Promise.all(["isok_haz", "isok_hist"].map(async nm => { comp[nm] = await loadGray(AK(r, nm + ".png"), asset(r, nm + ".png")); }));
+    renderReport(r); renderLayers(r); draw();
+  });
+  loadLabels(r);
+  $("loading").hidden = true; resizeMap(); updateReadout(null);
+}
+function renderLayers(r) {
+  const L = LAYERS.filter(l => API || l.id !== "media"); if (r.event) L.splice(1, 0, EVENT_LAYER);
+  if (r.isok) L.splice(r.event ? 2 : 1, 0, ISOK_LAYER);
+  // główne warstwy zawsze widoczne, specjalistyczne pod "Więcej warstw" (chyba że jedna z nich jest właśnie włączona)
+  const showMore = state.moreLayers || L.some(l => l.more && l.id === state.layer);
+  $("layers").innerHTML = L.filter(l => !l.more || showMore).map(l => `<button class="lyr${l.event ? " event" : ""}" data-layer="${l.id}" aria-pressed="${state.layer === l.id}">${l.event ? '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>' : `<span class="sw" style="background:${l.sw}"></span>`}${esc(t("ly." + l.id))}</button>`).join("") +
+    `<button class="lyr lyr-more" data-more="1" aria-expanded="${showMore}">${esc(t(showMore ? "ly.less" : "ly.more"))}</button>`;
+  const yi = $("year"); yi.max = r.years.length - 1; yi.value = state.yi;
+  $("ticks").innerHTML = r.years.map((y, i) => `<span data-i="${i}">’${String(y.year).slice(2)}</span>`).join("");
+  setLayer(state.layer);
+}
+function setLayer(id) {
+  if (layerDef(id) && layerDef(id).more && !document.querySelector(`#layers [data-layer="${id}"]`) && R[state.loc]) { state.layer = id; state.moreLayers = true; return renderLayers(R[state.loc]); }
+  if (id === "media" && state.layer !== "media" && R[state.loc] && state.zoom < 8) { const r0 = R[state.loc]; zoomTo(r0.pin[0] * r0.px, r0.pin[1] * r0.px, 10, true); }   // okno sieci ma tylko 200 m
+  if (!GLON() && id !== "media" && state.zoom > 6) state.zoom = 6;   // większe przybliżenie tylko dla okna sieci
+  state.layer = id;
+  document.querySelectorAll("#layers .lyr").forEach(b => b.setAttribute("aria-pressed", b.dataset.layer === id));
+  const timed = !!layerDef(id).time, cmpOK = timed || id === "event";
+  $("play").disabled = !timed; $("year").disabled = !timed; $("play").style.opacity = timed ? 1 : .35; $("year").parentElement.style.opacity = timed ? 1 : .35;
+  $("cmp").disabled = !cmpOK; $("cmp").parentElement.style.opacity = cmpOK ? 1 : .35;
+  if (!cmpOK) { $("cmp").checked = false; state.cmp = false; }
+  const r = R[state.loc];
+  $("layer-note").textContent = id === "event" && r.event ? t("ln.event", { d: dateFmt(r.event.date), p: evPre(r) }) : t("ln." + id); renderLegend(id); draw();
+}
+function renderLegend(id) {
+  const g = (lut, a = 0, b = 255) => { const s = []; for (let i = a; i <= b; i += (b - a) / 8) { const k = Math.round(i) * 4; s.push(`rgb(${LUT[lut][k]},${LUT[lut][k + 1]},${LUT[lut][k + 2]})`); } return `linear-gradient(90deg,${s.join(",")})`; };
+  const r = R[state.loc]; let h = "";
+  const cls = (c, txt) => `<span class="cls"><i style="background:${c}"></i>${esc(txt)}</span>`;
+  if (id === "isok") h = `<span class="cls"><i style="background:#9ED8F5"></i>${esc(t("lg.isokHaz"))}</span><span class="cls"><i style="background:#1F4FD1"></i>${esc(t("lg.isokHist"))}${r.isok && histDate(r.isok) ? " (" + esc(histDate(r.isok)) + ")" : ""}</span><span class="cls"><i style="background:#FFD60A"></i>${esc(t("lg.parcel"))}</span>`;
+  else if (id === "rgb") h = `<span class="mono">${esc(t("lg.scene", { s: r.years[state.yi].scene }))}</span>`;
+  else if (id === "aerial") h = `<span>${esc(t("lg.aerial"))}</span>`;
+  else if (id === "ndvi") h = `<span>${fmt(0)}</span><span class="ramp" style="background:${g("ndvi", 128, 255)}"></span><span>${fmt(0.9)} NDVI</span>`;
+  else if (id === "change") h = cls("#FF4D3D", t("lg.loss")) + cls("#3FD6C2", t("lg.gain")) + `<span class="mono">${r.first} → ${r.last}</span>`;
+  else if (id === "landcover") h = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi).map(v => cls(WCC[v.code], wcName(v.code))).join("");
+  else if (id === "flood") h = `<span>${t("lg.low")}</span><span class="ramp" style="background:${g("flood", 40, 255)}"></span><span>${t("lg.highExp")}</span>` + cls("#0B2A6B", t("lg.perm"));
+  else if (id === "water") h = `<span>${t("lg.rare")}</span><span class="ramp" style="background:${g("water", 2, 255)}"></span><span>${t("lg.always")}</span>`;
+  else if (id === "heat") { const L = LST[r.id]; h = L && L.ok ? `<span class="mono">${esc(degC(L.lo, 0))}</span><span class="ramp" style="background:${g("lst")}"></span><span class="mono">${esc(degC(L.hi, 0))}</span><span>${esc(t("lg.lst", { n: L.scenes.length }))}</span>`
+    : `<span>${t("lg.cool")}</span><span class="ramp" style="background:${g("heat", 90, 255)}"></span><span>${t("lg.hot")}</span>`; }
+  else if (id === "relief") h = `<span class="mono">${fmt0(r.dem.min)} m</span><span class="ramp" style="background:${g("relief")}"></span><span class="mono">${fmt0(r.dem.max)} ${t("ro.asl")}</span>`;
+  else if (id === "permits") { const P = PERMITS[r.id]; h = PM_GROUPS.map(g => cls(g[1], t("pm.g." + g[0]))).join("") + (P && P.items ? `<span class="mono">${esc(t("pm.legendSrc", { d: P.d ? dateFmt(P.d) : "—" }))}</span>` : ""); }
+  else if (id === "slide") { const st = SLIDE[r.id]; h = cls("#E63946", t("lg.slideEv")) + cls("#FFB703", t("lg.slideHz")) + (st && st.ok ? `<span class="mono">${esc(t("lg.slideN", { a: st.nEv, b: st.nHz }))}</span>` : st && st.failed ? `<span>${esc(t("vd.slideNa"))}</span>` : ""); }
+  else if (id === "view") { const st = VIEW[r.id]; h = st && st.ok && st.main ? cls("#58A6FF", t("lg.vwSector")) + cls("#D6336C", t("lg.vwFull")) + cls("#E8590C", t("lg.vwPart")) + `<span>${esc(t("lg.vwEye", { e: fmt(st.eye, 1) }))}</span>` : `<span>${esc(t(st && st.busy ? "vw.wait" : st && st.ok ? "vw.noneVisible" : st && st.none ? "vw.noneRange" : "vw.wait"))}</span>`; }
+  else if (id === "media") { const st = MEDIA[r.id]; h = MD_KEYS.map(k => cls(MD_COL[k], t("md.n." + k))).join("") + `<span class="mono">${esc(st && st.busy ? t("md.wait") : st && !st.ok ? t("vd.mdNa") : st && st.empty ? t("lg.mdEmpty") : t("lg.md"))}</span>`; }
+  else if (id === "mpzp") { const st = MPT[r.id]; h = `<span>${esc(t(st && st.empty ? "lg.mpzpEmpty" : "lg.mpzp"))}</span>`; }
+  else if (id === "event") h = cls("#5BC8F5", t("lg.eventHa", { ha: fmt(r.event.ha) })) + `<span class="mono">${esc(r.event.scene)}</span>`;
+  $("legend").innerHTML = h;
+}
+
+// kompozycje warstw (N × N) z pamięcią podręczną
+const cache = new Map();
+function hillshade(dem, r) {
+  const n = r.px, out = new Float32Array(n * n), k = (r.dem.max - r.dem.min) / 255, az = 315 * Math.PI / 180, alt = 45 * Math.PI / 180;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const xl = Math.max(0, x - 1), xr = Math.min(n - 1, x + 1), yu = Math.max(0, y - 1), yd = Math.min(n - 1, y + 1);
+    const dzdx = (dem[y * n + xr] - dem[y * n + xl]) * k / ((xr - xl) * 10) * 3, dzdy = (dem[yd * n + x] - dem[yu * n + x]) * k / ((yd - yu) * 10) * 3;
+    const slope = Math.atan(Math.hypot(dzdx, dzdy)), aspect = Math.atan2(dzdy, -dzdx);
+    out[y * n + x] = Math.max(0, Math.cos(alt) * Math.cos(slope) + Math.sin(alt) * Math.sin(slope) * Math.cos(az - aspect));
+  }
+  return out;
+}
+function sharpen(img, n, amount = 0.55) {     // delikatna maska wyostrzająca dla 10-metrowych zdjęć Sentinel-2
+  const c = canvasN(n), x = c.getContext("2d"); x.drawImage(img, 0, 0, n, n);
+  const d = x.getImageData(0, 0, n, n), p = d.data, src = new Uint8ClampedArray(p);
+  for (let yy = 1; yy < n - 1; yy++) for (let xx = 1; xx < n - 1; xx++) for (let ch = 0; ch < 3; ch++) {
+    const k = (yy * n + xx) * 4 + ch;
+    const blur = (src[k - 4] + src[k + 4] + src[k - n * 4] + src[k + n * 4] + 4 * src[k]) / 8;
+    p[k] = src[k] + amount * (src[k] - blur);
+  }
+  x.putImageData(d, 0, 0); return c;
+}
+const canvasN = n => { const c = document.createElement("canvas"); c.width = n; c.height = n; return c; };
+function tinted(img, n, sat, bri) {
+  const c = canvasN(n), x = c.getContext("2d"); x.drawImage(img, 0, 0, n, n);
+  const d = x.getImageData(0, 0, n, n), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { const l = 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2]; for (let j = 0; j < 3; j++) p[i + j] = (l + (p[i + j] - l) * sat) * bri; }
+  x.putImageData(d, 0, 0); return c;
+}
+// ---------- ostre warstwy ----------
+// dane 10 m rysujemy na siatce 2,5 m (gładkie krawędzie zamiast kwadratów i rozmycia) i kładziemy na zdjęciu lotniczym 25 cm;
+// mapy ISOK pobieramy jako 2048 px z WMS Wód Polskich, a rzeźbę terenu jako LiDAR ~3 m; bez nich zostaje wersja 10 m
+const UP = 4, UPS = new WeakMap();
+const vote = (c, a, b, d, e, wa, wb, wd, we) => (a === c ? wa : 0) + (b === c ? wb : 0) + (d === c ? wd : 0) + (e === c ? we : 0);
+function upsample(a, n, cls = false) {           // dwuliniowo (wartości) albo większością wag (klasy pokrycia terenu)
+  const hit = UPS.get(a); if (hit) return hit;
+  const N = n * UP, out = new a.constructor(N * N), round = !(a instanceof Float32Array);
+  const i0 = new Int32Array(N), i1 = new Int32Array(N), w = new Float32Array(N);
+  for (let X = 0; X < N; X++) { const f = Math.min(n - 1, Math.max(0, (X + 0.5) / UP - 0.5)); i0[X] = Math.floor(f); i1[X] = Math.min(n - 1, i0[X] + 1); w[X] = f - i0[X]; }
+  for (let Y = 0; Y < N; Y++) {
+    const r0 = i0[Y] * n, r1 = i1[Y] * n, wy = w[Y], o = Y * N;
+    for (let X = 0; X < N; X++) {
+      const wx = w[X], a00 = a[r0 + i0[X]], a01 = a[r0 + i1[X]], a10 = a[r1 + i0[X]], a11 = a[r1 + i1[X]];
+      if (cls) {
+        if (a00 === a01 && a00 === a10 && a00 === a11) { out[o + X] = a00; continue; }
+        const w00 = (1 - wx) * (1 - wy), w01 = wx * (1 - wy), w10 = (1 - wx) * wy, w11 = wx * wy;
+        let best = a00, bw = vote(a00, a00, a01, a10, a11, w00, w01, w10, w11);
+        for (const c of [a01, a10, a11]) { const v = vote(c, a00, a01, a10, a11, w00, w01, w10, w11); if (v > bw) { bw = v; best = c; } }
+        out[o + X] = best;
+      } else { const v = (a00 * (1 - wx) + a01 * wx) * (1 - wy) + (a10 * (1 - wx) + a11 * wx) * wy; out[o + X] = round ? Math.round(v) : v; }
+    }
+  }
+  UPS.set(a, out); return out;
+}
+function upscaleRGB(src, n, k = 3) {             // dwusześcienne powiększenie (Catmull-Rom) zdjęć Sentinel-2: ostrzej niż skalowanie przeglądarki
+  const x0 = src.getContext("2d").getImageData(0, 0, n, n).data, N = n * k, tmp = new Float32Array(N * n * 3), out = new ImageData(N, N);
+  const cr = t => { const a = Math.abs(t); return a <= 1 ? 1.5 * a ** 3 - 2.5 * a ** 2 + 1 : a < 2 ? -0.5 * a ** 3 + 2.5 * a ** 2 - 4 * a + 2 : 0; };
+  const taps = []; for (let X = 0; X < N; X++) { const f = (X + 0.5) / k - 0.5, b = Math.floor(f); taps.push([-1, 0, 1, 2].map(j => [Math.min(n - 1, Math.max(0, b + j)), cr(f - (b + j))])); }
+  for (let y = 0; y < n; y++) for (let X = 0; X < N; X++) for (let ch = 0; ch < 3; ch++) { let v = 0; for (const [i, w] of taps[X]) v += x0[(y * n + i) * 4 + ch] * w; tmp[(y * N + X) * 3 + ch] = v; }
+  const p = out.data;
+  for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) { const o = (Y * N + X) * 4; for (let ch = 0; ch < 3; ch++) { let v = 0; for (const [i, w] of taps[Y]) v += tmp[(i * N + X) * 3 + ch] * w; p[o + ch] = v; } p[o + 3] = 255; }
+  const c = canvasN(N); c.getContext("2d").putImageData(out, 0, 0); return c;
+}
+const cput = (key, c) => { cache.set(key, c); if (cache.size > 32) cache.delete(cache.keys().next().value); return c; };
+const SOFT = new WeakMap();
+function soft(a, n) {                            // dwa rozmycia 3×3: dane wody mają 30 m, bez tego po powiększeniu widać schodki
+  if (SOFT.has(a)) return SOFT.get(a);
+  let src = Float32Array.from(a), dst = new Float32Array(n * n);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let t = 0, c = 0;
+      for (let j = Math.max(0, y - 1); j <= Math.min(n - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(n - 1, x + 1); i++) { t += src[j * n + i]; c++; }
+      dst[y * n + x] = t / c; }
+    [src, dst] = [dst, src];
+  }
+  const out = Uint8Array.from(src, v => Math.round(v)); SOFT.set(a, out); return out;
+}
+const edge = v => Math.max(0, Math.min(1, (v - 100) / 55));        // miękka krawędź maski 0/255 po powiększeniu
+const OVL = { ndvi: [0, 0.7], change: [0.15, 0.62], landcover: [0.3, 0.7], flood: [0.2, 0.6], water: [0.2, 0.55], heat: [0.1, 0.55], isok: [0.25, 0.62] };   // przygaszony podkład: [nasycenie, jasność]
+function overlay(layer, yi) {                    // sama warstwa danych (przezroczysta tam, gdzie nic nie ma), 4× gęściej niż dane
+  const r = R[state.loc], id = r.id, n = r.px, N = n * UP, hi = layer === "isok" && ISOKHI[id] && ISOKHI[id].ok, lt = layer === "heat" && LST[id] && LST[id].ok;
+  const key = `ov|${id}|${layer}|${yi}|${hi ? 1 : 0}|${lt ? 1 : 0}`;
+  if (cache.has(key)) return cache.get(key);
+  const c = canvasN(N), x = c.getContext("2d");
+  if (hi) {
+    const st = ISOKHI[id], tint = (img, col) => { const tc = canvasN(N), g = tc.getContext("2d"); g.drawImage(img, 0, 0, N, N); g.globalCompositeOperation = "source-in"; g.fillStyle = col; g.fillRect(0, 0, N, N); return tc; };
+    x.drawImage(tint(st.haz, "rgba(158,216,245,.5)"), 0, 0); x.drawImage(tint(st.hist, "rgba(31,79,209,.8)"), 0, 0);
+    return cput(key, c);
+  }
+  const img = x.createImageData(N, N), p = img.data, U = a => upsample(a, n);
+  const run = (arr, f, cls) => { const u = upsample(arr, n, cls); for (let i = 0; i < u.length; i++) f(u[i], p, i * 4, i); };
+  const lut = L => (v, p, k) => { p[k] = L[v * 4]; p[k + 1] = L[v * 4 + 1]; p[k + 2] = L[v * 4 + 2]; p[k + 3] = L[v * 4 + 3]; };
+  const mix = (p, k, rgb, a) => { const As = a / 255, Ab = p[k + 3] / 255, Ao = As + Ab * (1 - As); if (!Ao) return;   // kolor nałożony na piksel ("source-over")
+    for (let j = 0; j < 3; j++) p[k + j] = (rgb[j] * As + p[k + j] * Ab * (1 - As)) / Ao; p[k + 3] = Ao * 255; };
+  switch (layer) {
+    case "ndvi": { const L = LUT.ndvi; run(ARRV[`${id}/ndvi_${r.years[yi].year}.png`], (v, p, k) => { p[k] = L[v * 4]; p[k + 1] = L[v * 4 + 1]; p[k + 2] = L[v * 4 + 2]; p[k + 3] = 155; }); break; }
+    case "change": run(comp.change, (v, p, k) => {
+      const d = (v - 128) / 160; if (d < -0.15) { p[k] = 255; p[k + 1] = 77; p[k + 2] = 61; p[k + 3] = Math.min(255, (-d - 0.1) * 700); }
+      else if (d > 0.15) { p[k] = 63; p[k + 1] = 214; p[k + 2] = 194; p[k + 3] = Math.min(230, (d - 0.1) * 600); } }); break;
+    case "landcover": run(comp.landcover, (v, p, k) => { const w = WCC[v]; if (!w) return; const h = hex(w); p[k] = h[0]; p[k + 1] = h[1]; p[k + 2] = h[2]; p[k + 3] = 125; }, true); break;
+    case "flood": { const w = U(soft(comp.water, n)), lf = lut(LUT.flood); run(comp.flood, (v, p, k, i) => { lf(v, p, k); const e = Math.max(0, Math.min(1, (w[i] - 30) / 20)); if (e > 0) mix(p, k, [11, 42, 107], 235 * e); }); break; }
+    case "water": { const lw = lut(LUT.water); run(soft(comp.water, n), (v, p, k) => lw(Math.min(255, Math.round(v * 2.55)), p, k)); break; }
+    case "heat": if (lt) { const L = LUT.lst; run(LST[id].u8, (v, p, k) => { p[k] = L[v * 4]; p[k + 1] = L[v * 4 + 1]; p[k + 2] = L[v * 4 + 2]; p[k + 3] = 165; }); break; } else { const lh = lut(LUT.heat); run(comp.heat, (v, p, k) => { lh(v, p, k); p[k + 3] *= 0.78; }); break; }
+    case "isok": { const h = U(comp.isok_hist); run(comp.isok_haz, (v, p, k, i) => { const ez = edge(v), eh = edge(h[i]);
+      if (ez > 0) { p[k] = 158; p[k + 1] = 216; p[k + 2] = 245; p[k + 3] = 120 * ez; } if (eh > 0) mix(p, k, [31, 79, 209], 200 * eh); }); break; }
+    case "event": run(comp.event, (v, p, k) => { const e = edge(v); if (e > 0) { p[k] = 91; p[k + 1] = 200; p[k + 2] = 245; p[k + 3] = 200 * e; } }); break;
+  }
+  x.putImageData(img, 0, 0); return cput(key, c);
+}
+function reliefCanvas(r) {                       // rzeźba terenu: LiDAR ~3 m, gdy już przyszedł, inaczej model 10 m wygładzony
+  const hi = RELHI[r.id] && RELHI[r.id].c; if (hi) return hi;
+  const n = r.px, N = n * UP, c = canvasN(N), x = c.getContext("2d"), img = x.createImageData(N, N), p = img.data, d = upsample(comp.dem, n), h = upsample(comp.hill, n);
+  for (let i = 0; i < d.length; i++) { const s = 0.35 + 0.75 * h[i], k = i * 4; for (let j = 0; j < 3; j++) p[k + j] = Math.min(255, LUT.relief[d[i] * 4 + j] * s); p[k + 3] = 255; }
+  x.putImageData(img, 0, 0); return c;
+}
+function composite(layer, yi) {                  // pełny obraz warstwy na podkładzie Sentinel-2 (gdy nie ma zdjęcia lotniczego) i do PDF
+  const r = R[state.loc], id = r.id, n = r.px, N = n * UP, hiR = layer === "relief" && RELHI[id] && RELHI[id].c ? 1 : 0, hiI = layer === "isok" && ISOKHI[id] && ISOKHI[id].ok ? 1 : 0;
+  const key = `${id}|${layer}|${yi}|${hiR}${hiI}${layer === "heat" && LST[id] && LST[id].ok ? 1 : 0}`;
+  if (cache.has(key)) return cache.get(key);
+  const yr = r.years[yi].year, get = y => IMGS[`${id}/rgb_${y}.jpg`];
+  const base = (im, sat, bri) => { const o = canvasN(N), x = o.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(sat == null ? im : tinted(im, n, sat, bri), 0, 0, N, N); return o; };
+  let c;
+  if (OVL[layer]) { c = base(get(layer === "ndvi" ? yr : r.last), ...OVL[layer]); c.getContext("2d").drawImage(overlay(layer, yi), 0, 0); }
+  else switch (layer) {
+    case "rgb": c = upscaleRGB(sharpen(get(yr), n), n); break;
+    case "aerial": c = upscaleRGB(sharpen(get(r.years[r.years.length - 1].year), n), n); break;
+    case "relief": c = reliefCanvas(r); break;
+    case "event": c = base(get("event")); c.getContext("2d").drawImage(overlay("event", yi), 0, 0); break;
+    case "event-pre": c = canvasN(n); c.getContext("2d").drawImage(IMGS[`${id}/rgb_event_pre.jpg`] || get(2024), 0, 0, n, n); break;
+  }
+  return cput(key, c);
+}
+// warstwa na mapie: dane na przygaszonym zdjęciu lotniczym (pełna ostrość przy każdym przybliżeniu) albo obraz z composite()
+function dim(g, d, ox, oy, W) {
+  if (glPaint(g) && !glBad(R[state.loc])) { GL.dim = d; return; }
+  g.save(); g.globalCompositeOperation = "saturation"; g.globalAlpha = 1 - d[0]; g.fillStyle = "#808080"; g.fillRect(ox, oy, W, W);
+  g.globalCompositeOperation = "multiply"; g.globalAlpha = 1; const b = Math.round(d[1] * 255); g.fillStyle = `rgb(${b},${b},${b})`; g.fillRect(ox, oy, W, W); g.restore();
+}
+function aerBase(g, k, r, ox, oy, s, W) {          // podkład: zdjęcie lotnicze (w MapLibre: nic do rysowania), a bez niego Sentinel-2
+  if (glPaint(g) ? !glBad(r) : (aerBest(r) && drawAerial(r, ox, oy, s, g, k))) return;
+  if (glPaint(g)) GL.opaque = true;
+  g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+}
+function paintLayer(g, k, r, layer, yi, ox, oy, s) {
+  const n = r.px, d = OVL[layer], W = n * s;
+  if (layer === "permits") {                       // budowy z rejestru GUNB jako ponumerowane punkty na zdjęciu lotniczym
+    aerBase(g, k, r, ox, oy, s, W);
+    dim(g, [0.2, 0.62], ox, oy, W); drawPermits(g, r, ox, oy, s); return;
+  }
+  if (layer === "slide") {                         // osuwiska i tereny zagrożone (SOPO) na przygaszonym zdjęciu lotniczym
+    aerBase(g, k, r, ox, oy, s, W);
+    dim(g, [0.3, 0.7], ox, oy, W); drawSlide(g, r, ox, oy, s); return;
+  }
+  if (layer === "view") {                          // widok na góry: klin kierunku i wysokości zasłaniające na zdjęciu lotniczym
+    aerBase(g, k, r, ox, oy, s, W);
+    dim(g, [0.25, 0.6], ox, oy, W); drawView(g, r, ox, oy, s); return;
+  }
+  if (layer === "media") {                         // sieci uzbrojenia w oknie 200 × 200 m na przygaszonym zdjęciu lotniczym
+    aerBase(g, k, r, ox, oy, s, W);
+    dim(g, [0.3, 0.75], ox, oy, W); drawParcel(r, ox, oy, s, g); drawMedia(g, r, ox, oy, s, k); return;
+  }
+  if (layer === "mpzp") {                          // rysunek planu gminy na przygaszonym zdjęciu lotniczym
+    aerBase(g, k, r, ox, oy, s, W);
+    dim(g, [0.35, 0.8], ox, oy, W);
+    const st = MPT[r.id]; if (st) { g.save(); g.globalAlpha = 0.82; st.tiles.forEach(tl => drawAffine(g, k, tl.im, tl.c, ox, oy, s)); g.restore(); }
+    return;
+  }
+  if (d && (glPaint(g) ? !glBad(r) : aerBest(r))) {
+    aerBase(g, k, r, ox, oy, s, W); dim(g, d, ox, oy, W);
+    g.drawImage(overlay(layer, yi), ox, oy, W, W);
+  } else if (layer === "aerial" && glPaint(g) && !glBad(r)) {
+    // zdjęcie lotnicze pokazuje sam MapLibre
+  } else {
+    if (glPaint(g)) GL.opaque = true;
+    g.drawImage(composite(layer, yi), ox, oy, W, W);
+    if (layer === "aerial") drawAerial(r, ox, oy, s, g, k);
+  }
+}
+// mapy zagrożenia powodziowego w 2048 px prosto z WMS Wód Polskich (CORS, ta sama siatka ETRS89/UTM co raport)
+const ISOKHI = {};
+function loadIsokHi(r) {
+  if (!r.isok || ISOKHI[r.id]) return; const st = ISOKHI[r.id] = { busy: true };
+  const u = L => `https://wody.isok.gov.pl/wss/INSPIRE/INSPIRE_NZ_HY_WORP_WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${L}&STYLES=&CRS=EPSG:${25800 + r.epsg % 100}&BBOX=${r.bounds.join(",")}&WIDTH=2048&HEIGHT=2048&FORMAT=image/png&TRANSPARENT=TRUE`;
+  const ld = src => new Promise((res, rej) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  Promise.all([ld(u("NZ.HazardArea")), ld(u("NZ.ObservedEvent"))]).then(([h, o]) => { st.haz = h; st.hist = o; st.ok = true; })
+    .catch(() => { st.failed = true; }).finally(() => { st.busy = false; if (state.loc === r.id) draw(); });
+}
+// ---------- plan miejscowy (MPZP): zbiorcza usługa GUGiK (KIMPZP) z WMS-ów gmin ----------
+const KIMPZP = "https://mapy.geoportal.gov.pl/wss/ext/KrajowaIntegracjaMiejscowychPlanowZagospodarowaniaPrzestrzennego";
+const MPT = {}, MPZP = {};
+function loadMpzpMap(r) {                         // rysunek planu: 4 kafle 2048 px (~1:5500; gminy pokazują plany dopiero od ~1:10 000)
+  if (MPT[r.id] || !window.proj4) return; const st = MPT[r.id] = { busy: true, tiles: [] };
+  const [x0, y0, x1, y1] = aerialGeom(r).bbox, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  const quads = [[x0, my, mx, y1], [mx, my, x1, y1], [x0, y0, mx, my], [mx, y0, x1, my]];
+  Promise.all(quads.map(bb => new Promise(res => {
+    const im = new Image(); im.crossOrigin = "anonymous"; im.onload = () => res({ im, c: mercPx(r, bb) }); im.onerror = () => res(null);
+    im.src = `${KIMPZP}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=raster,wektor-str&STYLES=&CRS=EPSG:3857&BBOX=${bb.map(v => v.toFixed(1)).join(",")}&WIDTH=2048&HEIGHT=2048&FORMAT=image/png&TRANSPARENT=TRUE`;
+  }))).then(ts => {
+    st.tiles = ts.filter(Boolean); st.busy = false;
+    const c = canvasN(64), x = c.getContext("2d", { willReadFrequently: true }); st.empty = true;
+    for (const tl of st.tiles) { x.clearRect(0, 0, 64, 64); x.drawImage(tl.im, 0, 0, 64, 64); try { const d = x.getImageData(0, 0, 64, 64).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) { st.empty = false; break; } } catch (e) { st.empty = false; } }
+    if (state.loc === r.id) { if (state.layer === "mpzp") renderLegend("mpzp"); draw(); }
+  });
+}
+function pinLonLat(r) {
+  const crs = "EPSG:" + r.epsg; if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+  const [b0, b1, b2, b3] = r.bounds; return proj4(crs, "EPSG:4326", [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)]);
+}
+async function loadMpzp(r) {                      // przeznaczenie terenu pod pinezką (przez Workera: formaty gmin ujednolicone w /api/mpzp)
+  if (!API || !window.proj4 || MPZP[r.id] !== undefined) return renderMpzp(r);
+  MPZP[r.id] = null; renderMpzp(r);
+  const [lon, lat] = pinLonLat(r);
+  try { const res = await fetch(`api/mpzp?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}`); MPZP[r.id] = res.ok ? await res.json() : { status: "unavailable" }; }
+  catch (e) { MPZP[r.id] = { status: "unavailable" }; }
+  if (MPZP[r.id].status === "unavailable") setTimeout(() => { if (MPZP[r.id] && MPZP[r.id].status === "unavailable") delete MPZP[r.id]; }, 60000);
+  if (state.loc === r.id) renderMpzp(r);
+}
+// symbole przeznaczenia wg rozporządzenia w sprawie planów miejscowych (najdłuższe dopasowanie od lewej)
+const MP_CODES = [["MW", "house"], ["MN", "house"], ["MU", "house"], ["ML", "build"], ["RM", "house"], ["M", "house", "MU"], ["US", "build"], ["UT", "build", "US"], ["U", "build"],
+  ["PU", "build", "P"], ["P", "build"], ["RU", "build", "P"], ["R", "nobuild"], ["ZL", "nobuild"], ["L", "nobuild", "ZL"], ["ZP", "nobuild"], ["ZN", "nobuild"], ["ZD", "nobuild"], ["ZC", "nobuild"],
+  ["Z", "nobuild", "ZN"], ["WS", "nobuild"], ["KD", "road"], ["KS", "road", "KD"], ["KK", "road", "KD"], ["KP", "road", "KD"], ["K", "road", "IT"], ["E", "road", "IT"], ["G", "road", "IT"],
+  ["IT", "road"], ["W", "road", "IT"], ["C", "road", "IT"], ["T", "road", "IT"], ["O", "road", "IT"]];
+function mpClass(sym) {
+  const s = String(sym || "").toUpperCase().replace(/^[\d\s.]+/, "").replace(/[\s.]*\d.*$/, "").split(/[\/,\s-]/)[0];
+  if (!s) return null; const m = MP_CODES.find(c => s.startsWith(c[0])); return m ? { code: m[2] || m[0], kind: m[1] } : null;
+}
+// „Spróbuj ponownie” po błędzie źródła: usuwa zapamiętany stan i woła loader jeszcze raz
+const retryBtn = k => ` <button type="button" class="retry" data-retry="${k}">${esc(t("retry"))}</button>`;
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-retry]"); if (!b) return; e.preventDefault();
+  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia] }[b.dataset.retry];
+  if (!r || !d) return; b.disabled = true; delete d[0][r.id]; d[1](r); renderVerdict(r);
+});
+function renderMpzp(r) {
+  const el = $("mpzp"); if (!el) return;
+  if (!API) { el.hidden = true; return; }
+  el.hidden = false; const d = MPZP[r.id], b = $("mpzp-b");
+  if (!d) { b.innerHTML = `<p class="muted">${esc(t("mp.loading"))}</p>`; return; }
+  let h = ""; const z = d.zones && d.zones[0], c = z && mpClass(z.symbol);
+  if (z) {
+    h += `<div class="mp-zone"><span class="mp-sym ${c ? c.kind : ""}">${esc(z.symbol || "—")}</span><div><b>${esc(z.desc || (c ? t("mp.c." + c.code) : ""))}</b>` +
+      (c ? `<span class="mp-v ${c.kind}">${esc(t("mp.v." + c.kind))}</span>` : "") + `</div></div>`;
+    if (d.zones.length > 1) h += `<p class="mp-more">${esc(t("mp.alsoNear"))} ${d.zones.slice(1).map(q => `<span class="mono">${esc(q.symbol)}</span> ${esc(q.desc)}`).join(" · ")}</p>`;
+  }
+  if (d.plan) {
+    const p = d.plan, meta = [p.resolution && t("mp.res", { n: p.resolution }), p.date].filter(Boolean).join(", ");
+    h += `<div class="mp-plan"><span class="k">${esc(t("mp.plan"))}</span><span>${esc(p.name)}${meta ? ` <span class="muted">(${esc(meta)})</span>` : ""}</span></div>`;
+    const links = [p.text && `<a href="${esc(p.text)}" target="_blank" rel="noopener">${esc(t("mp.text"))} ↗</a>`, p.drawing && `<a href="${esc(p.drawing)}" target="_blank" rel="noopener">${esc(t("mp.drawing"))} ↗</a>`].filter(Boolean);
+    if (links.length) h += `<div class="mp-links">${links.join("")}</div>`;
+    if (!z) h += `<p class="mp-info">${esc(t("mp.noZone"))}</p>`;
+  }
+  if (!z && !d.plan) h += `<p class="mp-info">${esc(t({ none: "mp.none", no_service: "mp.noService" }[d.status] || "mp.unavailable"))}${d.status === "none" || d.status === "no_service" ? "" : retryBtn("mpzp")}</p>`;
+  h += `<div class="mp-foot"><a href="#" id="mp-map">${esc(t("mp.showMap"))}</a><span>${esc(t("mp.disclaimer"))}</span></div>`;
+  b.innerHTML = h; renderVerdict(r);
+  $("mp-map").onclick = e => { e.preventDefault(); setLayer("mpzp"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+// ---------- budowy w okolicy: rejestr wniosków, decyzji i zgłoszeń GUNB ----------
+// indeks /permits (scripts/permits_index.py, odświeżany codziennie przy wdrożeniu) trzyma sprawy według jednostki i obrębu;
+// obręby wokół pinezki i położenie działek daje ULDK GUGiK (CORS), więc liczymy to w przeglądarce
+const def2180 = () => { const P = "EPSG:2180"; if (!proj4.defs(P)) proj4.defs(P, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"); return P; };
+const PERMITS = {}, PM_R = 500, PM_BUDGET = 140;
+const PM_GROUPS = [["house", "#2F9E6E"], ["flats", "#2563EB"], ["business", "#E8590C"], ["other", "#8B95A7"], ["demo", "#D6336C"]];
+const pmGroup = it => it.kind === "D" ? "demo" : it.cat === "I" ? "house" : it.cat === "XIII" ? "flats" : ["XVI", "XVII", "XVIII", "XIV"].includes(it.cat) ? "business" : "other";
+const PM_CATS = ["I", "II", "III", "V", "VIII", "XIII", "XVI", "XVII", "XVIII", "XXV"];
+const pmCat = it => PM_CATS.includes(it.cat) ? t("pm.c." + it.cat) : t("pm.cat", { c: it.cat || "?" });
+const uldk = async q => { const tx = await (await fetch(`https://uldk.gugik.gov.pl/?${q}`)).text(); const l = tx.trim().split("\n"); return l[0].trim() === "0" && l[1] ? l[1].trim() : null; };
+async function pool(items, n, f) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; try { await f(items[k], k); } catch (e) {} } })); }
+async function loadPermits(r) {
+  if (!API || !window.proj4 || PERMITS[r.id]) return;
+  const st = PERMITS[r.id] = { busy: true, items: null, scanned: 0, total: 0 }; renderPermits(r);
+  try {
+    const meta = await fetch("permits/meta.json"); if (!meta.ok) { st.none = true; throw 0; } st.d = (await meta.json()).d;
+    const crs = "EPSG:" + r.epsg, P = def2180(), [b0, b1, b2, b3] = r.bounds, X = b0 + r.pin[0] * (b2 - b0), Y = b3 - r.pin[1] * (b3 - b1);
+    const toLL = proj4(crs, "EPSG:4326"), [px, py] = proj4(crs, P, [X, Y]), back = proj4(P, crs);
+    // obręby: pinezka + punkty na okręgach 250 i 480 m
+    const pts = [[0, 0]]; for (let a = 0; a < 8; a++) for (const d of [250, 480]) pts.push([Math.cos(a * Math.PI / 4) * d, Math.sin(a * Math.PI / 4) * d]);
+    const regions = new Set();
+    await pool(pts, 6, async ([dx, dy]) => { const [lo, la] = toLL.forward([X + dx, Y + dy]); const id = await uldk(`request=GetRegionByXY&xy=${lo},${la},4326&result=id`); if (id) regions.add(id.split("|")[0]); });
+    // sprawy z indeksu dla tych obrębów
+    const byUnit = {}; for (const g of regions) { const [u, o] = g.split("."); if (u && o) (byUnit[u] = byUnit[u] || new Set()).add(o); }
+    const recs = [];
+    for (const [u, obs] of Object.entries(byUnit)) {
+      const res = await fetch(`permits/${u}.json`); if (!res.ok) continue; const j = await res.json();
+      const files = j.chunks ? [...new Set([...obs].map(o => j.chunks[o]).filter(v => v !== undefined))] : [null];
+      for (const f of files) { const d = f === null ? j : await (await fetch(`permits/${u}/${f}.json`)).json();
+        for (const o of obs) for (const x of (d.o && d.o[o]) || []) recs.push({ u, o, x }); }
+    }
+    const cases = new Map();
+    for (const { u, o, x } of recs) { const key = x[9] || `${u}.${o}.${x[0]}.${x[3]}`;
+      if (!cases.has(key)) cases.set(key, { pid: [], kind: x[1], cat: x[2], date: x[3], desc: x[4], addr: x[5], kub: x[6], inv: x[7], src: x[8] });
+      cases.get(key).pid.push(`${u}.${o}.${x[0]}`); }
+    const all = [...cases.values()].sort((a, b) => b.date.localeCompare(a.date)); st.total = all.length;
+    // położenie działek (ULDK), od najnowszych spraw, z limitem zapytań
+    const geo = new Map(), want = all.slice(0, PM_BUDGET); st.items = []; let lastPaint = 0;
+    const locate = async id => {
+      if (geo.has(id)) return geo.get(id);
+      let e = await uldk(`request=GetParcelById&id=${encodeURIComponent(id)}&result=geom_extent&srid=2180`);
+      if (!e && id.includes(".AR_")) e = await uldk(`request=GetParcelById&id=${encodeURIComponent(id.replace(/\.AR_[^.]+/, ""))}&result=geom_extent&srid=2180`);
+      const v = e ? e.split("|")[0].split(",").map(Number) : null; const c = v && v.length === 4 ? [(v[0] + v[2]) / 2, (v[1] + v[3]) / 2] : null; geo.set(id, c); return c;
+    };
+    await pool(want, 8, async it => {
+      const c = await locate(it.pid[0]); st.scanned++; if (!c) return;
+      const dist = Math.hypot(c[0] - px, c[1] - py); if (dist > PM_R) return;
+      const [ux, uy] = back.forward(c); it.dist = Math.round(dist); it.x = (ux - b0) / 10; it.y = (b3 - uy) / 10; st.items.push(it);
+      if (Date.now() - lastPaint > 700 && state.loc === r.id) { lastPaint = Date.now(); pmSort(st); renderPermits(r); if (state.layer === "permits") draw(); }
+    });
+    pmSort(st);
+  } catch (e) { if (!st.none) st.error = true; st.items = st.items || []; }
+  st.busy = false;
+  if (state.loc === r.id) { renderPermits(r); if (VIEW[r.id] && VIEW[r.id].ok) renderView(r); if (state.layer === "permits" || state.layer === "view") { renderLegend(state.layer); draw(); } }
+}
+const pmSort = st => { st.items.sort((a, b) => b.date.localeCompare(a.date)); st.items.forEach((it, i) => { it.n = i + 1; }); };
+function drawPermits(g, r, ox, oy, s) {
+  const P = PERMITS[r.id]; if (!P || !P.items) return;
+  const cx = ox + r.pin[0] * r.px * s, cy = oy + r.pin[1] * r.px * s;
+  g.save(); g.setLineDash([6, 5]); g.lineWidth = 1.5; g.strokeStyle = "rgba(255,255,255,.7)"; g.beginPath(); g.arc(cx, cy, PM_R / 10 * s, 0, 7); g.stroke(); g.restore();
+  for (const it of [...P.items].reverse()) {
+    const x = ox + it.x * s, y = oy + it.y * s, col = PM_GROUPS.find(q => q[0] === pmGroup(it))[1];
+    g.beginPath(); g.arc(x, y, 10, 0, 7); g.fillStyle = col; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
+    g.fillStyle = "#fff"; g.font = "600 10px 'IBM Plex Mono', monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(it.n, x, y + .5);
+  }
+}
+function renderPermits(r) {
+  const el = $("permits"); if (!el) return;
+  if (!API) { el.hidden = true; return; }
+  el.hidden = false; const P = PERMITS[r.id], b = $("permits-b"); renderVerdict(r);
+  if (!P) { b.innerHTML = `<p class="muted">${esc(t("pm.idle"))}</p>`; return; }
+  if (P.none || (P.error && !P.items.length)) { b.innerHTML = `<p class="mp-info">${esc(t(P.none ? "pm.noIndex" : "pm.error"))}${retryBtn("permits")}</p>`; return; }
+  const items = P.items || [];
+  const cnt = {}; items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
+  let h = `<p class="pm-sum">${esc(P.busy ? t("pm.searching", { a: P.scanned, b: Math.min(P.total, PM_BUDGET) }) : t(items.length ? "pm.sum" : "pm.none", { n: items.length }))}</p>`;
+  if (items.length) h += `<div class="pm-chips">${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `<span class="cls"><i style="background:${g[1]}"></i>${esc(t("pm.g." + g[0]))}: ${cnt[g[0]]}</span>`).join("")}</div>`;
+  const big = items.filter(it => it.kind !== "D" && (it.cat === "XIII" || ["XVI", "XVII", "XVIII"].includes(it.cat))).sort((a, b) => a.dist - b.dist)[0];
+  if (big) h += `<div class="pm-alert">${esc(t("pm.nearestBig", { what: pmCat(big), d: big.dist }))}</div>`;
+  h += `<ol class="pm-list">` + items.slice(0, 30).map(it => `<li><span class="pm-n" style="background:${PM_GROUPS.find(q => q[0] === pmGroup(it))[1]}">${it.n}</span><div>` +
+    `<b>${esc(t("pm.k." + it.kind))} · ${esc(pmCat(it))}</b><span class="pm-meta">${it.dist} m · ${esc(dateFmt(it.date))} · ${esc(t(it.src === "z" ? "pm.srcZ" : "pm.srcP"))}${it.kub >= 20 ? ` · ${fmt0(it.kub)} m³` : ""}</span>` +
+    `<span class="pm-desc">${esc(it.desc)}</span>${it.addr || it.inv ? `<span class="pm-addr">${esc([it.addr, it.inv].filter(Boolean).join(" · "))}</span>` : ""}</div></li>`).join("") + `</ol>`;
+  if (items.length > 30) h += `<p class="mp-more">${esc(t("pm.more", { n: items.length - 30 }))}</p>`;
+  if (!P.busy && P.total > PM_BUDGET) h += `<p class="mp-more">${esc(t("pm.budget", { n: PM_BUDGET, t: P.total }))}</p>`;
+  h += `<div class="mp-foot"><a href="#" id="pm-map">${esc(t("pm.showMap"))}</a><span>${esc(t("pm.disclaimer", { d: P.d ? dateFmt(P.d) : "—" }))}</span></div>`;
+  b.innerHTML = h;
+  $("pm-map").onclick = e => { e.preventDefault(); zoomTo(r.pin[0] * r.px, r.pin[1] * r.px, 2.2, true); setLayer("permits"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+// rzeźba terenu z LiDAR GUGiK w ~3 m (przez Workera, cache 30 dni), cieniowanie liczone w przeglądarce
+const RELHI = {}, RK = 3;
+async function loadReliefHi(r) {
+  if (!API || !window.proj4 || RELHI[r.id] || !r.dem) return; const st = RELHI[r.id] = { busy: true };
+  try {
+    await loadScript("assets/vendor/geotiff-2.1.3.js");
+    const P = def2180(), crs = "EPSG:" + r.epsg;
+    if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+    const f = proj4(crs, P), [bx0, by0, bx1, by1] = r.bounds, pts = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(q => f.forward(q));
+    const e0 = Math.floor(Math.min(...pts.map(q => q[0])) - 20), e1 = Math.ceil(Math.max(...pts.map(q => q[0])) + 20);
+    const n0 = Math.floor(Math.min(...pts.map(q => q[1])) - 20), n1 = Math.ceil(Math.max(...pts.map(q => q[1])) + 20);
+    const PX = 1300, res = await fetch(`api/nmt?bbox=${e0},${n0},${e1},${n1}&px=${PX}`);
+    if (!res.ok) throw new Error("nmt " + res.status);
+    const im = await (await GeoTIFF.fromArrayBuffer(await res.arrayBuffer())).getImage(), [ras] = await im.readRasters(), Wt = im.getWidth(), Ht = im.getHeight();
+    const rx = (e1 - e0) / Wt, ry = (n1 - n0) / Ht, n = r.px, N = n * RK, cell = 10 / RK;
+    const P0 = f.forward([bx0, by1]), PX1 = f.forward([bx1, by1]), PY1 = f.forward([bx0, by0]);    // afinicznie: na 4 km błąd < 1 m
+    const z = new Float32Array(N * N); let bad = 0;
+    for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) {
+      const u = (X + 0.5) / N, v = (Y + 0.5) / N, E = P0[0] + (PX1[0] - P0[0]) * u + (PY1[0] - P0[0]) * v, No = P0[1] + (PX1[1] - P0[1]) * u + (PY1[1] - P0[1]) * v;
+      const cx = (E - e0) / rx - 0.5, cy = (n1 - No) / ry - 0.5, x0 = Math.max(0, Math.min(Wt - 2, Math.floor(cx))), y0 = Math.max(0, Math.min(Ht - 2, Math.floor(cy))), wx = cx - x0, wy = cy - y0;
+      const a = ras[y0 * Wt + x0], b = ras[y0 * Wt + x0 + 1], c = ras[(y0 + 1) * Wt + x0], d = ras[(y0 + 1) * Wt + x0 + 1];
+      const val = (a * (1 - wx) + b * wx) * (1 - wy) + (c * (1 - wx) + d * wx) * wy;
+      if (!(val > -100 && val < 3000)) { bad++; z[Y * N + X] = NaN; } else z[Y * N + X] = val;
+    }
+    if (bad > N * N * 0.05) throw new Error("nmt coverage");
+    const lo = r.dem.min, span = Math.max(1, r.dem.max - r.dem.min), az = 315 * Math.PI / 180, alt = 45 * Math.PI / 180, ex = 1.6;
+    const c = canvasN(N), x = c.getContext("2d"), out = x.createImageData(N, N), p = out.data, Z = i => (Number.isNaN(z[i]) ? lo : z[i]);
+    for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) {
+      const i = Y * N + X, xl = Math.max(0, X - 1), xr = Math.min(N - 1, X + 1), yu = Math.max(0, Y - 1), yd = Math.min(N - 1, Y + 1);
+      const dzdx = (Z(Y * N + xr) - Z(Y * N + xl)) / ((xr - xl) * cell) * ex, dzdy = (Z(yd * N + X) - Z(yu * N + X)) / ((yd - yu) * cell) * ex;
+      const slope = Math.atan(Math.hypot(dzdx, dzdy)), aspect = Math.atan2(dzdy, -dzdx);
+      const hs = Math.max(0, Math.cos(alt) * Math.cos(slope) + Math.sin(alt) * Math.sin(slope) * Math.cos(az - aspect)), sh = 0.35 + 0.75 * hs;
+      const t = Math.max(0, Math.min(255, Math.round((Z(i) - lo) / span * 255))), k = i * 4;
+      for (let j = 0; j < 3; j++) p[k + j] = Math.min(255, LUT.relief[t * 4 + j] * sh); p[k + 3] = 255;
+    }
+    x.putImageData(out, 0, 0); st.c = c;
+  } catch (e) { st.failed = true; }
+  st.busy = false; if (state.loc === r.id) draw();
+}
+// ---------- temperatura: powierzchnia latem (Landsat 8/9 Collection 2 L2 z Microsoft Planetary Computer, CORS)
+// i powietrze (archiwum ERA5-Land z Open-Meteo, CORS); liczone w przeglądarce, bez pośrednika
+const PC = "https://planetarycomputer.microsoft.com/api/", LST = {}, CLIM = {}, LST_MAX = 6, LST_CHECK = 12;
+const utmCrs = r => { const c = "EPSG:" + r.epsg; if (!proj4.defs(c)) proj4.defs(c, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`); return c; };
+async function lsGrid(url, r, nearest) {          // pasmo sceny Landsat → siatka raportu n×n (afinicznie: na 4 km błąd < 1 m), NaN poza danymi
+  const im = await (await GeoTIFF.fromUrl(url, { allowFullFile: false })).getImage(), gk = im.getGeoKeys() || {}, e = gk.ProjectedCSTypeGeoKey;
+  const S = "EPSG:" + e; if (!proj4.defs(S)) proj4.defs(S, `+proj=utm +zone=${e % 100}${e > 32700 ? " +south" : ""} +datum=WGS84 +units=m +no_defs`);
+  const f = proj4(utmCrs(r), S), [bx0, by0, bx1, by1] = r.bounds, P0 = f.forward([bx0, by1]), PX = f.forward([bx1, by1]), PY = f.forward([bx0, by0]), P1 = f.forward([bx1, by0]);
+  const [ox, oy] = im.getOrigin(), [rx, ry0] = im.getResolution(), ry = Math.abs(ry0), W = im.getWidth(), H = im.getHeight();
+  const xs = [P0, PX, PY, P1].map(p => (p[0] - ox) / rx), ys = [P0, PX, PY, P1].map(p => (oy - p[1]) / ry);
+  const c0 = Math.max(0, Math.floor(Math.min(...xs)) - 2), c1 = Math.min(W, Math.ceil(Math.max(...xs)) + 2), r0 = Math.max(0, Math.floor(Math.min(...ys)) - 2), r1 = Math.min(H, Math.ceil(Math.max(...ys)) + 2);
+  const n = r.px, out = new Float32Array(n * n).fill(NaN); if (c1 - c0 < 2 || r1 - r0 < 2) return out;
+  const [src] = await im.readRasters({ window: [c0, r0, c1, r1], samples: [0] }), w = c1 - c0, h = r1 - r0;
+  for (let Y = 0; Y < n; Y++) for (let X = 0; X < n; X++) {
+    const u = (X + 0.5) / n, v = (Y + 0.5) / n, E = P0[0] + (PX[0] - P0[0]) * u + (PY[0] - P0[0]) * v, N = P0[1] + (PX[1] - P0[1]) * u + (PY[1] - P0[1]) * v;
+    const fx = (E - ox) / rx - c0 - 0.5, fy = (oy - N) / ry - r0 - 0.5;
+    if (nearest) { const ix = Math.round(fx), iy = Math.round(fy); if (ix >= 0 && iy >= 0 && ix < w && iy < h) out[Y * n + X] = src[iy * w + ix]; continue; }
+    const ix = Math.floor(fx), iy = Math.floor(fy); if (ix < 0 || iy < 0 || ix + 1 >= w || iy + 1 >= h) continue;
+    const i = iy * w + ix, a = src[i], b = src[i + 1], c = src[i + w], d = src[i + w + 1]; if (!a || !b || !c || !d) continue;
+    const dx = fx - ix, dy = fy - iy; out[Y * n + X] = ((a * (1 - dx) + b * dx) * (1 - dy) + (c * (1 - dx) + d * dx) * dy) * 0.00341802 + 149 - 273.15;   // kelwiny → °C
+  }
+  return out;
+}
+// temperatura z Landsata (~5 MB, kilka sekund) dopiero gdy panel zbliża się do ekranu, przy warstwie „Temperatura” albo przy PDF
+let lstIO = null;
+function lazyLst(r) {
+  renderTemp(r); if (lstIO) lstIO.disconnect();
+  if (LST[r.id] || !("IntersectionObserver" in window)) return loadLst(r);
+  lstIO = new IntersectionObserver(es => { if (!es.some(e => e.isIntersecting)) return; lstIO.disconnect(); lstIO = null; if (state.loc === r.id) loadLst(r); }, { rootMargin: "800px 0px" });
+  lstIO.observe($("tp-b"));
+}
+async function loadLst(r) {
+  if (!window.proj4 || LST[r.id]) return;
+  const st = LST[r.id] = { busy: true }; renderTemp(r);
+  try {
+    await loadScript("assets/vendor/geotiff-2.1.3.js");
+    const crs = utmCrs(r), [bx0, by0, bx1, by1] = r.bounds, ll = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(p => proj4(crs, "EPSG:4326", p));
+    const bbox = [Math.min(...ll.map(p => p[0])), Math.min(...ll.map(p => p[1])), Math.max(...ll.map(p => p[0])), Math.max(...ll.map(p => p[1]))];
+    const y1 = new Date().getUTCFullYear(), body = { collections: ["landsat-c2-l2"], bbox, datetime: `${y1 - 4}-06-01T00:00:00Z/${y1}-08-31T23:59:59Z`, limit: 250,
+      query: { "eo:cloud_cover": { lt: 50 }, platform: { in: ["landsat-8", "landsat-9"] } }, sortby: [{ field: "properties.eo:cloud_cover", direction: "asc" }],
+      fields: { include: ["id", "properties.datetime", "assets.qa_pixel.href", "assets.lwir11.href"], exclude: ["links", "geometry", "bbox", "stac_extensions", "stac_version", "type", "collection"] } };   // tylko potrzebne pola: ~80 kB zamiast ~3,3 MB
+    const [sr, tk] = await Promise.all([fetch(PC + "stac/v1/search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(x => x.json()),
+      fetch(PC + "sas/v1/token/landsat-c2-l2").then(x => x.json())]);
+    const seen = new Set(), cand = (sr.features || []).filter(f => /-0[678]-/.test(f.properties.datetime.slice(4, 8)))
+      .filter(f => { const d = f.properties.datetime.slice(0, 10); if (seen.has(d)) return false; seen.add(d); return true; }).slice(0, LST_CHECK);
+    const sign = u => u + (u.includes("?") ? "&" : "?") + tk.token, n = r.px, NN = n * n, ok = []; st.pending = 0;
+    for (let i = 0; i < cand.length && ok.length < LST_MAX; i += 3) {
+      await Promise.all(cand.slice(i, i + 3).map(async f => {
+        const qa = await lsGrid(sign(f.assets.qa_pixel.href), r, true); let good = 0;
+        const m = new Uint8Array(NN); for (let k = 0; k < NN; k++) { const q = qa[k]; if (q === q && !(q & 1) && (q & 192) && !(q & 58)) { m[k] = 1; good++; } }   // czyste niebo albo woda, bez chmur, cieni i śniegu
+        if (good < NN * 0.9 || ok.length + st.pending >= LST_MAX) return;
+        st.pending++;
+        const T = await lsGrid(sign(f.assets.lwir11.href), r, false); let s = 0, c = 0;
+        for (let k = 0; k < NN; k++) if (m[k] && T[k] === T[k]) { s += T[k]; c++; } else T[k] = NaN;
+        st.pending--; if (c > NN * 0.85) ok.push({ d: f.properties.datetime.slice(0, 10), id: f.id, T, mean: s / c });
+      }));
+      st.checked = Math.min(cand.length, i + 3); renderTemp(r);
+    }
+    if (ok.length < 2) { st.none = true; throw 0; }
+    ok.sort((p, q) => p.d.localeCompare(q.d));
+    // średnia z różnic względem średniej sceny: dzień z upałem i chłodniejszy dzień ważą tak samo, a luki po chmurach nie przesuwają wyniku
+    const M = ok.reduce((s, o) => s + o.mean, 0) / ok.length, sum = new Float32Array(NN), cnt = new Uint8Array(NN);
+    ok.forEach(o => { for (let k = 0; k < NN; k++) if (o.T[k] === o.T[k]) { sum[k] += o.T[k] - o.mean; cnt[k]++; } });
+    const g = new Float32Array(NN); for (let k = 0; k < NN; k++) g[k] = M + (cnt[k] ? sum[k] / cnt[k] : 0);
+    const px = r.pin[0] * n, py = r.pin[1] * n, ring = (a, rad) => { let s = 0, c = 0; for (let Y = Math.max(0, Math.floor(py - rad)); Y <= Math.min(n - 1, Math.ceil(py + rad)); Y++) for (let X = Math.max(0, Math.floor(px - rad)); X <= Math.min(n - 1, Math.ceil(px + rad)); X++) if ((X + 0.5 - px) ** 2 + (Y + 0.5 - py) ** 2 <= rad * rad && a[Y * n + X] === a[Y * n + X]) { s += a[Y * n + X]; c++; } return c ? s / c : NaN; };
+    const sorted = Float32Array.from(g).sort(), pc = q => sorted[Math.min(NN - 1, Math.round(q * (NN - 1)))];
+    const pt = ring(g, 3), near = ring(g, 50), lo = pc(0.02), hi = Math.max(pc(0.98), lo + 1);
+    let below = 0; for (let k = 0; k < NN; k++) if (g[k] < pt) below++;
+    const u8 = new Uint8Array(NN); for (let k = 0; k < NN; k++) u8[k] = Math.max(0, Math.min(255, Math.round((g[k] - lo) / (hi - lo) * 255)));
+    Object.assign(st, { ok: true, g, u8, lo, hi, pt, near, aoi: M, p5: pc(0.05), p95: pc(0.95), rank: below / NN,
+      scenes: ok.map(o => ({ d: o.d, id: o.id, aoi: o.mean, pt: ring(o.T, 3) })) });
+  } catch (e) { if (!st.none) st.failed = true; }
+  st.busy = false;
+  if (state.loc === r.id) { renderTemp(r); if (state.layer === "heat") { renderLegend("heat"); draw(); } }
+}
+async function loadClimate(r) {                   // klimat z ostatnich 10 pełnych lat; skrót zapamiętany w przeglądarce (dane zmieniają się raz w roku)
+  if (CLIM[r.id]) return renderClimate(r);
+  const y1 = new Date().getUTCFullYear() - 1, y0 = y1 - 9, key = `landsight.clim.${y1}.${r.lat.toFixed(2)},${r.lon.toFixed(2)}`;
+  try { const c = JSON.parse(ls.get(key) || "null"); if (c && c.v === 1) { CLIM[r.id] = c; return renderClimate(r); } } catch (e) {}
+  CLIM[r.id] = { busy: true }; renderClimate(r);
+  try {
+    const j = await (await fetch(`https://archive-api.open-meteo.com/v1/archive?latitude=${r.lat.toFixed(4)}&longitude=${r.lon.toFixed(4)}&start_date=${y0}-01-01&end_date=${y1}-12-31&daily=temperature_2m_mean,temperature_2m_max,temperature_2m_min&timezone=Europe%2FBerlin&models=era5_land`)).json();
+    const D = j.daily, mo = Array.from({ length: 12 }, () => [0, 0, 0, 0]), yr = {}; let hot = 0, summer = 0, frost = 0, ice = 0, trop = 0, s = 0, c = 0;
+    D.time.forEach((d, i) => { const a = D.temperature_2m_mean[i], mx = D.temperature_2m_max[i], mn = D.temperature_2m_min[i]; if (a == null || mx == null || mn == null) return;
+      const m = mo[+d.slice(5, 7) - 1]; m[0] += a; m[1] += mx; m[2] += mn; m[3]++; s += a; c++; const y = d.slice(0, 4); (yr[y] = yr[y] || [0, 0])[0] += a; yr[y][1]++;
+      if (mx >= 30) hot++; if (mx >= 25) summer++; if (mn < 0) frost++; if (mx < 0) ice++; if (mn >= 20) trop++; });
+    const ny = Object.keys(yr).length; if (!c || ny < 5) throw 0;
+    const years = Object.entries(yr).sort().map(([y, v]) => ({ y: +y, t: +(v[0] / v[1]).toFixed(2) }));
+    const C = { v: 1, y0, y1, mean: +(s / c).toFixed(2), months: mo.map(m => [m[0] / m[3], m[1] / m[3], m[2] / m[3]].map(v => +v.toFixed(2))), years,
+      hot: +(hot / ny).toFixed(1), summer: +(summer / ny).toFixed(1), frost: +(frost / ny).toFixed(1), ice: +(ice / ny).toFixed(1), trop: +(trop / ny).toFixed(1), elev: j.elevation };
+    CLIM[r.id] = C; ls.set(key, JSON.stringify(C));
+  } catch (e) { CLIM[r.id] = { failed: true }; setTimeout(() => { if (CLIM[r.id] && CLIM[r.id].failed) delete CLIM[r.id]; }, 60000); }
+  if (state.loc === r.id) renderClimate(r);
+}
+const degC = (v, d = 1) => `${fmt(v, d)} °C`, sgnC = v => `${v > 0 ? "+" : v < 0 ? "−" : ""}${fmt(Math.abs(v), 1)} °C`;
+function renderTemp(r) {
+  const b = $("tp-b"); if (!b) return; $("temp-row").hidden = false;
+  const st = LST[r.id];
+  if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(st && st.checked ? t("tp.checking", { a: st.checked }) : t("tp.loading"))}</p>`; return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t(st.none ? "tp.none" : "tp.error"))}${st.none ? "" : retryBtn("lst")}</p>`; return; }
+  const d = st.pt - st.aoi, cls = Math.abs(d) < 0.5 ? "same" : d > 0 ? "warm" : "cool";
+  const pos = v => Math.max(0, Math.min(100, (v - st.lo) / (st.hi - st.lo) * 100)).toFixed(1);
+  let h = `<div class="tp-top"><div class="tp-big"><b class="num">${esc(degC(st.pt))}</b><span>${esc(t("tp.at", { n: st.scenes.length }))}</span></div>` +
+    `<span class="tp-diff ${cls}">${esc(cls === "same" ? t("tp.same") : t(d > 0 ? "tp.warmer" : "tp.cooler", { d: sgnC(d) }))}</span></div>`;
+  h += `<div class="tp-scale"><div class="tp-bar" style="background:linear-gradient(90deg,${[0, 51, 102, 133, 173, 214, 255].map(i => `rgb(${LUT.lst[i * 4]},${LUT.lst[i * 4 + 1]},${LUT.lst[i * 4 + 2]})`).join(",")})"></div>` +
+    [["aoi", st.aoi, t("tp.mAoi")], ["near", st.near, t("tp.mNear")], ["pt", st.pt, t("tp.mPt")]].map(([k, v, l]) => `<span class="tp-m ${k}" style="left:${pos(v)}%" title="${esc(l)}: ${esc(degC(v))}"></span>`).join("") +
+    `<div class="tp-ends"><span>${esc(degC(st.lo, 0))}</span><span>${esc(degC(st.hi, 0))}</span></div></div>`;
+  h += `<dl class="tp-stats"><div><dt>${esc(t("tp.mNear"))}</dt><dd>${esc(degC(st.near))}</dd></div><div><dt>${esc(t("tp.mAoi"))}</dt><dd>${esc(degC(st.aoi))}</dd></div>` +
+    `<div><dt>${esc(t("tp.cool5"))}</dt><dd>${esc(degC(st.p5))}</dd></div><div><dt>${esc(t("tp.hot5"))}</dt><dd>${esc(degC(st.p95))}</dd></div></dl>`;
+  const S = st.scenes, W = 420, H = 150, m = { l: 34, r: 8, t: 10, b: 24 }, all = S.flatMap(s => [s.pt, s.aoi]).filter(v => v === v);
+  const v0 = Math.floor(Math.min(...all) / 5) * 5, v1 = Math.ceil(Math.max(...all) / 5) * 5 || v0 + 5, X = i => m.l + (i + 0.5) * (W - m.l - m.r) / S.length, Y = v => m.t + (1 - (v - v0) / Math.max(1, v1 - v0)) * (H - m.t - m.b);
+  let g = ""; for (let v = v0; v <= v1; v += 5) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${v}°</text>`;
+  S.forEach((s, i) => { const x = X(i); g += `<g><title>${esc(dateFmt(s.d))}: ${esc(t("tp.mPt"))} ${esc(degC(s.pt))}, ${esc(t("tp.mAoi"))} ${esc(degC(s.aoi))}</title>` +
+    (s.pt === s.pt ? `<line x1="${x}" x2="${x}" y1="${Y(s.aoi)}" y2="${Y(s.pt)}" stroke="var(--ink-3)" stroke-width="1.5"/>` : "") +
+    `<circle cx="${x}" cy="${Y(s.aoi)}" r="4" fill="var(--sunk)" stroke="var(--ink-3)" stroke-width="1.5"/>` + (s.pt === s.pt ? `<circle cx="${x}" cy="${Y(s.pt)}" r="5" fill="var(--bad)" stroke="var(--surface)" stroke-width="1.5"/>` : "") +
+    `<text x="${x}" y="${H - 7}" text-anchor="middle">${s.d.slice(8, 10)}.${s.d.slice(5, 7)}.${s.d.slice(2, 4)}</text></g>`; });
+  h += `<div class="clegend"><span><i class="tp-i pt"></i>${esc(t("tp.mPt"))}</span><span><i class="tp-i aoi"></i>${esc(t("tp.mAoi"))}</span></div><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("tp.aria"))}">${g}</svg></div>`;
+  h += `<p class="tp-note">${esc(t("tp.note", { p: fmt0(Math.max(1, Math.min(99, st.rank * 100))) }))}</p><div class="mp-foot"><a href="#" id="tp-map">${esc(t("tp.showMap"))}</a><span>${esc(t("tp.src"))}</span></div>`;
+  b.innerHTML = h; renderVerdict(r);
+  $("tp-map").onclick = e => { e.preventDefault(); setLayer("heat"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+function renderClimate(r) {
+  const b = $("cl-b"); if (!b) return; $("temp-row").hidden = false;
+  const C = CLIM[r.id];
+  if (!C || C.busy) { b.innerHTML = `<p class="muted">${esc(t("cl.loading"))}</p>`; return; }
+  if (C.failed) { b.innerHTML = `<p class="mp-info">${esc(t("cl.error"))}${retryBtn("clim")}</p>`; return; }
+  $("cl-sub").textContent = `ERA5-Land · ${C.y0}–${C.y1}`;
+  const mn = k => new Date(2020, k, 15).toLocaleDateString(loc(), { month: "short" }).replace(".", ""), mw = C.months.reduce((a, m, k) => m[0] > C.months[a][0] ? k : a, 0), mc = C.months.reduce((a, m, k) => m[0] < C.months[a][0] ? k : a, 0);
+  const h5 = C.years.slice(0, 5), t5 = C.years.slice(-5), dT = t5.reduce((s, y) => s + y.t, 0) / t5.length - h5.reduce((s, y) => s + y.t, 0) / h5.length;
+  let h = `<div class="tp-top"><div class="tp-big"><b class="num">${esc(degC(C.mean))}</b><span>${esc(t("cl.mean", { a: C.y0, b: C.y1 }))}</span></div></div>`;
+  h += `<dl class="tp-stats"><div><dt>${esc(t("cl.hot"))}</dt><dd>${esc(fmt(C.hot))}</dd></div><div><dt>${esc(t("cl.summer"))}</dt><dd>${esc(fmt(C.summer))}</dd></div>` +
+    `<div><dt>${esc(t("cl.frost"))}</dt><dd>${esc(fmt(C.frost))}</dd></div><div><dt>${esc(t("cl.ice"))}</dt><dd>${esc(fmt(C.ice))}</dd></div></dl>`;
+  const W = 420, H = 170, m = { l: 34, r: 8, t: 12, b: 24 }, lo = Math.floor(Math.min(...C.months.map(x => x[2])) / 5) * 5, hi = Math.ceil(Math.max(...C.months.map(x => x[1])) / 5) * 5;
+  const X = k => m.l + (k + 0.5) * (W - m.l - m.r) / 12, Y = v => m.t + (1 - (v - lo) / Math.max(1, hi - lo)) * (H - m.t - m.b);
+  let g = ""; for (let v = lo; v <= hi; v += 5) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"${v === 0 ? ' stroke-width="1.5"' : ""}/><text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${v}°</text>`;
+  g += `<path d="${C.months.map((x, k) => (k ? "L" : "M") + X(k).toFixed(1) + " " + Y(x[1]).toFixed(1)).join(" ")} ${C.months.slice().reverse().map((x, k) => "L" + X(11 - k).toFixed(1) + " " + Y(x[2]).toFixed(1)).join(" ")} Z" fill="var(--series-2)" opacity=".22"/>`;
+  g += `<path d="${C.months.map((x, k) => (k ? "L" : "M") + X(k).toFixed(1) + " " + Y(x[0]).toFixed(1)).join(" ")}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/>`;
+  g += C.months.map((x, k) => `<g><title>${esc(mn(k))}: ${esc(t("cl.tip", { a: degC(x[0]), mx: degC(x[1]), mn: degC(x[2]) }))}</title><circle cx="${X(k)}" cy="${Y(x[0])}" r="3.5" fill="var(--series-1)" stroke="var(--surface)" stroke-width="1.5"/><text x="${X(k)}" y="${H - 7}" text-anchor="middle">${esc(mn(k))}</text></g>`).join("");
+  h += `<div class="clegend"><span><i></i>${esc(t("cl.lMean"))}</span><span><i class="tp-i band"></i>${esc(t("cl.lBand"))}</span></div><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("cl.aria"))}">${g}</svg></div>`;
+  h += `<p class="tp-note">${esc(t("cl.note", { w: mn(mw), tw: degC(C.months[mw][0]), c: mn(mc), tc: degC(C.months[mc][0]), d: sgnC(dT), a: C.y0, b: C.y1 }))}</p>`;
+  h += `<div class="mp-foot"><span>${esc(t("cl.src"))}</span></div>`;
+  b.innerHTML = h;
+}
+// ---------- widok na góry: horyzont z modelu terenu, widoczne szczyty i to, co może je zasłonić ----------
+// teren: do 2 km LiDAR GUGiK z raportu (NMT, bez budynków i drzew), dalej Copernicus GLO-30 (przez Workera: bucket bez CORS)
+// w przeglądach 120 m (do 15 km) i 240 m (do 150 km); krzywizna Ziemi i refrakcja k = 0,13; szczyty z GeoNames (scripts/peaks_index.py)
+const VIEW = {}, VW = { peaks: null, eye: 1.7 }, VW_MAX = 150000, VW_NEAR = 1950, VW_MID = 15000, VW_RAYS = 1440, VW_DIST = [30, 50, 100, 200, 500];
+const EARTH = 6371000, drop = d => d * d / (2 * EARTH) * 0.87, D2R = Math.PI / 180;
+const VW_EYES = [1.7, 4.5, 7.5, 10.5], VW_H = { house: 9, flats: 15, business: 12, other: 8 };   // typowe wysokości: dom 2 kondygnacje, blok 4–5 kondygnacji, hala
+function vwDest(la, lo, az, d) {                  // punkt w odległości d (m) i azymucie az (rad) od (la, lo)
+  const p1 = la * D2R, dl = d / EARTH, sp = Math.sin(p1) * Math.cos(dl) + Math.cos(p1) * Math.sin(dl) * Math.cos(az), p2 = Math.asin(sp);
+  return [p2 / D2R, lo + Math.atan2(Math.sin(az) * Math.sin(dl) * Math.cos(p1), Math.cos(dl) - Math.sin(p1) * sp) / D2R];
+}
+function vwInv(la, lo, la2, lo2) {                // [odległość m, azymut rad]
+  const p1 = la * D2R, p2 = la2 * D2R, dl = (lo2 - lo) * D2R;
+  const a = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return [2 * EARTH * Math.asin(Math.min(1, Math.sqrt(a))), (Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) + 2 * Math.PI) % (2 * Math.PI)];
+}
+const gloUrl = (la, lo) => { const t = `Copernicus_DSM_COG_10_N${String(la).padStart(2, "0")}_00_E${String(lo).padStart(3, "0")}_00_DEM`; return "api/proxy?u=" + encodeURIComponent(`https://copernicus-dem-30m.s3.amazonaws.com/${t}/${t}.tif`); };
+async function gloTile(la, lo, level) {           // cały przegląd kafla 1°×1° (jeden blok COG)
+  try { const tf = await GeoTIFF.fromUrl(gloUrl(la, lo), { allowFullFile: false }), im = await tf.getImage(Math.min(level, (await tf.getImageCount()) - 1));
+    const [d] = await im.readRasters({ samples: [0] }); return { W: im.getWidth(), H: im.getHeight(), d }; }
+  catch (e) { return null; }
+}
+function vwSampler(st) {                          // wysokość terenu w (la, lo) w odległości d od obserwatora; NaN gdy brak danych
+  return (la, lo, d, gx, gy) => {
+    if (d < VW_NEAR && gx >= 0 && gy >= 0 && gx < st.n - 1 && gy < st.n - 1) {
+      const x0 = gx | 0, y0 = gy | 0, wx = gx - x0, wy = gy - y0, a = st.dem, n = st.n, i = y0 * n + x0;
+      return st.z0 + ((a[i] * (1 - wx) + a[i + 1] * wx) * (1 - wy) + (a[i + n] * (1 - wx) + a[i + n + 1] * wx) * wy) * st.zk;
+    }
+    const k = Math.floor(la) * 1000 + Math.floor(lo), t = (d < VW_MID && st.t2.get(k)) || st.t3.get(k); if (!t) return NaN;
+    const fx = (lo - Math.floor(lo)) * t.W - 0.5, fy = (Math.floor(la) + 1 - la) * t.H - 0.5;
+    const x0 = Math.max(0, Math.min(t.W - 2, Math.floor(fx))), y0 = Math.max(0, Math.min(t.H - 2, Math.floor(fy))), wx = Math.min(1, Math.max(0, fx - x0)), wy = Math.min(1, Math.max(0, fy - y0)), i = y0 * t.W + x0;
+    const v = (t.d[i] * (1 - wx) + t.d[i + 1] * wx) * (1 - wy) + (t.d[i + t.W] * (1 - wx) + t.d[i + t.W + 1] * wx) * wy;
+    return v > -500 ? v : NaN;
+  };
+}
+function vwRay(st, az, maxD, zeye) {              // największy tangens kąta wzniesienia wzdłuż promienia (do maxD) i odległość tego punktu
+  const z = st.z, g = az + st.conv, sx = Math.sin(g) / 10, sy = Math.cos(g) / 10; let best = -1, bd = 0, d = 15;
+  while (d < maxD) {
+    const near = d < VW_NEAR, [la, lo] = vwDest(st.lat, st.lon, az, d), h = z(la, lo, d, st.px + d * sx, st.py - d * sy);
+    if (h === h) { const tn = (h - drop(d) - zeye) / d; if (tn > best) { best = tn; bd = d; } }
+    d += near ? 10 : d < VW_MID ? 60 : Math.min(240, 120 + d / 1000);
+  }
+  return [best, bd];
+}
+async function loadView(r) {
+  if (!API || !window.proj4 || !r.dem || VIEW[r.id]) return;
+  const st = VIEW[r.id] = { busy: true }; renderView(r);
+  try {
+    if (!VW.peaks) VW.peaks = (await (await fetch("data/peaks.json")).json()).p;
+    await loadScript("assets/vendor/geotiff-2.1.3.js");
+    const [lon, lat] = pinLonLat(r), crs = utmCrs(r), [x0, y0] = proj4("EPSG:4326", crs, [lon, lat]), [xn, yn] = proj4("EPSG:4326", crs, [lon, lat + 0.01]);
+    Object.assign(st, { lat, lon, z0: r.dem.min, zk: (r.dem.max - r.dem.min) / 255, zg: r.dem.at, n: r.px, px: r.pin[0] * r.px, py: r.pin[1] * r.px, conv: Math.atan2(xn - x0, yn - y0) });
+    // szczyty, które mogą wystawać ponad poziom oka (z zapasem na wyższe okna)
+    const zTop = st.zg + VW_EYES[VW_EYES.length - 1];
+    const cand = []; for (const p of VW.peaks) { if (p[2] < st.zg + 120 || Math.abs(p[0] - lat) > 1.4 || Math.abs(p[1] - lon) > 2.2) continue;
+      const [d, az] = vwInv(lat, lon, p[0], p[1]); if (d < 2500 || d > VW_MAX || p[2] - drop(d) <= zTop + d * 0.002) continue; cand.push({ name: p[3], ele: p[2], lat: p[0], lon: p[1], d, az }); }
+    st.cand = cand.length;
+    if (!cand.length) { st.none = true; throw 0; }
+    const need3 = new Set(), need2 = new Set(), key = (la, lo) => Math.floor(la) * 1000 + Math.floor(lo);
+    for (const c of cand) for (let d = 0; d <= c.d; d += 4000) { const [la, lo] = vwDest(lat, lon, c.az, d); need3.add(key(la, lo)); }
+    for (let a = 0; a < 16; a++) for (const d of [0, 7000, VW_MID]) { const [la, lo] = vwDest(lat, lon, a * Math.PI / 8, d); need2.add(key(la, lo)); need3.add(key(la, lo)); }
+    st.t2 = new Map(); st.t3 = new Map(); st.tiles = need2.size + need3.size; st.loaded = 0;
+    const jobs = [...[...need2].map(k => [k, 2, st.t2]), ...[...need3].map(k => [k, 3, st.t3])];
+    await pool(jobs, 4, async ([k, lv, m]) => { const t = await gloTile(Math.floor(k / 1000), k % 1000, lv); if (t) m.set(k, t); st.loaded++; if (state.loc === r.id && st.loaded % 3 === 0) renderView(r); });
+    st.dem = comp.id === r.id && comp.dem ? comp.dem : await loadGray(AK(r, "dem.png"), asset(r, "dem.png"));
+    st.z = vwSampler(st); st.cands = cand;
+    vwCompute(st);
+    st.ok = true;
+  } catch (e) { if (!st.none) { st.failed = true; console.warn(e); } }
+  st.busy = false;
+  if (state.loc === r.id) { renderView(r); if (state.layer === "view") { renderLegend("view"); draw(); } }
+}
+function vwCompute(st) {                          // przeliczenie dla wybranej wysokości okna (dane terenu zostają w pamięci)
+  const zeye = st.zg + VW.eye; st.eye = VW.eye;
+  const hor = new Float32Array(VW_RAYS), hd = new Float32Array(VW_RAYS);
+  for (let i = 0; i < VW_RAYS; i++) { const [b, d] = vwRay(st, i / VW_RAYS * 2 * Math.PI, VW_MAX, zeye); hor[i] = Math.atan(b) / D2R; hd[i] = d; }
+  const vis = [];
+  for (const c of st.cands) {
+    // wierzchołek: wyższa z wysokości GeoNames i modelu (las na szczycie); zasłonięcie sprawdzamy do kilkuset metrów przed nim, bo model 120–240 m spłaszcza kopułę szczytu
+    if (c.zt === undefined) { const h = st.z(c.lat, c.lon, c.d, -1, -1); c.zt = Math.max(c.ele, h === h ? h : 0); }
+    const tp = (c.zt - drop(c.d) - zeye) / c.d, [before] = vwRay(st, c.az, c.d - Math.max(300, c.d * 0.04), zeye), m = (Math.atan(tp) - Math.atan(before)) / D2R;
+    if (m > -Math.max(0.05, Math.atan(25 / c.d) / D2R)) vis.push({ ...c, ang: Math.atan(tp) / D2R, base: Math.atan(before) / D2R, margin: m });
+  }
+  vis.sort((a, b) => b.ele - a.ele);
+  // kierunki widoku: widoczne szczyty pogrupowane po azymucie (przerwa > 12°)
+  const byAz = vis.slice().sort((a, b) => a.az - b.az), sectors = [];
+  for (const v of byAz) { const s = sectors[sectors.length - 1]; if (s && (v.az - s.a1) / D2R <= 12) { s.a1 = v.az; s.peaks.push(v); } else sectors.push({ a0: v.az, a1: v.az, peaks: [v] }); }
+  if (sectors.length > 1 && (2 * Math.PI - sectors[sectors.length - 1].a1 + sectors[0].a0) / D2R <= 12) { const l = sectors.pop(); sectors[0].peaks.unshift(...l.peaks); sectors[0].a0 = l.a0 - 2 * Math.PI; }
+  sectors.forEach(s => { s.top = s.peaks.reduce((a, b) => (b.ele > a.ele ? b : a)); s.n = s.peaks.length; });
+  sectors.sort((a, b) => b.top.ele - a.top.ele);
+  // co zasłoni najwyższy widoczny szczyt: wysokość budynku (nad gruntem w tym miejscu) w odległości d w jego kierunku
+  const main = sectors[0];
+  if (main) {
+    const p = main.top, g = p.az + st.conv, sx = Math.sin(g) / 10, sy = Math.cos(g) / 10;
+    main.block = VW_DIST.map(d => { const h = st.z(0, 0, d, st.px + d * sx, st.py - d * sy), zg = h === h ? h : st.zg;
+      const top = Math.max(0, zeye + d * Math.tan(p.ang * D2R) - zg); return { d, top, base: Math.min(top, Math.max(0, zeye + d * Math.tan(Math.max(p.base, -2) * D2R) - zg)) }; });
+  }
+  Object.assign(st, { hor, hd, vis, sectors, main });
+}
+const vwAzName = a => t("vw.dir." + ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((a / D2R) % 360) / 45) % 8]);
+function vwBlockAt(st, d) {                       // interpolacja wysokości zasłaniającej dla dowolnej odległości (do 500 m)
+  const B = st.main && st.main.block; if (!B) return null;
+  let i = 0; while (i < B.length - 2 && d > B[i + 1].d) i++; const a = B[i], b = B[i + 1], u = Math.max(0, Math.min(1, (d - a.d) / (b.d - a.d)));
+  return { top: a.top + (b.top - a.top) * u, base: a.base + (b.base - a.base) * u };
+}
+function vwPermits(r, st) {                       // sprawy budowlane w kierunku widoku i czy typowy budynek tej kategorii może go zasłonić
+  const P = PERMITS[r.id]; if (!P || !P.items || !st.sectors) return [];
+  const out = [];
+  for (const it of P.items) {
+    if (it.kind === "D" || !it.dist || it.dist > PM_R) continue;
+    const ga = Math.atan2(it.x - st.px, st.py - it.y), az = (ga - st.conv + 4 * Math.PI) % (2 * Math.PI);
+    const sec = st.sectors.find(s => { const pad = Math.min(15 * D2R, Math.max(4 * D2R, Math.atan(40 / Math.max(it.dist, 1)))); let a = az; if (a < s.a0 - pad) a += 2 * Math.PI; return a >= s.a0 - pad && a <= s.a1 + pad; });
+    if (!sec) continue;
+    const hgt = VW_H[pmGroup(it)] || 8, b = sec === st.main ? vwBlockAt(st, it.dist) : null;
+    out.push({ it, sec, hgt, risk: b ? (hgt >= b.top ? "full" : hgt >= b.base ? "part" : "low") : "dir" });
+  }
+  return out.sort((a, b) => a.it.dist - b.it.dist);
+}
+function renderView(r) {
+  const el = $("view"); if (!el) return;
+  if (!API || !r.dem) { el.hidden = true; return; }
+  el.hidden = false; const b = $("view-b"), st = VIEW[r.id];
+  if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(st && st.tiles ? t("vw.loadingN", { a: st.loaded, b: st.tiles }) : t("vw.loading"))}</p>`; return; }
+  if (st.none) { b.innerHTML = `<p class="mp-info">${esc(t("vw.noneRange"))}</p>`; return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("vw.error"))}${retryBtn("view")}</p>`; return; }
+  const eyes = `<div class="vw-eyes" role="group" aria-label="${esc(t("vw.eyeAria"))}">${VW_EYES.map((e, i) => `<button type="button" class="chip" data-eye="${e}" aria-pressed="${e === st.eye}">${esc(t("vw.eye." + i))}</button>`).join("")}</div>`;
+  let h = eyes;
+  if (!st.sectors.length) {
+    h += `<p class="vw-head"><b>${esc(t("vw.noneVisible"))}</b></p><p class="mp-info">${esc(t("vw.noneWhy", { n: fmt0(st.cand) }))}</p>`;
+  } else {
+    const m = st.main, p = m.top;
+    h += `<p class="vw-head"><b>${esc(t("vw.yes", { n: st.vis.length }))}</b> ${esc(t("vw.main", { p: p.name, e: fmt0(p.ele), d: fmt(p.d / 1000, 0), dir: vwAzName(p.az) }))}</p>`;
+    if (st.sectors.length > 1) h += `<p class="mp-more">${esc(t("vw.other"))} ${st.sectors.slice(1, 4).map(s => `${esc(s.top.name)} (${fmt0(s.top.ele)} m, ${fmt(s.top.d / 1000, 0)} km, ${esc(vwAzName(s.top.az))})`).join(" · ")}</p>`;
+  }
+  h += vwPanorama(st);
+  if (st.main) {
+    const B = st.main.block;
+    h += `<h4 class="vw-h4">${esc(t("vw.blockTitle", { p: st.main.top.name }))}</h4><table class="vw-tab"><thead><tr><th>${esc(t("vw.dist"))}</th><th>${esc(t("vw.hPart"))}</th><th>${esc(t("vw.hFull"))}</th></tr></thead><tbody>` +
+      B.map(x => `<tr><td>${x.d} m</td><td>${esc(t("vw.from", { h: fmt(x.base, 1) }))}</td><td>${esc(t("vw.from", { h: fmt(x.top, 1) }))}</td></tr>`).join("") + `</tbody></table>`;
+    h += `<p class="tp-note">${esc(t("vw.blockNote", { h1: fmt(B[2].top, 0) }))}</p>`;
+    const P = PERMITS[r.id], pv = vwPermits(r, st);
+    if (P && P.busy) h += `<p class="tp-note">${esc(t("vw.pmWait"))}</p>`;
+    else if (P && P.items) h += pv.length ? `<h4 class="vw-h4">${esc(t("vw.pmTitle"))}</h4><ul class="vw-pm">${pv.slice(0, 8).map(x => `<li class="${x.risk}"><span class="pm-n">${x.it.n}</span><div><b>${esc(t("pm.k." + x.it.kind))} · ${esc(pmCat(x.it))}</b><small>${x.it.dist} m · ${esc(t("vw.risk." + x.risk, { h: fmt0(x.hgt) }))}</small></div></li>`).join("")}</ul>`
+      : `<p class="mp-info">${esc(t("vw.pmNone"))}</p>`;
+    const mz = st.mpzp;
+    if (mz && mz.length) h += `<h4 class="vw-h4">${esc(t("vw.mpTitle"))}</h4><ul class="vw-mp">${mz.map(z => { const c = mpClass(z.symbol); return `<li><span class="mp-sym ${c ? c.kind : ""}">${esc(z.symbol || "—")}</span><div><b>${z.d} m</b> · ${esc(z.desc || (c ? t("mp.c." + c.code) : ""))}${c ? `<small>${esc(t("mp.v." + c.kind))}</small>` : ""}</div></li>`; }).join("")}</ul>`;
+    else if (mz === null) h += `<p class="tp-note">${esc(t("vw.mpWait"))}</p>`;
+  }
+  h += `<div class="mp-foot"><a href="#" id="vw-map">${esc(t("vw.showMap"))}</a><span>${esc(t("vw.src"))}</span></div>`;
+  b.innerHTML = h; renderVerdict(r);
+  b.querySelectorAll("[data-eye]").forEach(x => x.onclick = () => { VW.eye = +x.dataset.eye; vwCompute(st); renderView(r); if (state.layer === "view") { renderLegend("view"); draw(); } });
+  $("vw-map").onclick = e => { e.preventDefault(); zoomTo(r.pin[0] * r.px, r.pin[1] * r.px, 1.6, true); setLayer("view"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+  if (st.main && st.mpzp === undefined) vwMpzp(r, st);
+}
+async function vwMpzp(r, st) {                    // przeznaczenie terenu w kierunku szczytu (plan miejscowy co 150 m)
+  st.mpzp = null; const p = st.main.top, out = [];
+  for (const d of [120, 270, 450]) {
+    const [la, lo] = vwDest(st.lat, st.lon, p.az, d);
+    try { const j = await (await fetch(`api/mpzp?lat=${la.toFixed(6)}&lon=${lo.toFixed(6)}`)).json(); const z = j.zones && j.zones[0]; if (z && !out.some(q => q.symbol === z.symbol)) out.push({ d, symbol: z.symbol, desc: z.desc }); } catch (e) {}
+  }
+  st.mpzp = out; if (state.loc === r.id) renderView(r);
+}
+function vwPanorama(st) {                         // panorama 360°: linia horyzontu (przewyższenie) i podpisane szczyty
+  const W = 1080, H = 236, top = 52, base = H - 26, hor = st.hor, lo = Math.min(-0.5, ...hor), hi = Math.max(1, ...hor) + 0.4;
+  const X = a => (a / (2 * Math.PI)) * W, Y = v => top + (1 - (v - lo) / (hi - lo)) * (base - top);
+  let d = `M0 ${base}`; for (let i = 0; i < VW_RAYS; i += 2) d += ` L${(i / VW_RAYS * W).toFixed(1)} ${Y(hor[i]).toFixed(1)}`; d += ` L${W} ${Y(hor[0]).toFixed(1)} L${W} ${base} Z`;
+  let g = `<rect x="0" y="0" width="${W}" height="${base}" fill="url(#vw-sky)"/><path d="${d}" fill="var(--vw-land)"/>`;
+  g += `<line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--ink-3)" stroke-dasharray="3 5" opacity=".6"/>`;
+  for (const s of st.sectors) g += `<rect x="${X(Math.max(0, s.a0 - 2 * D2R))}" y="${top - 4}" width="${Math.max(4, X(s.a1 - s.a0 + 4 * D2R))}" height="3" rx="1.5" fill="var(--accent)"/>`;
+  const labels = []; for (const v of st.vis.slice().sort((a, b) => b.ele - a.ele)) if (labels.length < 14 && !labels.some(l => Math.abs(l.az - v.az) < 5 * D2R)) labels.push(v);
+  const rows = [[], [], []];                       // podpisy w trzech rzędach, bez nakładania
+  for (const v of labels.sort((a, b) => b.ele - a.ele)) {
+    const x = X(v.az), txt = `${v.name} ${fmt0(v.ele)}`, w = txt.length * 6.1 + 10, x0 = Math.max(0, Math.min(W - w, x - w / 2)), ri = rows.findIndex(r => r.every(q => x0 + w < q[0] || x0 > q[1]));
+    if (ri < 0) continue; rows[ri].push([x0, x0 + w]); const y = Y(v.ang), ty = 14 + ri * 13;
+    g += `<line x1="${x}" x2="${x}" y1="${y - 3}" y2="${ty + 3}" stroke="var(--ink-2)" stroke-width=".8" opacity=".55"/><circle cx="${x}" cy="${y}" r="2.5" fill="var(--ink)"/><text x="${x0 + w / 2}" y="${ty}" text-anchor="middle" class="vw-pk">${esc(txt)}</text>`;
+  }
+  ["N", "NE", "E", "SE", "S", "SW", "W", "NW"].forEach((k, i) => { g += `<text x="${X(i * Math.PI / 4) + (i ? 0 : 8)}" y="${H - 8}" text-anchor="middle">${esc(t("vw.dir." + k))}</text>`; });
+  return `<div class="vw-pano"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("vw.panoAria"))}"><defs><linearGradient id="vw-sky" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--vw-sky1)"/><stop offset="1" stop-color="var(--vw-sky2)"/></linearGradient></defs>${g}</svg></div><p class="vw-cap">${esc(t("vw.panoCap", { e: fmt(st.eye, 1) }))}</p>`;
+}
+function drawView(g, r, ox, oy, s) {              // klin w kierunku widocznych gór i odległości z wysokością zasłaniającą
+  const st = VIEW[r.id]; if (!st || !st.ok) return;
+  const cx = ox + r.pin[0] * r.px * s, cy = oy + r.pin[1] * r.px * s, R = r.px * s * 1.5;
+  g.save();
+  st.sectors.forEach((sc, i) => { const a0 = sc.a0 + st.conv - 3 * D2R - Math.PI / 2, a1 = sc.a1 + st.conv + 3 * D2R - Math.PI / 2;
+    g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, a0, a1); g.closePath(); g.fillStyle = i ? "rgba(255,255,255,.14)" : "rgba(88,166,255,.26)"; g.fill();
+    g.lineWidth = 1.5; g.strokeStyle = i ? "rgba(255,255,255,.55)" : "rgba(130,190,255,.95)"; g.stroke(); });
+  if (st.main) {
+    const a = st.main.top.az + st.conv, sx = Math.sin(a), sy = -Math.cos(a);
+    g.setLineDash([6, 5]); g.lineWidth = 2; g.strokeStyle = "#fff"; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + sx * R, cy + sy * R); g.stroke(); g.setLineDash([]);
+    g.font = "600 11px Inter, sans-serif"; g.textBaseline = "middle";
+    for (const b of st.main.block) { if (b.d < 100) continue; const x = cx + sx * b.d / 10 * s, y = cy + sy * b.d / 10 * s; if (x < 0 || y < 0 || x > size || y > size) continue;
+      g.beginPath(); g.arc(x, y, 4, 0, 7); g.fillStyle = "#fff"; g.fill();
+      const txt = `${b.d} m: ≥ ${fmt(b.top, 0)} m`, w = g.measureText(txt).width + 12; g.fillStyle = "rgba(13,21,36,.82)"; g.fillRect(x + 8, y - 10, w, 20); g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(txt, x + 14, y + 0.5); }
+    const lx = Math.max(60, Math.min(size - 60, cx + sx * Math.min(R, size * 0.42))), ly = Math.max(24, Math.min(size - 24, cy + sy * Math.min(R, size * 0.42)));
+    const lab = `${st.main.top.name} · ${fmt(st.main.top.d / 1000, 0)} km`; g.font = "600 12.5px Inter, sans-serif"; const w = g.measureText(lab).width + 16;
+    g.fillStyle = "rgba(36,64,214,.92)"; g.fillRect(lx - w / 2, ly - 12, w, 24); g.fillStyle = "#fff"; g.textAlign = "center"; g.fillText(lab, lx, ly + 0.5);
+  }
+  const pv = vwPermits(r, st);
+  for (const x of pv) { const px = ox + x.it.x * s, py = oy + x.it.y * s; g.beginPath(); g.arc(px, py, 10, 0, 7); g.fillStyle = x.risk === "full" ? "#D6336C" : x.risk === "part" ? "#E8590C" : "#8B95A7"; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
+    g.fillStyle = "#fff"; g.font = "600 10px 'IBM Plex Mono', monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(x.it.n, px, py + .5); }
+  g.restore();
+}
+// ---------- osuwiska: System Osłony Przeciwosuwiskowej PIG-PIB (OGC API Features INSPIRE „Zagrożenia geologiczne”, CORS) ----------
+// ObservedEvent = zarejestrowane osuwiska, HazardArea = tereny zagrożone ruchami masowymi; granice w WGS84 rzutujemy na siatkę raportu
+const SOPO = "https://inspire.pgi.gov.pl/ows/datasets/org.2.2cdb57ed-6490-4a04-af42-a030bb52cc2c_ogcapi/collections/", SLIDE = {};
+async function sopoItems(coll, bbox) {
+  let url = `${SOPO}${coll}/items?f=json&limit=500&bbox=${bbox.map(v => v.toFixed(5)).join(",")}`; const out = [];
+  for (let i = 0; i < 8 && url; i++) {
+    const res = await fetch(url); if (!res.ok) throw new Error("sopo " + res.status);
+    const j = await res.json(); out.push(...(j.features || []));
+    const nx = (j.links || []).find(l => l.rel === "next"); url = nx && (j.features || []).length ? nx.href : null;
+  }
+  return out;
+}
+async function loadSlide(r) {
+  if (!window.proj4 || SLIDE[r.id]) return;
+  const st = SLIDE[r.id] = { busy: true }; renderVerdict(r);
+  try {
+    const crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, inv = proj4(crs, "EPSG:4326"), fwd = proj4("EPSG:4326", crs);
+    const ll = [[b0, b1], [b2, b1], [b0, b3], [b2, b3]].map(p => inv.forward(p));
+    const bbox = [Math.min(...ll.map(p => p[0])), Math.min(...ll.map(p => p[1])), Math.max(...ll.map(p => p[0])), Math.max(...ll.map(p => p[1]))];
+    const toGrid = fs => fs.filter(f => f.geometry).map(f => { const g = f.geometry, P = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
+      return P.map(poly => poly.map(ring => { const a = new Float32Array(ring.length * 2); ring.forEach((c, i) => { const [x, y] = fwd.forward(c); a[2 * i] = (x - b0) / 10; a[2 * i + 1] = (b3 - y) / 10; }); return a; })); });
+    const [ev, hz] = await Promise.all([sopoItems("ObservedEvent", bbox), sopoItems("HazardArea", bbox)]);
+    st.ev = toGrid(ev).flat(); st.hz = toGrid(hz).flat(); st.nEvF = ev.length; st.nHzF = hz.length;   // [wielokąt][pierścień]
+    // wskaźniki pod pinezką: maska 400×400 i odległość do najbliższej granicy osuwiska
+    const n = r.px, mask = polys => { const c = canvasN(n), x = c.getContext("2d", { willReadFrequently: true }); x.fillStyle = "#fff"; x.beginPath();
+      polys.flat().forEach(ring => { x.moveTo(ring[0], ring[1]); for (let i = 2; i < ring.length; i += 2) x.lineTo(ring[i], ring[i + 1]); x.closePath(); }); x.fill("evenodd");
+      const d = x.getImageData(0, 0, n, n).data, m = new Uint8Array(n * n); for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 127 ? 1 : 0; return m; };
+    const me = mask(st.ev), mh = mask(st.hz), px = r.pin[0] * n, py = r.pin[1] * n;
+    const at = (m, rad) => { for (let y = Math.floor(py - rad); y <= Math.ceil(py + rad); y++) for (let x = Math.floor(px - rad); x <= Math.ceil(px + rad); x++) if (x >= 0 && y >= 0 && x < n && y < n && (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 <= rad * rad && m[y * n + x]) return true; return false; };
+    const dist = polys => { let best = Infinity; for (const poly of polys) for (const ring of poly) for (let i = 0; i + 3 < ring.length; i += 2) {
+      const ax = ring[i], ay = ring[i + 1], bx = ring[i + 2], by = ring[i + 3], dx = bx - ax, dy = by - ay, u = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(ax + u * dx - px, ay + u * dy - py)); } return best * 10; };
+    const share = (m, rad) => { let s = 0, c = 0; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if ((x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 <= rad * rad) { c++; s += m[y * n + x]; } return c ? s / c * 100 : 0; };
+    const evPt = at(me, 1.5), hzPt = at(mh, 1.5), evD = evPt ? 0 : dist(st.ev), hzD = hzPt ? 0 : dist(st.hz);
+    const near = st.ev.filter(p => dist([p]) <= 500).length;
+    let evAoi = 0, hzAoi = 0; for (let i = 0; i < me.length; i++) { evAoi += me[i]; hzAoi += mh[i]; }
+    Object.assign(st, { ok: true, evPt, hzPt, evD: Math.round(evD), hzD: Math.round(hzD), near, nEv: st.nEvF, nHz: st.nHzF, hz250: share(mh, 25), evHa: evAoi / 100, hzHa: hzAoi / 100 });
+  } catch (e) { st.failed = true; setTimeout(() => { if (SLIDE[r.id] && SLIDE[r.id].failed) delete SLIDE[r.id]; }, 60000); }
+  st.busy = false;
+  if (state.loc === r.id) { renderVerdict(r); if (state.layer === "slide") { renderLegend("slide"); draw(); } }
+}
+function drawSlide(g, r, ox, oy, s) {             // granice wektorowo: ostre przy każdym przybliżeniu
+  const st = SLIDE[r.id]; if (!st || !st.ok) return;
+  const path = polys => { g.beginPath(); polys.flat().forEach(ring => { g.moveTo(ox + ring[0] * s, oy + ring[1] * s); for (let i = 2; i < ring.length; i += 2) g.lineTo(ox + ring[i] * s, oy + ring[i + 1] * s); g.closePath(); }); };
+  g.save(); g.lineJoin = "round";
+  path(st.hz); g.fillStyle = "rgba(255,183,3,.30)"; g.fill("evenodd"); g.lineWidth = 1.5; g.strokeStyle = "rgba(255,200,60,.95)"; g.stroke();
+  path(st.ev); g.fillStyle = "rgba(230,57,70,.45)"; g.fill("evenodd"); g.lineWidth = 2; g.strokeStyle = "rgba(255,120,120,1)"; g.stroke();
+  g.restore();
+}
+// ---------- łączna ocena: czy to dobre miejsce do budowy i zamieszkania ----------
+// lista kontrolna z wyników raportu i danych urzędowych; status: good / warn / bad / wait (jeszcze się wczytuje) / na (brak danych)
+// ---------- media przy działce: sieci uzbrojenia terenu z powiatowego GESUT przez KIUT GUGiK ----------
+// KIUT rysuje sieci tylko w skali ≤ 1:1000, więc bierzemy okno 200 × 200 m wokół pinezki (0,25 m/px) dla każdej sieci osobno,
+// czytamy z obrazu, gdzie są linie (kanał alfa), i liczymy odległość od działki (albo od pinezki, gdy działki nie ma).
+const MEDIA = {}, MD_KEYS = ["wod", "kan", "gaz", "ele", "tel", "cie"], MD_HALF = 100, MD_PX = 800, MD_NEAR = 50;
+const MD_LAYER = { wod: "przewod_wodociagowy", kan: "przewod_kanalizacyjny", gaz: "przewod_gazowy", ele: "przewod_elektroenergetyczny", tel: "przewod_telekomunikacyjny", cie: "przewod_cieplowniczy" };
+const MD_COL = { wod: "#2F6BFF", kan: "#9C6B3C", gaz: "#F2B705", ele: "#E63946", tel: "#2F9E6E", cie: "#C2185B" };
+async function loadMedia(r) {
+  if (!API || !window.proj4 || MEDIA[r.id]) return state.loc === r.id && renderMedia(r);
+  const st = MEDIA[r.id] = { busy: true, nets: {} }; if (state.loc === r.id) renderMedia(r);
+  try {
+    // raport na żądanie dociąga działkę z ULDK równolegle: chwilę na nią czekamy, żeby liczyć odległość od granicy działki
+    for (let i = 0; i < 40 && r.parcel === undefined && isDyn(r.id); i++) await new Promise(f => setTimeout(f, 250));
+    const crs = utmCrs(r), P = def2180(), [b0, b1, b2, b3] = r.bounds, n = r.px;
+    const fwd = proj4(crs, P), back = proj4(P, crs);
+    const [px, py] = fwd.forward([b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)]);
+    const bb = [px - MD_HALF, py - MD_HALF, px + MD_HALF, py + MD_HALF].map(Math.round);
+    const gs = (b2 - b0) / n;                       // metry na piksel siatki raportu
+    st.c = [[bb[0], bb[3]], [bb[2], bb[3]], [bb[0], bb[1]]].map(q => { const [x, y] = back.forward(q); return [(x - b0) / gs, (b3 - y) / gs]; });
+    const toImg = ([gx, gy]) => { const [x, y] = fwd.forward([b0 + gx * gs, b3 - gy * gs]); return [(x - bb[0]) / (bb[2] - bb[0]) * MD_PX, (bb[3] - y) / (bb[3] - bb[1]) * MD_PX]; };
+    const ring = r.parcel && r.parcel.ring && r.parcel.ring.length >= 3 ? r.parcel.ring.map(toImg) : null;
+    st.parcel = !!ring;
+    // maska działki (albo punkt pinezki) do liczenia odległości
+    const pinI = toImg([r.pin[0] * n, r.pin[1] * n]), mpp = (2 * MD_HALF) / MD_PX;
+    let inside = null;
+    if (ring) { const c = new OffscreenCanvas(MD_PX, MD_PX), g = c.getContext("2d"); g.beginPath(); ring.forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill();
+      inside = g.getImageData(0, 0, MD_PX, MD_PX).data; }
+    const segD = (x, y) => { let m = Infinity; for (let i = 0; i < ring.length; i++) { const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % ring.length], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+      const tt = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)) : 0, ex = ax + tt * dx - x, ey = ay + tt * dy - y; m = Math.min(m, ex * ex + ey * ey); } return Math.sqrt(m); };
+    let fails = 0;
+    const one = async k => {
+      if (fails >= 2 && !MD_KEYS.some(q => st.nets[q] && st.nets[q].ok)) return st.nets[k] = { ok: false };   // powiat nie odpowiada: nie czekamy na resztę
+      let res = await fetch(`api/kiut?layer=${MD_LAYER[k]}&bbox=${bb.join(",")}&px=${MD_PX}`);
+      if (!res.ok) {               // zapasowo prosto z KIUT (CORS): zadziała, jeśli serwer powiatu też ma CORS
+        let e = {}; try { e = await res.json(); } catch (x) {} st.host = st.host || e.host;
+        try { res = await fetch(`https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaUzbrojeniaTerenu?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=${MD_LAYER[k]}&STYLES=&SRS=EPSG:2180&BBOX=${bb.join(",")}&WIDTH=${MD_PX}&HEIGHT=${MD_PX}&FORMAT=image/png&TRANSPARENT=TRUE`, { signal: AbortSignal.timeout(20000) }); } catch (x) { res = null; }
+        if (!res || !res.ok || !(res.headers.get("content-type") || "").startsWith("image/")) { fails++; return st.nets[k] = { ok: false, host: e.host }; }
+      } else st.host = res.headers.get("x-kiut-host") || st.host;
+      const bm = await createImageBitmap(await res.blob()), c = new OffscreenCanvas(MD_PX, MD_PX), g = c.getContext("2d"); g.drawImage(bm, 0, 0, MD_PX, MD_PX);
+      const d = g.getImageData(0, 0, MD_PX, MD_PX).data; let best = Infinity, cnt = 0;
+      for (let y = 0; y < MD_PX; y += 2) for (let x = 0; x < MD_PX; x += 2) { const i = (y * MD_PX + x) * 4; if (d[i + 3] < 40) continue; cnt++;
+        if (best === 0) continue;
+        const dd = inside ? (inside[i + 3] ? 0 : segD(x, y)) : Math.hypot(x - pinI[0], y - pinI[1]); if (dd < best) best = dd; }
+      // własny kolor zamiast stylu powiatu; linie pogrubione, żeby były widoczne po pomniejszeniu
+      const col = new OffscreenCanvas(MD_PX, MD_PX), cg = col.getContext("2d"); cg.drawImage(c, 0, 0); cg.globalCompositeOperation = "source-in"; cg.fillStyle = MD_COL[k]; cg.fillRect(0, 0, MD_PX, MD_PX);
+      st.nets[k] = { ok: true, d: cnt > 3 ? Math.round(best * mpp) : null, img: col };
+    };
+    // serwery powiatów i KIUT odpowiadają 522 przy kilku zapytaniach naraz: najwyżej dwa, najważniejsze sieci najpierw
+    await pool(["wod", "ele", "kan", "gaz", "tel", "cie"], 2, k => one(k).catch(() => (st.nets[k] = { ok: false })));
+    st.ok = MD_KEYS.some(k => st.nets[k].ok);
+    st.empty = st.ok && MD_KEYS.every(k => !st.nets[k].ok || st.nets[k].d === null);   // same puste mapy: zwykle brak danych w GESUT, nie brak sieci
+    if (st.ok) { const c = new OffscreenCanvas(MD_PX, MD_PX), g = c.getContext("2d");
+      for (const k of MD_KEYS) { const im = st.nets[k].img; if (!im) continue; for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [2, 0], [0, 2]]) g.drawImage(im, dx, dy); }
+      st.img = await createImageBitmap(c); MD_KEYS.forEach(k => delete (st.nets[k] || {}).img); }
+  } catch (e) { console.warn("media", e); st.failed = true; }
+  st.busy = false;
+  if (state.loc === r.id) { renderMedia(r); renderVerdict(r); if (state.layer === "media") { renderLegend("media"); draw(); } }
+}
+function drawMedia(g, r, ox, oy, s, k) {
+  const st = MEDIA[r.id]; if (!st || !st.c) return;
+  const [p0, p1, , ] = st.c.map(([x, y]) => [ox + x * s, oy + y * s]), p2 = [ox + st.c[2][0] * s, oy + st.c[2][1] * s];
+  g.save(); g.strokeStyle = "rgba(255,255,255,.8)"; g.setLineDash([5, 4]); g.lineWidth = 1.2; g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]);
+  g.lineTo(p1[0] + p2[0] - p0[0], p1[1] + p2[1] - p0[1]); g.lineTo(p2[0], p2[1]); g.closePath(); g.stroke(); g.restore();
+  if (st.img) drawAffine(g, k, st.img, st.c, ox, oy, s);
+}
+const mdDist = (st, d) => d === 0 ? t(st.parcel ? "md.at" : "md.atPin") : t(st.parcel ? "md.d" : "md.dPin", { d });
+function renderMedia(r) {
+  const el = $("media"); if (!el) return;
+  if (!API) { el.hidden = true; return; }
+  el.hidden = false; const st = MEDIA[r.id], b = $("media-b");
+  if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(t("md.wait"))}</p>`; return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("md.allNa", { h: st.host || "KIUT" }))}${retryBtn("media")}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`; return; }
+  if (st.empty) { b.innerHTML = `<p class="mp-info">${esc(t("md.empty"))}</p><p class="md-src">${st.host ? `<span class="mono">${esc(t("md.src", { h: st.host }))}</span>` : ""}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`; return; }
+  b.innerHTML = `<ul class="md-list">` + MD_KEYS.map(k => { const q = st.nets[k], cl = !q.ok ? "na" : q.d === null ? "none" : q.d <= MD_NEAR ? "near" : "far";
+    return `<li class="${cl}"><i style="background:${MD_COL[k]}"></i><b>${esc(t("md.n." + k))}</b><span>${esc(!q.ok ? t("md.na") : q.d === null ? t("md.none") : mdDist(st, q.d))}</span></li>`; }).join("") +
+    `</ul><p class="md-src"><a href="#" data-goto="media">${esc(t("cat.layer"))}</a>${st.host ? ` · <span class="mono">${esc(t("md.src", { h: st.host }))}</span>` : ""}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`;
+  b.querySelector("[data-goto]").onclick = e => { e.preventDefault(); setLayer("media"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+function mediaVerdict(r) {
+  const st = MEDIA[r.id];
+  if (!st || st.busy) return { k: "media", st: "wait", txt: t("md.wait") };
+  if (!st.ok) return { k: "media", st: "na", txt: t("vd.mdNa"), retry: "media" };
+  if (st.empty) return { k: "media", st: "na", txt: t("vd.mdEmpty") };
+  const ok = MD_KEYS.filter(k => st.nets[k].ok), near = ok.filter(k => st.nets[k].d !== null && st.nets[k].d <= MD_NEAR), miss = ok.filter(k => !near.includes(k) && k !== "cie" && k !== "tel");
+  const nm = a => a.map(k => t("md.n." + k).toLowerCase()).join(", ");
+  const key = ["wod", "ele"].every(k => near.includes(k)), txt = [near.length ? t("vd.mdNear", { list: nm(near) }) : "", miss.length ? t("vd.mdMiss", { list: nm(miss) }) : ""].filter(Boolean).join(" ");
+  return { k: "media", st: key ? "good" : "warn", txt: txt || t("vd.mdNone"), go: "media" };
+}
+function verdictItems(r) {
+  const s = r.scores, m = r.metrics, I = [], cat = k => catsFor(r).find(c => c.k === k), lv = v => v >= 75 ? "good" : v >= 45 ? "warn" : "bad";
+  const fl = cat("flood"); I.push({ k: "flood", st: lv(s.flood), txt: fl.why, go: fl.layer });
+  const sl = SLIDE[r.id];
+  I.push(!sl || sl.busy ? { k: "slide", st: "wait", txt: t("vd.slideWait") } : !sl.ok ? { k: "slide", st: "na", txt: t("vd.slideNa"), retry: "slide" }
+    : sl.evPt ? { k: "slide", st: "bad", txt: t("vd.slideAt"), go: "slide" }
+    : sl.hzPt ? { k: "slide", st: "bad", txt: t("vd.slideHz"), go: "slide" }
+    : sl.evD <= 250 || sl.hzD <= 100 ? { k: "slide", st: "warn", txt: t("vd.slideNear", { d: fmt0(Math.min(sl.evD, sl.hzD)), n: sl.near }), go: "slide" }
+    : sl.near ? { k: "slide", st: "good", txt: t("vd.slideFar", { n: sl.near, d: fmt0(sl.evD) }), go: "slide" }
+    : { k: "slide", st: "good", txt: t("vd.slideNone") });
+  if (API) {
+    const mp = MPZP[r.id], z = mp && mp.zones && mp.zones[0], c = z && mpClass(z.symbol);
+    I.push(!mp ? { k: "mpzp", st: "wait", txt: t("mp.loading") }
+      : c ? { k: "mpzp", st: c.kind === "house" ? "good" : c.kind === "nobuild" ? "bad" : "warn", txt: `${z.symbol}: ${t("mp.v." + c.kind)}`, go: "mpzp" }
+      : mp.plan ? { k: "mpzp", st: "warn", txt: t("vd.mpPlan"), go: "mpzp" }
+      : mp.status === "none" ? { k: "mpzp", st: "warn", txt: t("vd.mpNone") } : { k: "mpzp", st: "na", txt: t("vd.mpNa"), retry: mp.status === "no_service" ? "" : "mpzp" });
+    const P = PERMITS[r.id];
+    if (!P || P.busy) I.push({ k: "permits", st: "wait", txt: t("pm.wait") });
+    else if (P.items && !P.error && !P.none) {
+      const big = P.items.filter(it => it.kind !== "D" && (it.cat === "XIII" || ["XVI", "XVII", "XVIII"].includes(it.cat))).sort((a, b) => a.dist - b.dist)[0];
+      I.push(big && big.dist <= 200 ? { k: "permits", st: "warn", txt: t("vd.pmBig", { what: pmCat(big), d: big.dist }), go: "permits" }
+        : { k: "permits", st: "good", txt: P.items.length ? t("vd.pmSome", { n: P.items.length }) : t("vd.pmNone"), go: "permits" });
+    } else I.push({ k: "permits", st: "na", txt: t("pm.error"), retry: P.none ? "" : "permits" });
+    I.push(mediaVerdict(r));
+  }
+  const te = cat("terrain"); I.push({ k: "terrain", st: lv(s.terrain), txt: te.why, go: "relief" });
+  const L = LST[r.id];
+  I.push(!L || L.busy ? { k: "heat", st: "wait", txt: t("tp.loading") } : L.ok ? { k: "heat", st: L.pt - L.aoi > 4 ? "warn" : "good", txt: t("vd.heat", { v: degC(L.pt), d: sgnC(L.pt - L.aoi) }), go: "heat" }
+    : { k: "heat", st: lv(s.heat), txt: cat("heat").why, go: "heat" });
+  I.push({ k: "green", st: lv(s.green), txt: cat("green").why, go: "ndvi" });
+  const V = VIEW[r.id];
+  if (V && V.ok && V.main) I.push({ k: "view", st: V.main.block[2].top < 10 ? "warn" : "good", txt: t("vd.view", { p: V.main.top.name, h: fmt(V.main.block[2].top, 0) }), go: "view" });
+  return I;
+}
+function renderVerdict(r) {
+  const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
+  el.hidden = false; const I = verdictItems(r), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
+  const head = nb ? ["bad", t("vd.headBad", { n: nb })] : nw ? ["warn", t("vd.headWarn", { n: nw })] : ["good", t("vd.headOk")];
+  const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" };
+  $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
+    I.map(i => `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}${i.go ? ` <a href="#" data-goto="${i.go}">${esc(t("cat.layer"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</small></div></li>`).join("") +
+    `</ul><p class="vd-foot">${esc(t("vd.foot"))}</p>`;
+  $("verdict-b").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); const g = a.dataset.goto;
+    if (g === "mpzp" || g === "permits") { const sec = $(g); if (g === "mpzp" && sec) return sec.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    setLayer(g); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
+}
+function view() {
+  if (GLON()) { const n = R[state.loc].px, a = GL.map.project(GL.ll0), b = GL.map.project(GL.ll1); return { s: Math.hypot(b.x - a.x, b.y - a.y) / n, ox: a.x, oy: a.y, n }; }
+  const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
+function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
+function draw() {
+  if (!ctx || comp.id !== state.loc || !comp.dem) return;
+  const r = R[state.loc], gl = GLON(); if (!gl) clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
+  $("stage").classList.toggle("zoomed", state.zoom > 1.001); $("stage").classList.toggle("gl", gl); $("stage").classList.toggle("cmp", !!state.cmp);
+  if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
+  else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r);
+  const waitAer = (layer === "aerial" || OVL[layer]) && (gl ? !GL.ok[r.id] && !glBad(r) : !aerBest(r) && !(AER.id === r.id && AER.failed));
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; GL.opaque = false; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
+  let left = "", right = "";
+  if (state.cmp && (layer === "rgb" || layer === "ndvi" || layer === "event")) {
+    paintLayer(ctx, dpr, r, layer === "event" ? "event-pre" : layer, 0, ox, oy, s);
+    const sx = size * state.split; ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, size - sx, size); ctx.clip(); paintLayer(ctx, dpr, r, layer, state.yi, ox, oy, s); ctx.restore();
+    ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, size); ctx.beginPath(); ctx.arc(sx, size / 2, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
+    left = layer === "event" ? evPre(r) : String(r.years[0].year); right = layer === "event" ? dateFmt(r.event.date) : String(r.years[state.yi].year);
+  } else paintLayer(ctx, dpr, r, layer, state.yi, ox, oy, s);
+  drawParcel(r, ox, oy, s);
+  const px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, rad = 50 * s;
+  ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  ctx.font = "500 10.5px 'IBM Plex Mono', monospace"; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText("500 m", px + rad * 0.72 + 4, py - rad * 0.72);
+  ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fillStyle = "rgba(36,64,214,.35)"; ctx.fill();
+  ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = "#2440D6"; ctx.stroke();
+  if (layer === "change") r.patches.forEach((p, i) => { const x = ox + p.x * n * s, y = oy + p.y * n * s;
+    ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fillStyle = "#FF4D3D"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "600 10.5px 'IBM Plex Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5); });
+  if (gl) glApply();   // nazwy ulic: nad zdjęciem z MapLibre ostre na każdym przybliżeniu, nad obrazem z Sentinel-2 rysowane na nakładce
+  if (!gl || GL.opaque) drawLabels(ox, oy, s);
+  const L = layerDef(layer);
+  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
+  const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
+  $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
+  document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
+  if (layer === "rgb") renderLegend("rgb");
+}
+function toData(e) { const b = cv.getBoundingClientRect(), sx = e.clientX - b.left, sy = e.clientY - b.top, { s, ox, oy, n } = view(); return { sx, sy, x: (sx - ox) / s, y: (sy - oy) / s, n }; }
+
+// ---------- zdjęcie lotnicze: ortofotomapa GUGiK (WMS, EPSG:3857, CORS), rzutowana afinicznie na siatkę UTM ----------
+// stan osobny dla każdej lokalizacji: spóźnione obrazy poprzedniego raportu niczego nie blokują
+let AER = { id: "", img: {}, busy: {}, c: null, failed: false };
+const aerFor = r => (AER.id === r.id ? AER : (AER = { id: r.id, img: {}, busy: {}, c: null, bbox: null, failed: false }));
+const aerBest = r => (AER.id === r.id ? AER.img[4096] || AER.img[2048] || AER.img[1024] || null : null);
+function mercPx(r, bb) {                          // narożniki prostokąta w EPSG:3857 → piksele siatki raportu (UTM)
+  const crs = "EPSG:" + r.epsg;
+  if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+  const back = proj4("EPSG:3857", crs), [bx0, , , by1] = r.bounds, [x0, y0, x1, y1] = bb;
+  return [[x0, y1], [x1, y1], [x0, y0]].map(p => { const [X, Y] = back.forward(p); return [(X - bx0) / 10, (by1 - Y) / 10]; });
+}
+function drawAffine(g, k, im, c, ox, oy, s) {
+  const [p0, p1, p2] = c.map(([x, y]) => [ox + x * s, oy + y * s]), w = im.naturalWidth || im.width;
+  g.save(); g.imageSmoothingQuality = "high";
+  g.setTransform(k * (p1[0] - p0[0]) / w, k * (p1[1] - p0[1]) / w, k * (p2[0] - p0[0]) / w, k * (p2[1] - p0[1]) / w, k * p0[0], k * p0[1]);
+  g.drawImage(im, 0, 0); g.restore();
+}
+function aerialGeom(r) {
+  const crs = "EPSG:" + r.epsg;
+  if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+  const [bx0, by0, bx1, by1] = r.bounds, to = proj4(crs, "EPSG:3857"), back = proj4("EPSG:3857", crs);
+  const pts = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(p => to.forward(p));
+  const x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0])), y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
+  const c = [[x0, y1], [x1, y1], [x0, y0]].map(p => { const [X, Y] = back.forward(p); return [(X - bx0) / 10, (by1 - Y) / 10]; });
+  return { bbox: [x0, y0, x1, y1], c };
+}
+function aerialUrl(bbox, px) {
+  if (API) return `api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}`;   // przez Workera: cache na brzegu Cloudflare
+  return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
+    `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
+}
+// wczytywanie stopniowe: 1024 px (szybko) → 2048 px → 4096 px przy przybliżeniu
+async function loadAerial(r, px = 1024) {
+  if (!window.proj4) return;
+  await apiReady;
+  const A = aerFor(r);
+  if (A.failed || A.img[px] || A.busy[px]) return;
+  if (!A.c) { const g = aerialGeom(r); A.c = g.c; A.bbox = g.bbox; }
+  A.busy[px] = true;
+  const im = new Image(); im.crossOrigin = "anonymous"; im.decoding = "async";
+  im.onload = async () => {
+    try { await im.decode(); } catch (e) {}
+    A.busy[px] = false; A.img[px] = im;
+    if (AER !== A) return;
+    draw();
+    if (px === 1024) loadAerial(r, 2048);
+  };
+  im.onerror = () => {
+    A.busy[px] = false;
+    if (px !== 1024 || AER !== A) return;
+    A.failed = true; if (GL) return;   // w MapLibre to tylko obraz do PDF
+    draw();
+    if (state.layer === "aerial") setLayer("rgb");
+    document.querySelector('[data-layer="aerial"]')?.remove();
+  };
+  im.src = aerialUrl(A.bbox, px);
+}
+function drawAerial(r, ox, oy, s, g = ctx, k = dpr) {
+  if (AER.id !== r.id || !AER.c) return false;
+  if (g === ctx && !GL && state.zoom >= 2 && !AER.img[4096]) loadAerial(r, 4096);
+  const im = aerBest(r); if (!im) return false;
+  drawAffine(g, k, im, AER.c, ox, oy, s); return true;
+}
+
+// ---------- mapa MapLibre GL: ortofotomapa GUGiK jako kafelki WMS, przesuwanie i przybliżanie ----------
+// mapa jest obrócona o zbieżność południków, więc siatka UTM raportu leży na ekranie prosto; warstwy raportu,
+// pinezkę i działkę rysuje nad nią przezroczysta nakładka #cv (te same funkcje co w PDF). Bez WebGL zostaje sam canvas.
+let GL = null;   // { map, ready, id, fit, ll0, ll1, toGrid, toLL, ok: {}, err: {}, dim }
+const GLON = () => !!(GL && GL.ready && GL.id === state.loc);
+const glPaint = g => g === ctx && GLON();
+const glBad = r => (GL.err[r.id] || 0) >= 6 && !GL.ok[r.id];       // kafelki ortofotomapy nie przychodzą: podkład z Sentinel-2
+const glRoot = () => location.href.replace(/[?#].*$/, "").replace(/[^/]*$/, "");   // adres bezwzględny (kafelki pobiera MapLibre), bez kodowania {…}
+function glOrtoUrl() {
+  const px = (window.devicePixelRatio || 1) > 1.3 ? 512 : 256;
+  if (API) return glRoot() + `api/ortho?bbox={bbox-epsg-3857}&px=${px}`;
+  return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
+    `&BBOX={bbox-epsg-3857}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
+}
+async function initGL() {
+  try { const c = document.createElement("canvas"); if (!(c.getContext("webgl2") || c.getContext("webgl"))) return; } catch (e) { return; }
+  GL = { ready: false, ok: {}, err: {}, dim: null, dimKey: "" };
+  try {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "assets/vendor/maplibre-gl-5.24.1.css"; document.head.appendChild(css);
+    await Promise.all([loadScript("assets/vendor/maplibre-gl-5.24.1.js"), apiReady]);
+    const el = document.createElement("div"); el.id = "gl"; el.className = "gl"; $("stage").insertBefore(el, cv);
+    const r0 = R[state.loc], sources = { orto: { type: "raster", tiles: [glOrtoUrl()], tileSize: 256, maxzoom: 19 } },
+      layers = [{ id: "bg", type: "background", paint: { "background-color": "#000" } }, { id: "orto", type: "raster", source: "orto", paint: { "raster-fade-duration": 120 } }];
+    if (API) { sources.lbl = { type: "raster", tiles: [glRoot() + "api/tiles/{z}/{x}/{y}.png"], tileSize: 256, minzoom: 10, maxzoom: 18 };
+      layers.push({ id: "lbl", type: "raster", source: "lbl", layout: { visibility: "none" } }); }
+    const map = new maplibregl.Map({ container: el, style: { version: 8, sources, layers }, center: [r0.lon, r0.lat], zoom: 12,
+      attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 0, renderWorldCopies: false, fadeDuration: 0,
+      cooperativeGestures: true, transformConstrain: glConstrain,
+      locale: { "CooperativeGesturesHandler.WindowsHelpText": t("gl.coopWin"), "CooperativeGesturesHandler.MacHelpText": t("gl.coopMac"), "CooperativeGesturesHandler.MobileHelpText": t("gl.coopMobile") } });
+    map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation();
+    GL.map = map;
+    map.on("error", e => { if (e.sourceId === "orto") { GL.err[state.loc] = (GL.err[state.loc] || 0) + 1; if (glBad(R[state.loc])) draw(); } });
+    map.on("data", e => { if (e.sourceId === "orto" && e.tile && !GL.ok[state.loc]) { GL.ok[state.loc] = 1; draw(); } });
+    map.on("move", () => { if (!GLON()) return; state.zoom = 2 ** (map.getZoom() - GL.fit); draw(); });
+    await new Promise(res => { map.once("style.load", res); map.once("load", res); });   // nie czekamy na kafelki ("load" czeka na pierwszy pełny obraz)
+    GL.ready = true;
+    if (R[state.loc]) { glSetLoc(R[state.loc]); draw(); }
+  } catch (e) {
+    console.warn("MapLibre:", e); GL && GL.map && GL.map.remove(); $("gl")?.remove(); GL = null;
+    if (R[state.loc]) { loadAerial(R[state.loc], 1024); draw(); }
+  }
+}
+// kamera nie wychodzi poza siatkę raportu (jak dawne clampCenter) i trzyma przybliżenie 1×–16×
+function glConstrain(ll, z) {
+  if (!GL || !GL.ready || !GL.id) return { center: ll, zoom: z };
+  z = Math.max(GL.fit, Math.min(GL.fit + 4, z));
+  const n = GL.n, half = n / 2 / 2 ** (z - GL.fit), [gx, gy] = GL.toGrid(ll.lng, ll.lat);
+  const cx = Math.max(half, Math.min(n - half, gx)), cy = Math.max(half, Math.min(n - half, gy));
+  if (cx === gx && cy === gy) return { center: ll, zoom: z };
+  const [lng, lat] = GL.toLL(cx, cy); return { center: new maplibregl.LngLat(lng, lat), zoom: z };
+}
+function glSetLoc(r) {
+  const map = GL.map, crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, n = r.px, kx = (b2 - b0) / n, ky = (b3 - b1) / n;
+  const inv = proj4(crs, "EPSG:4326"), fwd = proj4("EPSG:4326", crs), m = proj4(crs, "EPSG:3857");
+  const m0 = m.forward([b0, b3]), m1 = m.forward([b2, b3]), bearing = -Math.atan2(m1[1] - m0[1], m1[0] - m0[0]) * 180 / Math.PI;
+  GL.id = null; GL.toGrid = null;
+  const toLL = (gx, gy) => inv.forward([b0 + gx * kx, b3 - gy * ky]);
+  map.jumpTo({ center: toLL(n / 2, n / 2), zoom: 12, bearing });
+  const a = map.project(toLL(0, 0)), b = map.project(toLL(n, 0));
+  Object.assign(GL, { n, fit: 12 + Math.log2(size / Math.hypot(b.x - a.x, b.y - a.y)), ll0: toLL(0, 0), ll1: toLL(n, 0), toLL,
+    toGrid: (lng, lat) => { const [X, Y] = fwd.forward([lng, lat]); return [(X - b0) / kx, (b3 - Y) / ky]; } });
+  map.setMinZoom(GL.fit - 0.01); map.setMaxZoom(GL.fit + 4);
+  GL.id = r.id; map.jumpTo({ zoom: GL.fit }); state.zoom = 1;
+}
+// przybliżenie f× (1 = cały obszar) ze środkiem w punkcie siatki; bez WebGL ustawia stan dawnego canvasu
+function zoomTo(gx, gy, f, ease) {
+  if (GLON()) { const o = { center: GL.toLL(gx, gy), zoom: GL.fit + Math.log2(f) }; return ease ? GL.map.easeTo({ ...o, duration: 450 }) : GL.map.jumpTo(o); }
+  state.zoom = f; state.cx = gx; state.cy = gy;
+}
+function glResize() {
+  if (!GLON()) return; const f = state.zoom, c = GL.map.getCenter();
+  GL.map.resize(); const id = GL.id; glSetLoc(R[id]); GL.map.jumpTo({ center: c, zoom: GL.fit + Math.log2(f) });
+}
+// przygaszenie zdjęcia pod danymi: w trybie MapLibre przez właściwości warstwy rastrowej (nakładka jest przezroczysta)
+function glApply() {
+  const d = GL.dim, key = (d ? d.join() : "") + "|" + (LBL.on && !GL.opaque);
+  if (key === GL.dimKey) return; GL.dimKey = key; const map = GL.map;
+  map.setPaintProperty("orto", "raster-saturation", d ? d[0] - 1 : 0);
+  map.setPaintProperty("orto", "raster-brightness-max", d ? d[1] : 1);
+  if (map.getLayer("lbl")) map.setLayoutProperty("lbl", "visibility", key.endsWith("true") ? "visible" : "none");
+}
+
+// ---------- podkład z nazwami ulic (CARTO, dane OpenStreetMap), rzutowany kafelek po kafelku na siatkę UTM ----------
+const LBL = { z: 15, on: ls.get("landsight.labels") !== "0", tiles: new Map(), failed: 0, key: "" };
+function labelTiles(r) {
+  if (!window.proj4) return [];
+  const crs = "EPSG:" + r.epsg;
+  if (!proj4.defs(crs)) proj4.defs(crs, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`);
+  const inv = proj4(crs, "EPSG:4326"), fwd = proj4("EPSG:4326", crs), [bx0, by0, bx1, by1] = r.bounds, z = LBL.z, n2 = 2 ** z;
+  const ll = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(p => inv.forward(p));
+  const tx = lon => (lon + 180) / 360 * n2, ty = lat => (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * n2;
+  const lonOf = x => x / n2 * 360 - 180, latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n2))) * 180 / Math.PI;
+  const x0 = Math.floor(Math.min(...ll.map(p => tx(p[0])))), x1 = Math.floor(Math.max(...ll.map(p => tx(p[0]))));
+  const y0 = Math.floor(Math.min(...ll.map(p => ty(p[1])))), y1 = Math.floor(Math.max(...ll.map(p => ty(p[1]))));
+  const out = [];
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+    const c = [[x, y], [x + 1, y], [x, y + 1]].map(([cx, cy]) => { const [X, Y] = fwd.forward([lonOf(cx), latOf(cy)]); return [(X - bx0) / 10, (by1 - Y) / 10]; });
+    out.push({ url: `api/tiles/${z}/${x}/${y}.png`, c });
+  }
+  return out;
+}
+async function loadLabels(r) {
+  await apiReady;
+  if (!API) { $("lbl-wrap").hidden = true; $("lbl-attr").hidden = true; return; }   // kafelki idą przez Workera z kluczem CARTO
+  const key = r.id; if (LBL.key === key) return; LBL.key = key; LBL.list = labelTiles(r); LBL.failed = 0;
+  for (const t of LBL.list) {
+    if (LBL.tiles.has(t.url)) continue;
+    const im = new Image(); im.crossOrigin = "anonymous"; im.decoding = "async";
+    im.onload = () => { LBL.tiles.set(t.url, im); draw(); };
+    im.onerror = () => { LBL.failed++; if (LBL.failed >= LBL.list.length) { $("lbl-wrap").hidden = true; $("lbl-attr").hidden = true; } };
+    im.src = t.url;
+  }
+}
+function drawLabels(ox, oy, s, g = ctx, k = dpr) {
+  if (!LBL.on || !LBL.list) return;
+  for (const t of LBL.list) {
+    const im = LBL.tiles.get(t.url); if (!im) continue;
+    const [p0, p1, p2] = t.c.map(([x, y]) => [ox + x * s, oy + y * s]), w = im.naturalWidth;
+    g.save();
+    g.setTransform(k * (p1[0] - p0[0]) / w, k * (p1[1] - p0[1]) / w, k * (p2[0] - p0[0]) / w, k * (p2[1] - p0[1]) / w, k * p0[0], k * p0[1]);
+    g.drawImage(im, 0, 0); g.restore();
+  }
+}
+function bindMap() {
+  $("lbl").checked = LBL.on; $("lbl-attr").hidden = !LBL.on;
+  $("lbl").addEventListener("change", e => { LBL.on = e.target.checked; ls.set("landsight.labels", LBL.on ? "1" : "0"); $("lbl-attr").hidden = !LBL.on; draw(); });
+  $("layers").addEventListener("click", e => {
+    if (e.target.closest("[data-more]")) { state.moreLayers = !state.moreLayers; renderLayers(R[state.loc]); return; }
+    const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); setLayer(b.dataset.layer); } });
+  $("year").addEventListener("input", e => { stopPlay(); state.yi = +e.target.value; draw(); updateReadout(hover); });
+  $("cmp").addEventListener("change", e => { state.cmp = e.target.checked; state.split = 0.5; draw(); });
+  $("play").addEventListener("click", () => playing ? stopPlay() : startPlay());
+  const zoomAt = (f, sx = size / 2, sy = size / 2) => {
+    if (GLON()) return GL.map.easeTo({ zoom: GL.map.getZoom() + Math.log2(f), around: GL.map.unproject([sx, sy]), duration: 250 });
+    const { s, ox, oy } = view(), dx = (sx - ox) / s, dy = (sy - oy) / s;
+    state.zoom = Math.max(1, Math.min(state.layer === "media" ? 10 : 6, state.zoom * f)); const s2 = size / R[state.loc].px * state.zoom;
+    state.cx = dx - (sx - size / 2) / s2; state.cy = dy - (sy - size / 2) / s2; draw(); };
+  $("z-in").onclick = () => zoomAt(1.6); $("z-out").onclick = () => zoomAt(1 / 1.6);
+  $("z-0").onclick = () => { const n = R[state.loc].px; if (GLON()) return zoomTo(n / 2, n / 2, 1, true); state.zoom = 1; draw(); };
+  cv.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const b = cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
+  cv.addEventListener("dblclick", e => { const b = cv.getBoundingClientRect(); zoomAt(2, e.clientX - b.left, e.clientY - b.top); });
+  let drag = null;
+  // ruch myszy: celownik to dwa elementy przesuwane przez CSS, a mapa przerysowuje się tylko przy przeciąganiu (raz na klatkę)
+  const xh = document.createElement("div"); xh.className = "xh"; xh.hidden = true; xh.innerHTML = '<i class="xv"></i><i class="xz"></i>'; $("stage").insertBefore(xh, cv.nextSibling);
+  const pending = { d: null, redraw: false, raf: 0 };
+  const schedule = () => pending.raf ||= requestAnimationFrame(() => { pending.raf = 0;
+    if (pending.redraw) { pending.redraw = false; draw(); }
+    xh.hidden = !hover; if (hover) { xh.firstChild.style.transform = `translateX(${hover.sx}px)`; xh.lastChild.style.transform = `translateY(${hover.sy}px)`; }
+    updateReadout(pending.d); });
+  cv.addEventListener("pointerdown", e => { const d = toData(e);
+    if (state.cmp && Math.abs(d.sx - size * state.split) < 22) drag = { split: true };
+    else if (state.zoom > 1 && !GLON()) drag = { x: e.clientX, y: e.clientY, cx: state.cx, cy: state.cy };
+    else if (state.cmp) { drag = { split: true }; state.split = d.sx / size; draw(); }
+    if (drag) { cv.setPointerCapture(e.pointerId); $("stage").classList.add("dragging"); } });
+  $("stage").addEventListener("pointermove", e => { if (e.target !== cv && !e.target.closest(".gl")) { hover = null; pending.d = null; return schedule(); }   // przyciski i podpisy na mapie
+    const d = toData(e);
+    if (drag && drag.split) state.split = Math.max(0.02, Math.min(0.98, d.sx / size));
+    else if (drag) { const s = size / R[state.loc].px * state.zoom; state.cx = drag.cx - (e.clientX - drag.x) / s; state.cy = drag.cy - (e.clientY - drag.y) / s; }
+    hover = e.pointerType === "mouse" || !drag ? d : null; pending.d = d; pending.redraw ||= !!drag; schedule(); });
+  const end = () => { drag = null; $("stage").classList.remove("dragging"); };
+  cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+  $("stage").addEventListener("pointerleave", () => { hover = null; pending.d = null; schedule(); });
+}
+const PLAY = '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg>', PAUSE = '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2" y="1.5" width="3" height="9" fill="currentColor"/><rect x="7" y="1.5" width="3" height="9" fill="currentColor"/></svg>';
+function startPlay() { if ($("year").disabled) return; const r = R[state.loc]; if (state.yi >= r.years.length - 1) state.yi = 0; draw();
+  $("play").innerHTML = PAUSE; $("play").setAttribute("aria-label", t("demo.pause"));
+  playing = setInterval(() => { if (state.yi >= r.years.length - 1) return stopPlay(); state.yi++; $("year").value = state.yi; draw(); }, 900); }
+function stopPlay() { if (playing) clearInterval(playing); playing = null; $("play").innerHTML = PLAY; $("play").setAttribute("aria-label", t("demo.play")); }
+function updateReadout(d) {
+  const r = R[state.loc], n = r.px; if (!r) return;
+  let x = Math.round(r.pin[0] * n), y = Math.round(r.pin[1] * n), lab = t("ro.point");
+  if (d && d.x >= 0 && d.y >= 0 && d.x < n && d.y < n) { x = Math.floor(d.x); y = Math.floor(d.y); lab = t("ro.cursor"); }
+  const i = y * n + x, lat = r.lat - (y - n / 2) * 10 / 111320, lon = r.lon + (x - n / 2) * 10 / (111320 * Math.cos(r.lat * Math.PI / 180));
+  const nd = ARRV[`${r.id}/ndvi_${r.years[state.yi].year}.png`];
+  const cells = [
+    [lab, `${lat.toFixed(5)}°N ${lon.toFixed(5)}°E`],
+    [t("ro.elev"), comp.dem ? `${fmt0(r.dem.min + comp.dem[i] / 255 * (r.dem.max - r.dem.min))} ${t("ro.asl")}` : "—"],
+    [`NDVI ${r.years[state.yi].year}`, nd ? fmt(nd[i] / 127.5 - 1, 2) : "—"],
+    [t("ro.cover"), comp.landcover && WCC[comp.landcover[i]] ? wcName(comp.landcover[i]) : "—"],
+    [t("ro.water"), comp.water ? `${comp.water[i]}${t("ro.time")}` : "—"],
+    LST[r.id] && LST[r.id].ok ? [t("ro.lst"), degC(LST[r.id].g[i])] : [t("ro.heat"), comp.heat ? `${fmt0(comp.heat[i] / 2.55)}/100` : "—"],
+  ];
+  $("readout").innerHTML = cells.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("");
+}
+
+// ---------- raport ----------
+function renderReport(r) {
+  const v = r.scores.total, C = 2 * Math.PI * 58;
+  $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share");
+  $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr ? fmtAddr(r.addr) : `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
+  $("d-parcel").textContent = parcelLine(r.parcel); $("d-parcel").hidden = !r.parcel;
+  $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>${esc(t("demo.scenesLine", { n: fmt0(r.metrics.n_scenes), a: r.first, b: r.last }))}`;
+  $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
+  $("ring").innerHTML = `<svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true"><circle cx="66" cy="66" r="58" fill="none" stroke="var(--sunk)" stroke-width="9"/><circle cx="66" cy="66" r="58" fill="none" stroke="${gradeColor(v)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}"/></svg><div class="v"><b class="num">${v}</b><span>${t("score.label")}</span></div>`;
+  $("grade").textContent = grade(v); $("grade").style.color = gradeColor(v);
+  $("grade-note").textContent = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event && r.scores.flood < 40 ? "score.noteEvent" : "score.noteBad")}`;
+  $("alert-slot").innerHTML = r.event ? `<div class="alert"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t("alert.title"))}</b>${esc(t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
+  const se = $("see-event"); if (se) se.onclick = () => { setLayer("event"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+  $("cats").innerHTML = catsFor(r).map(c => { const [cl, lb] = lvl(c.s), label = c.inv ? t({ good: "lvl.good", warn: "lvl.avg", bad: "lvl.poor" }[cl]) : lb;
+    return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
+  $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
+  $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderView(r); renderVerdict(r);
+  $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
+}
+function renderNdviChart(r) {
+  const el = $("ch-ndvi"), W = 720, H = 260, m = { l: 34, r: 12, t: 12, b: 26 };
+  const t0 = Date.parse(`${r.years[0].year}-01-01`), t1 = Date.parse(`${r.last + 1}-01-01`);
+  const X = v => m.l + (v - t0) / (t1 - t0) * (W - m.l - m.r), Y = v => m.t + (1 - v / 0.9) * (H - m.t - m.b);
+  const pts = r.series.map(p => ({ ...p, t: Date.parse(p.d) })).filter(p => p.t >= t0);
+  const byY = {}; pts.forEach(p => { const mo = +p.d.slice(5, 7); if (mo >= 6 && mo <= 8) (byY[p.d.slice(0, 4)] = byY[p.d.slice(0, 4)] || []).push(p.near); });
+  const sm = Object.entries(byY).map(([y, a]) => { a.sort((p, q) => p - q); return { t: Date.parse(`${y}-07-15`), v: a[Math.floor(a.length / 2)] }; });
+  let g = "";
+  for (const v of [0, 0.3, 0.6, 0.9]) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${fmt(v, 1)}</text>`;
+  for (let y = r.years[0].year; y <= r.last; y++) g += `<text x="${X(Date.parse(y + "-07-01"))}" y="${H - 6}" text-anchor="middle">${y}</text>` + (y > r.years[0].year ? `<line x1="${X(Date.parse(y + "-01-01"))}" x2="${X(Date.parse(y + "-01-01"))}" y1="${m.t}" y2="${H - m.b}" stroke="var(--line)" stroke-dasharray="2 4"/>` : "");
+  g += pts.map(p => `<circle cx="${X(p.t).toFixed(1)}" cy="${Y(Math.max(0, p.near)).toFixed(1)}" r="3.2" fill="var(--series-2)" opacity=".85"/>`).join("");
+  g += `<path d="${sm.map((p, i) => (i ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p.v).toFixed(1)).join(" ")}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/>`;
+  g += sm.map((p, i) => `<circle cx="${X(p.t)}" cy="${Y(p.v)}" r="${i === sm.length - 1 ? 5 : 3.5}" fill="var(--series-1)" stroke="var(--surface)" stroke-width="2"/>`).join("");
+  const last = sm[sm.length - 1]; if (last) g += `<text x="${X(last.t) - 8}" y="${Y(last.v) - 10}" text-anchor="end" style="fill:var(--ink);font-weight:500">${fmt(last.v, 2)}</text>`;
+  g += `<line class="nd-x" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" stroke="var(--ink-3)" stroke-width="1" visibility="hidden"/><circle class="nd-c" r="6" fill="none" stroke="var(--ink)" stroke-width="2" visibility="hidden"/>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("ch.ndviAria"))}">${g}<rect class="nd-hit" x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent"/></svg><div class="tt" hidden></div>`;
+  const svg = el.querySelector("svg"), tt = el.querySelector(".tt"), hit = el.querySelector(".nd-hit"), xl = el.querySelector(".nd-x"), cc = el.querySelector(".nd-c");
+  hit.addEventListener("pointermove", e => { const b = svg.getBoundingClientRect(), k = W / b.width, mx = (e.clientX - b.left) * k;
+    let best = null, bd = 1e9; pts.forEach(p => { const d = Math.abs(X(p.t) - mx); if (d < bd) { bd = d; best = p; } }); if (!best) return;
+    const cx = X(best.t), cy = Y(Math.max(0, best.near));
+    xl.setAttribute("x1", cx); xl.setAttribute("x2", cx); xl.setAttribute("visibility", "visible"); cc.setAttribute("cx", cx); cc.setAttribute("cy", cy); cc.setAttribute("visibility", "visible");
+    tt.hidden = false; tt.style.left = (cx / k) + "px"; tt.style.top = (cy / k) + "px";
+    tt.innerHTML = `${dateFmt(best.d)} · NDVI <b>${fmt(best.near, 2)}</b><small>${esc(best.scene)}</small>`; });
+  hit.addEventListener("pointerleave", () => { tt.hidden = true; xl.setAttribute("visibility", "hidden"); cc.setAttribute("visibility", "hidden"); });
+}
+function renderLost(r) {
+  const el = $("ch-lost"), W = 420, H = 230, m = { l: 34, r: 8, t: 22, b: 26 }, d = r.sealed, max = Math.max(10, ...d.map(x => x.lost)) * 1.12;
+  const bw = (W - m.l - m.r) / d.length, Y = v => m.t + (1 - v / max) * (H - m.t - m.b), step = max > 60 ? 20 : max > 25 ? 10 : 5; let g = "";
+  for (let v = 0; v <= max; v += step) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${v}</text>`;
+  d.forEach((x, i) => { const bx = m.l + i * bw + bw * 0.18, w = bw * 0.64, h = Math.max(0, Y(0) - Y(x.lost)), last = i === d.length - 1, rr = Math.min(4, h / 2, w / 2);
+    if (h > 0) g += `<path d="M${bx} ${Y(0)} V${Y(x.lost) + rr} Q${bx} ${Y(x.lost)} ${bx + rr} ${Y(x.lost)} H${bx + w - rr} Q${bx + w} ${Y(x.lost)} ${bx + w} ${Y(x.lost) + rr} V${Y(0)} Z" fill="var(--series-1)" opacity="${last ? 1 : 0.55}"/>`;
+    g += `<text x="${bx + w / 2}" y="${H - 7}" text-anchor="middle">’${String(x.year).slice(2)}</text>`;
+    if (last) g += `<text x="${bx + w / 2}" y="${Y(x.lost) - 7}" text-anchor="middle" style="fill:var(--ink);font-weight:500">${fmt(x.lost, 0)} ha</text>`;
+    g += `<rect x="${m.l + i * bw}" y="${m.t}" width="${bw}" height="${H - m.t - m.b}" fill="transparent" data-i="${i}"/>`; });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("ch.lostAria"))}">${g}</svg><div class="tt" hidden></div>`;
+  const svg = el.querySelector("svg"), tt = el.querySelector(".tt");
+  svg.querySelectorAll("rect[data-i]").forEach(rc => { rc.addEventListener("pointerenter", () => { const x = d[+rc.dataset.i], k = W / svg.getBoundingClientRect().width;
+    tt.hidden = false; tt.style.left = ((m.l + (+rc.dataset.i + 0.5) * bw) / k) + "px"; tt.style.top = (Y(x.lost) / k) + "px";
+    tt.innerHTML = `${t("ch.lostTip", { y: x.year, v: fmt(x.lost, 1) })}<small>${esc(t("ch.lostTip2", { g: fmt(x.green, 1) }))}</small>`; });
+    rc.addEventListener("pointerleave", () => tt.hidden = true); });
+  $("lost-title").textContent = t("ch.lostTitle", { y: r.first });
+  const L = d[d.length - 1];
+  $("lost-note").textContent = t("ch.lostNote", { y0: r.first, y: L.year, v: fmt(L.lost, 1), f: fmt0(L.lost / 0.714) });
+}
+function renderLC(r) {
+  const e = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi);
+  const bar = k => e.filter(v => v[k] > 0.4).map(v => `<i style="width:${v[k]}%;background:${WCC[v.code]}" title="${esc(wcName(v.code))} ${fmt(v[k])}%"></i>`).join("");
+  $("lc-bars").innerHTML = `<div class="lc-bar"><div class="lb"><span>${esc(t("lc.r500"))}</span></div><div class="lc-track">${bar("near")}</div></div><div class="lc-bar"><div class="lb"><span>${esc(t("lc.aoi"))}</span></div><div class="lc-track">${bar("aoi")}</div></div>`;
+  $("lc-table").innerHTML = `<tr><th>${esc(t("lc.class"))}</th><th>500 m</th><th>4 × 4 km</th></tr>` + e.map(v => `<tr><td><span class="sw" style="background:${WCC[v.code]}"></span>${esc(wcName(v.code))}</td><td class="r">${fmt(v.near)}%</td><td class="r">${fmt(v.aoi)}%</td></tr>`).join("");
+}
+function dirTo(r, p) {
+  const dx = (p.x - r.pin[0]) * 4000, dy = (r.pin[1] - p.y) * 4000, d = Math.hypot(dx, dy), a = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+  const dist = d < 1000 ? fmt0(Math.round(d / 10) * 10) + " m" : fmt(d / 1000, 1) + " km";
+  return `${dist} ${t("dir." + ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(a / 45) % 8])}`;
+}
+function renderPatches(r) {
+  $("chg-span").textContent = `${r.first} → ${r.last}`;
+  $("patches").innerHTML = r.patches.length ? r.patches.slice(0, 6).map((p, i) => `<div class="patch"><span class="i">${i + 1}</span><span>${esc(t("chg.item", { ha: fmt(p.ha) }))}<small>${esc(t("chg.from", { d: dirTo(r, p) }))}</small></span><a href="#" data-p="${i}" style="font-size:13px">${esc(t("chg.show"))}</a></div>`).join("") + `<p style="font-size:13px;color:var(--ink-2);margin-top:12px">${esc(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) }))}</p>` : `<p style="color:var(--ink-2)">${esc(t("chg.none"))}</p>`;
+  $("patches").querySelectorAll("[data-p]").forEach(a => a.onclick = e => { e.preventDefault(); const p = r.patches[+a.dataset.p];
+    zoomTo(p.x * r.px, p.y * r.px, 2.6, true); setLayer("change"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
+}
+function renderProv(r) {
+  $("prov").innerHTML = `<div><b>${esc(t("prov.scenes"))}</b><ul class="mono" style="font-size:11.5px">${r.years.map(y => `<li>${y.year}: ${esc(y.scene)} <span style="color:var(--ink-3)">${esc(t("prov.median", { n: y.n - 1 }))}</span></li>`).join("")}${r.event ? `<li>${esc(t("prov.event"))}: ${esc((r.event.scenes || [r.event.scene]).join(", "))} vs ${esc(r.event.pre)}</li>` : ""}</ul></div>
+  <div><b>${esc(t("prov.other"))}</b><ul><li>ESA WorldCover 10 m v200 (2021), CC BY 4.0</li><li>${esc(t("prov.dem", { s: r.dem_source || "Copernicus DEM GLO-30" }))}</li><li>JRC Global Surface Water v1.4, 1984–2021</li><li>${esc(t("prov.series", { n: fmt0(r.metrics.n_scenes) }))}</li></ul>
+  <p style="margin-top:10px">${t("prov.limits")}</p></div>`;
+}
+
+// ---------- wyszukiwarka ----------
+// wyszukiwarka adresów: ten sam komponent na stronie głównej (#hq) i w raporcie (#q)
+const pendingLabel = new Map();          // nazwa adresu wybranego z listy, zanim raport się policzy
+function bindSearch(q, sg) {
+  if (!q || q.dataset.bound) return; q.dataset.bound = "1";
+  const geo = { q: "", res: [] }; let hl = -1;
+  const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l");
+  const pin = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 15s5-4.6 5-8.5A5 5 0 0 0 3 6.5C3 10.4 8 15 8 15Z" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="6.5" r="1.8" fill="currentColor"/></svg>';
+  const show = () => { const v = norm(q.value.trim());
+    const hits = LOCS.filter(id => !v || norm(locName(id) + " " + R[id].name + " " + R[id].addr).includes(v));
+    let h = hits.map((id, i) => `<button type="button" data-loc="${id}" class="${i === hl ? "hl" : ""}">${pin}<span>${esc(locName(id))}<small>${esc(R[id].addr)}</small></span></button>`).join("");
+    if (API) {
+      h = "";                            // w wersji z API nie pokazujemy przykładów, tylko Twoje raporty i wyniki wyszukiwania
+      const mine = recent.get().filter(x => x.id !== state.loc && /^r-\d+-\d+$/.test(x.id) && (!v || norm(x.name).includes(v))).slice(0, 5);
+      if (mine.length) h = `<div class="sg-h">${esc(t("dyn.recent"))}</div>` + mine.map(x => `<button type="button" data-loc="${esc(x.id)}">${pin}<span>${esc(shortLabel(x.name))}<small>${esc(t("dyn.kind"))} · ${x.total}/100</small></span></button>`).join("") + h;
+      if (v.length >= 3) {
+        h += `<div class="sg-h">${esc(t("dyn.addresses"))}</div>`;
+        const g = geo.q === q.value.trim() ? geo.res : null;
+        if (!g) h += `<div class="note">${esc(t("dyn.searching"))}</div>`;
+        else if (!g.length) h += `<div class="note">${esc(t("dyn.noResults"))}</div>`;
+        else h += g.map((x, i) => `<button type="button" data-geo="${i}">${pin}<span>${esc(shortLabel(x.label))}<small>${esc(fmtAddr(x.label))}</small></span></button>`).join("");
+      } else h += `<div class="note">${esc(t("dyn.hint"))}</div>`;
+    }
+    else if (v && !hits.length) h = `<div class="note">${esc(t("search.none", { q: q.value.trim() }))}</div>` + LOCS.map(id => `<button type="button" data-loc="${id}"><span>${esc(locName(id))}<small>${esc(locKind(id))}</small></span></button>`).join("");
+    else if (v) h += `<div class="note">${esc(t("search.more"))}</div>`;
+    sg.innerHTML = h; sg.hidden = false; q.setAttribute("aria-expanded", "true"); };
+  const hide = () => { sg.hidden = true; q.setAttribute("aria-expanded", "false"); hl = -1; };
+  const go = id => { location.hash = id; q.value = ""; hide(); q.blur(); };
+  let timer = null;
+  const lookup = () => { const v = q.value.trim(); if (!API || v.length < 3) return; clearTimeout(timer);
+    timer = setTimeout(async () => { try { const res = await (await fetch(`api/geocode?lang=${LANG}&q=${encodeURIComponent(v)}`)).json();
+      if (q.value.trim() === v) { geo.q = v; geo.res = Array.isArray(res) ? res : []; if (!sg.hidden) show(); } } catch (e) { geo.q = v; geo.res = []; if (!sg.hidden) show(); } }, 380); };
+  q.addEventListener("focus", show); q.addEventListener("input", () => { hl = -1; show(); lookup(); });
+  q.addEventListener("keydown", e => { const b = [...sg.querySelectorAll("button")];
+    if (e.key === "ArrowDown") { hl = Math.min(b.length - 1, hl + 1); show(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { hl = Math.max(0, hl - 1); show(); e.preventDefault(); }
+    else if (e.key === "Enter") { const x = b[hl >= 0 ? hl : 0]; if (x) pick(x); }
+    else if (e.key === "Escape") { hide(); q.blur(); } });
+  const pick = b => { if (b.dataset.loc) return go(b.dataset.loc); const x = geo.res[+b.dataset.geo]; if (!x) return;
+    q.value = ""; hide(); q.blur();
+    const id = keyOf(x.lat, x.lon); pendingLabel.set(id, x.label);
+    if (location.hash.slice(1) === id) openDynamic(id); else location.hash = id; };
+  sg.addEventListener("pointerdown", e => { const b = e.target.closest("[data-loc],[data-geo]"); if (b) { e.preventDefault(); pick(b); } });
+  q.addEventListener("blur", () => setTimeout(hide, 120));
+}
+
+// ---------- asystent AI (tylko w środowisku Claude) ----------
+let sample = null, askAbort = null;
+function bindAskChips() { $("ask-chips").innerHTML = ["ask.q1", "ask.q2", "ask.q3", "ask.q4"].map(k => `<button type="button" class="chip">${esc(t(k))}</button>`).join(""); }
+function bindAsk() {
+  bindAskChips();
+  $("ask-chips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (b) { $("ask-q").value = b.textContent; ask(b.textContent); } });
+  $("ask-form").addEventListener("submit", e => { e.preventDefault(); const v = $("ask-q").value.trim(); if (v) ask(v); });
+  if (window.claude && window.claude.use) window.claude.use("sample").then(s => { if (s) { sample = s; $("ask").hidden = false; } }).catch(() => {});
+}
+async function ask(question) {
+  if (!sample) return; const r = R[state.loc], a = $("answer");
+  if (askAbort) askAbort.abort(); askAbort = new AbortController();
+  const facts = { location: locName(r.id), type: locKind(r.id), scores_0_100: r.scores, metrics: r.metrics, elevation_m: r.dem, flood_2024: r.event, land_cover_pct: r.landcover, greenery_lost_ha_by_year: r.sealed, years: `${r.first}-${r.last}` };
+  const lsf = LST[r.id], clf = CLIM[r.id];
+  facts.checklist = verdictItems(r).filter(i => i.st !== "wait").map(i => ({ item: t("vd.k." + i.k), status: i.st, detail: i.txt }));
+  const mdf = MEDIA[r.id]; if (mdf && mdf.ok && mdf.empty) facts.utilities_gesut = { status: "county_maps_empty_here_probably_missing_data" };
+  else if (mdf && mdf.ok) facts.utilities_gesut = { distance_from: mdf.parcel ? "plot" : "point", window_m: 200, ...Object.fromEntries(MD_KEYS.map(k => [MD_LAYER[k].replace("przewod_", ""), !mdf.nets[k].ok ? "no_data" : mdf.nets[k].d === null ? "none_within_100m" : mdf.nets[k].d + " m"])) };
+  const slf = SLIDE[r.id]; if (slf && slf.ok) facts.landslides_sopo = { on_registered_landslide: slf.evPt, in_hazard_area: slf.hzPt, nearest_landslide_m: slf.evD, landslides_within_500m: slf.near };
+  const vwf = VIEW[r.id];
+  if (vwf && vwf.ok) facts.mountain_view = { eye_height_m: vwf.eye, visible_peaks: vwf.vis.slice(0, 12).map(v => ({ name: v.name, ele_m: v.ele, km: +(v.d / 1000).toFixed(1), azimuth_deg: Math.round(v.az / D2R) })),
+    building_height_to_hide_main_peak_m: vwf.main ? vwf.main.block.map(b => ({ at_m: b.d, starts_hiding: +b.base.toFixed(1), hides_peak: +b.top.toFixed(1) })) : null, note: "terrain model only; existing buildings and trees near the address are not included" };
+  if (lsf && lsf.ok) facts.summer_surface_temp_c = { at_address: +lsf.pt.toFixed(1), within_500m: +lsf.near.toFixed(1), area_4km: +lsf.aoi.toFixed(1), scenes: lsf.scenes.length, note: "Landsat land surface temperature, clear summer days ~11:30 local time, not air temperature" };
+  if (clf && clf.mean != null) facts.air_climate = { years: `${clf.y0}-${clf.y1}`, mean_c: clf.mean, hot_days_30c_per_year: clf.hot, summer_days_25c_per_year: clf.summer, frost_days_per_year: clf.frost, monthly_mean_max_min_c: clf.months, source: "ERA5-Land via Open-Meteo, ~9 km grid" };
+  const prompt = `You are the assistant of Landsight, a product that rates property locations from satellite data. ${t("ask.lang")} Be factual and friendly, 3-6 sentences, no headings, bullet lists of at most 4 points. Use ONLY the data below; if something cannot be inferred from it (schools, prices, transport), say so plainly and suggest where to check it. Never invent numbers. Notes: scores 0-100, higher is better; hand = ground height above the nearest water in m (from the terrain model in dem_source); green500 = % active vegetation within 500 m; heat = heat island index 0-1; change_1k = % of land changed within 1 km; loss_ha = ha of greenery lost in the 4x4 km area; water_dist 5000 means no permanent water nearby; slope in degrees.\n\nDATA:\n${JSON.stringify(facts)}\n\nQUESTION: ${question}`;
+  a.classList.remove("muted"); a.textContent = t("ask.wait"); $("ask-btn").disabled = true;
+  try { const res = await sample(prompt, { signal: askAbort.signal, modelTier: "default", onText: ({ text }) => { a.textContent = text; } }); a.textContent = res.text; }
+  catch (err) {
+    if (err && err.code === "not_granted") $("ask").hidden = true;
+    else if (err && err.name !== "AbortError") { a.textContent = t(err && err.code === "rate_limited" ? "ask.rate" : "ask.err"); a.classList.add("muted"); }
+  } finally { $("ask-btn").disabled = false; }
+}
+
+
+// ---------- raporty na żądanie: liczone w przeglądarce (engine.worker.js), pośrednik API na Cloudflare ----------
+let API = false;
+const apiReady = (async () => {
+  // API tylko w wersji z backendem (build z LANDSIGHT_API=1); tam ten sam Worker serwuje stronę, więc bez sprawdzania /api/health (~1 s)
+  API = !!(window.LS_CONFIG && window.LS_CONFIG.api);
+  document.documentElement.classList.toggle("has-api", API);
+})();
+let dynToken = 0, lastReq = null, engine = null;
+// zapis gotowych raportów w przeglądarce (IndexedDB); przy braku dostępu działa tylko pamięć strony
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open("landsight", 1); r.onupgradeneeded = () => r.result.createObjectStore("reports"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t_ = db.transaction("reports", mode), q = fn(t_.objectStore("reports")); t_.oncomplete = () => res(q && q.result); t_.onerror = () => rej(t_.error); }); };
+  return { get: async k => { try { return await tx("readonly", st => st.get(k)); } catch (e) { return null; } },
+           put: async (k, v) => { try { await tx("readwrite", st => st.put(v, k)); } catch (e) {} } };
+})();
+function showProgress(label, st) {
+  const d = $("dyn"); d.hidden = false; d.classList.remove("err");
+  if (label && !/^…?$/.test(label)) { $("d-name").textContent = shortLabel(label); $("d-kind").textContent = t("dyn.kind"); $("d-addr").textContent = ""; $("d-meta").textContent = ""; $("share").hidden = true; }
+  $("dyn-t").textContent = t("dyn.computing", { n: shortLabel(label) || "…" });
+  const stage = st.stage && t("dyn.st." + st.stage) !== "dyn.st." + st.stage ? t("dyn.st." + st.stage) : t("dyn.wake");
+  $("dyn-s").textContent = stage + (st.mb ? " · " + t("dyn.mb", { mb: fmt(st.mb, 0) }) : "");
+  $("dyn-bar").style.width = Math.round((st.pct || 0) * 100) + "%";
+  $("dyn-actions").hidden = true;
+  document.querySelector(".demo-grid").classList.add("pending");
+}
+function hideProgress() { $("dyn").hidden = true; document.querySelector(".demo-grid").classList.remove("pending"); }
+function showError(code) {
+  const d = $("dyn"); d.hidden = false; d.classList.add("err");
+  $("dyn-s").textContent = t("err." + code) !== "err." + code ? t("err." + code) : t("err.generic");
+  $("dyn-bar").style.width = "0"; $("dyn-actions").hidden = false;
+  $("dyn-retry").hidden = !lastReq || ["outside_poland", "too_few_scenes", "no_api"].includes(code);
+}
+const keyOf = (lat, lon) => `r-${Math.round(lat * 1e4)}-${Math.round(lon * 1e4)}`;
+// krótka lista ostatnich raportów (same nazwy i oceny; pełne raporty są w IndexedDB)
+const recent = {
+  get() { try { const l = JSON.parse(ls.get("landsight.recent") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } },
+  add(r) { const l = recent.get().filter(x => x.id !== r.id); l.unshift({ id: r.id, name: r.name, total: r.scores.total }); ls.set("landsight.recent", JSON.stringify(l.slice(0, 8))); },
+};
+function useBundle(b) { const r = b.report; r.layers = b.layers; applyGov(r); R[r.id] = r; recent.add(r); return r; }
+async function startDynamic(lat, lon, label) {
+  await apiReady;
+  lastReq = { lat, lon, label };
+  if (!API) return showError("no_api");
+  const token = ++dynToken, id = keyOf(lat, lon);
+  const cached = await idb.get(id);
+  if (token !== dynToken) return;
+  if (cached && cached.report) { const r = useBundle(cached); hideProgress(); if (location.hash.slice(1) !== r.id) location.hash = r.id; else selectLoc(r.id, true); return; }
+  if (!label) { try { const g = await (await fetch(`api/reverse?lang=${LANG}&lat=${lat}&lon=${lon}`)).json(); if (g && g.label) { label = g.label; lastReq.label = label; } } catch (e) {} }
+  if (token !== dynToken) return;
+  const disp = label || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  showProgress(disp, { stage: "list", pct: 0.01 });
+  if (engine) engine.terminate();
+  engine = new Worker("assets/engine.worker.js");
+  engine.onmessage = async e => {
+    if (token !== dynToken) return;
+    const m = e.data;
+    if (m.type === "progress") showProgress(disp, m);
+    else if (m.type === "error") { engine.terminate(); engine = null; showError(m.code); }
+    else if (m.type === "done") {
+      engine.terminate(); engine = null;
+      await idb.put(m.bundle.report.id, m.bundle);
+      const r = useBundle(m.bundle); hideProgress();
+      if (location.hash.slice(1) !== r.id) location.hash = r.id; else selectLoc(r.id, true);
+    }
+  };
+  engine.onerror = () => { if (token === dynToken) showError("generic"); };
+  engine.postMessage({ lat, lon, label, api: new URL("api/", location.href).href });
+}
+async function openDynamic(h) {
+  if (R[h]) return selectLoc(h);
+  const [la, lo] = h.slice(2).split("-").map(v => +v / 1e4);
+  startDynamic(la, lo, pendingLabel.get(h) || "");
+}
+// ---------- eksport raportu do PDF (jsPDF + font Inter z polskimi znakami, ładowane dopiero po kliknięciu) ----------
+const loadScript = src => new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+async function fontB64(url) {
+  const buf = new Uint8Array(await (await fetch(url)).arrayBuffer()); let s = "";
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function mapImage(r, layer, yi, px, labels = false, zoom = 1) {   // obraz warstwy z pinezką i okręgiem 500 m (+ nazwy ulic z naszej domeny); zoom > 1: wycinek wokół pinezki
+  const c = document.createElement("canvas"); c.width = c.height = px; const x = c.getContext("2d");
+  x.imageSmoothingQuality = "high";
+  const s = px / r.px * zoom, ox = zoom > 1 ? px / 2 - r.pin[0] * r.px * s : 0, oy = zoom > 1 ? px / 2 - r.pin[1] * r.px * s : 0, cx = ox + r.pin[0] * r.px * s, cy = oy + r.pin[1] * r.px * s;
+  x.fillStyle = "#000"; x.fillRect(0, 0, px, px);
+  paintLayer(x, 1, r, layer, yi, ox, oy, s);
+  drawParcel(r, ox, oy, s, x);
+  if (labels && LBL.key === r.id) drawLabels(ox, oy, s, x, 1);
+  if (zoom === 1) { x.lineWidth = px / 160; x.strokeStyle = "rgba(0,0,0,.45)"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke();
+    x.setLineDash([px / 70, px / 90]); x.lineWidth = px / 260; x.strokeStyle = "#fff"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke(); x.setLineDash([]); }
+  x.beginPath(); x.arc(cx, cy, px / 70, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = px / 200; x.strokeStyle = "#2440D6"; x.stroke();
+  try { return c.toDataURL("image/jpeg", 0.9); } catch (e) { return labels ? mapImage(r, layer, yi, px, false) : ""; }
+}
+async function exportPdf() {
+  const btn = $("pdf"), r = R[state.loc]; if (!r || comp.id !== r.id) return;
+  btn.disabled = true; btn.textContent = t("pdf.busy");
+  if (!aerBest(r)) { loadAerial(r, 1024);   // z MapLibre zdjęcie lotnicze jako jeden obraz wczytujemy dopiero do PDF
+    for (let i = 0; i < 60 && !aerBest(r) && !(AER.id === r.id && AER.failed); i++) await new Promise(f => setTimeout(f, 250)); }
+  loadLst(r); if (API) { loadMpzpMap(r); if (r.isok) loadIsokHi(r); }
+  for (let i = 0; i < 80 && [MPT[r.id], ISOKHI[r.id], MEDIA[r.id], LST[r.id]].some(q => q && q.busy); i++) await new Promise(f => setTimeout(f, 250));
+  try {
+    await loadScript("assets/vendor/jspdf-3.0.1.js");
+    const [reg, bold] = await Promise.all([fontB64("assets/vendor/fonts/Inter-Regular.ttf"), fontB64("assets/vendor/fonts/Inter-Bold.ttf")]);
+    const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
+    doc.addFileToVFS("Inter-Regular.ttf", reg); doc.addFont("Inter-Regular.ttf", "Inter", "normal");
+    doc.addFileToVFS("Inter-Bold.ttf", bold); doc.addFont("Inter-Bold.ttf", "Inter", "bold");
+    const C = { ink: [13, 21, 36], ink2: [75, 86, 106], ink3: [123, 133, 152], line: [220, 226, 235], sunk: [241, 243, 246], accent: [36, 64, 214],
+      good: [22, 131, 79], warn: [168, 100, 0], bad: [192, 52, 43], goodBg: [227, 243, 234], warnBg: [251, 240, 220], badBg: [251, 230, 228] };
+    const M = 14, W = 210 - 2 * M; let y = 0;
+    const font = (size, w = "normal", col = C.ink) => { doc.setFont("Inter", w); doc.setFontSize(size); doc.setTextColor(...col); };
+    const lh = size => size * 0.3528 * 1.4;
+    const need = h => { if (y + h > 297 - 16) { doc.addPage(); y = 18; } };
+    const para = (txt, x, w, size = 9, col = C.ink2, wgt = "normal") => { font(size, wgt, col); const lines = doc.splitTextToSize(String(txt), w); need(lines.length * lh(size)); font(size, wgt, col); doc.text(lines, x, y + lh(size) * 0.75); y += lines.length * lh(size); return lines.length; };
+    const heading = (txt, after = 12) => { need(12 + after); y += 4; font(12, "bold"); doc.text(txt, M, y + 4); y += 8; };
+    const colOf = s => s >= 75 ? "good" : s >= 45 ? "warn" : "bad";
+
+    // nagłówek
+    doc.setFillColor(7, 10, 16); doc.rect(0, 0, 210, 14, "F");
+    font(10, "bold", [255, 255, 255]); doc.text("LANDSIGHT", M, 9);
+    font(8, "normal", [160, 170, 190]); doc.text(t("pdf.subtitle"), 210 - M, 9, { align: "right" });
+    y = 22; font(8, "bold", C.ink3); doc.text(locKind(r.id).toUpperCase(), M, y);
+    y += 2; para(locName(r.id), M, W, 20, C.ink, "bold");
+    para(r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`, M, W, 10, C.ink2);
+    if (r.parcel) para(parcelLine(r.parcel), M, W, 8.5, C.ink2);
+    const mp = MPZP[r.id], mz = mp && mp.zones && mp.zones[0], mc = mz && mpClass(mz.symbol);
+    if (mz || (mp && mp.plan)) para(t("pdf.mpzp", { v: mz ? [mz.symbol, mz.desc || (mc ? t("mp.c." + mc.code) : "")].filter(Boolean).join(" – ") : mp.plan.name }), M, W, 8.5, C.ink2);
+    const pmx = PERMITS[r.id]; if (pmx && pmx.items && !pmx.busy && !pmx.error && !pmx.none) {
+      const cnt = {}; pmx.items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
+      para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
+    const lsx = LST[r.id], clx = CLIM[r.id];
+    const vdx = verdictItems(r).filter(i => i.st !== "wait");
+    if (vdx.length) { y += 1; para(t("pdf.verdict"), M, W, 9, C.ink, "bold"); vdx.forEach(i => para(`${t("vd.s." + i.st)} · ${t("vd.k." + i.k)}: ${i.txt}`, M, W, 8, i.st === "bad" ? C.bad : i.st === "warn" ? C.warn : C.ink2)); y += 1; }
+    const vwx = VIEW[r.id]; if (vwx && vwx.ok) para(vwx.main ? t("pdf.view", { p: vwx.main.top.name, e: fmt0(vwx.main.top.ele), d: fmt(vwx.main.top.d / 1000, 0), h: fmt(vwx.main.block[2].top, 0), eye: fmt(vwx.eye, 1) }) : t("pdf.viewNone"), M, W, 8.5, C.ink2);
+    if (lsx && lsx.ok) para(t("pdf.lst", { v: degC(lsx.pt), a: degC(lsx.aoi), n: lsx.scenes.length }), M, W, 8.5, C.ink2);
+    if (clx && clx.mean != null) para(t("pdf.clim", { v: degC(clx.mean), h: fmt(clx.hot), f: fmt(clx.frost), a: clx.y0, b: clx.y1 }), M, W, 8.5, C.ink2);
+    para(`${r.lat.toFixed(5)}°N ${r.lon.toFixed(5)}°E · MGRS ${r.tile} · EPSG:${r.epsg} · ${t("pdf.scenes", { n: r.metrics.n_scenes, a: r.first, b: r.last })} · ${t("pdf.generated", { d: new Date().toLocaleDateString(loc()) })}`, M, W, 7.5, C.ink3);
+    y += 3;
+
+    // mapa + ocena
+    const top = y, S = 92;
+    const aerialOk = !!aerBest(r);
+    doc.addImage(mapImage(r, aerialOk ? "aerial" : "rgb", r.years.length - 1, 1400, true), "JPEG", M, top, S, S);
+    font(7, "normal", C.ink3); doc.text(`${aerialOk ? t("pdf.aerialSrc") : dateFmt(r.years[r.years.length - 1].date) + " · Sentinel-2"} · ${t("pdf.ring")}`, M, top + S + 4);
+    const X = M + S + 8, CW = W - S - 8, v = r.scores.total, gc = C[v >= 70 ? "good" : v >= 55 ? "warn" : "bad"];
+    const cx = X + 17, cy = top + 17, R0 = 14;
+    doc.setLineWidth(2.6); doc.setDrawColor(...C.sunk); doc.circle(cx, cy, R0, "S"); doc.setDrawColor(...gc);
+    const steps = Math.max(2, Math.round(v * 1.2)); let prev = [cx, cy - R0];
+    for (let i = 1; i <= steps; i++) { const ang = -Math.PI / 2 + (v / 100) * 2 * Math.PI * i / steps, p2 = [cx + R0 * Math.cos(ang), cy + R0 * Math.sin(ang)]; doc.line(prev[0], prev[1], p2[0], p2[1]); prev = p2; }
+    font(20, "bold"); doc.text(String(v), cx, cy + 2.5, { align: "center" });
+    font(5.5, "normal", C.ink3); doc.text("LANDSIGHT SCORE", cx, cy + 6.5, { align: "center" });
+    y = top + 2; const gx = X + 37, gw = CW - 37;
+    font(13, "bold", gc); const gl = doc.splitTextToSize(grade(v), gw); doc.text(gl, gx, y + 4); y += gl.length * lh(13) + 1;
+    const save = y; y = save; font(8, "normal", C.ink2);
+    const note = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event && r.scores.flood < 40 ? "score.noteEvent" : "score.noteBad")}`;
+    const nl = doc.splitTextToSize(note, gw); doc.text(nl, gx, y + 3); y = Math.max(top + 36, y + nl.length * lh(8) + 2);
+    if (r.event) {
+      const body = t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) });
+      font(8, "normal"); const bl = doc.splitTextToSize(body, CW - 6), h = 8 + bl.length * lh(8);
+      doc.setFillColor(...C.badBg); doc.roundedRect(X, y, CW, h, 2, 2, "F");
+      font(8.5, "bold", C.bad); doc.text(t("alert.title"), X + 3, y + 5); font(8, "normal", C.ink); doc.text(bl, X + 3, y + 9.5); y += h + 3;
+    }
+    for (const c of catsFor(r)) {
+      const cl = colOf(c.s), label = c.inv ? t({ good: "lvl.good", warn: "lvl.avg", bad: "lvl.poor" }[cl]) : lvl(c.s)[1];
+      font(8.5, "bold"); doc.text(`${t("cat." + c.k)}`, X, y + 3.5); font(8.5, "normal", C.ink3); doc.text(String(c.s), X + CW - 22, y + 3.5, { align: "right" });
+      font(7.5, "bold", C[cl]); doc.text(label, X + CW, y + 3.5, { align: "right" });
+      y += 5; doc.setFillColor(...C.sunk); doc.rect(X, y, CW, 1.3, "F"); doc.setFillColor(...C[cl]); doc.rect(X, y, CW * c.s / 100, 1.3, "F"); y += 2.6;
+      if (y < top + S + 30) { font(7.3, "normal", C.ink2); const wl = doc.splitTextToSize(c.why, CW); doc.text(wl, X, y + 2.4); y += wl.length * lh(7.3) + 1.6; } else y += 1;
+    }
+    y = Math.max(y, top + S + 8);
+
+    // podsumowanie
+    heading(t("score.summary"));
+    for (const p of summaryFor(r)) { para(p, M, W, 9.5, C.ink); y += 1.5; }
+
+    // warstwy
+    const tw = (W - 3 * 4) / 4;
+    heading(t("pdf.layers"), tw + 8);
+    const thumbs = [["rgb", 0, `${t("ly.rgb")} ${r.years[0].year}`], ["rgb", r.years.length - 1, `${t("ly.rgb")} ${r.last}`], ["change", r.years.length - 1, `${t("ly.change")} ${r.first}→${r.last}`],
+      r.event ? ["event", r.years.length - 1, t("ly.event")] : ["heat", r.years.length - 1, t("ly.heat")]];
+    thumbs.forEach(([l, yi, cap], i) => { const x = M + i * (tw + 4); doc.addImage(mapImage(r, l, yi, 520), "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
+    y += tw + 8;
+    // mapy z rejestrów urzędowych: tylko te, które są już wczytane
+    const md = MEDIA[r.id], sl = SLIDE[r.id], mt = MPT[r.id];
+    const off = [r.isok && ["isok", 1, t("ly.isok")], API && mt && !mt.busy && !mt.empty && mt.tiles.length && ["mpzp", 1, t("ly.mpzp")], sl && sl.ok && ["slide", 1, t("ly.slide")],
+      md && md.ok && md.img && ["media", 10, `${t("ly.media")} · 200 × 200 m`]].filter(Boolean)
+      .map(([l, z, cap]) => [mapImage(r, l, r.years.length - 1, 520, false, z), cap]).filter(([im]) => im);
+    if (off.length) {
+      heading(t("pdf.official"), tw + 8);
+      off.forEach(([im, cap], i) => { const x = M + i * (tw + 4); doc.addImage(im, "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
+      y += tw + 8;
+    }
+
+    // wykres NDVI
+    heading(t("ch.ndviTitle"), 48);
+    const gx0 = M + 8, gy0 = y, gw2 = W - 8, gh = 38, t0 = Date.parse(`${r.years[0].year}-01-01`), t1 = Date.parse(`${r.last + 1}-01-01`);
+    const PX = tt => gx0 + (tt - t0) / (t1 - t0) * gw2, PY = vv => gy0 + gh - Math.max(0, Math.min(0.9, vv)) / 0.9 * gh;
+    doc.setLineWidth(0.15); doc.setDrawColor(...C.line);
+    for (const vv of [0, 0.3, 0.6, 0.9]) { doc.line(gx0, PY(vv), gx0 + gw2, PY(vv)); font(6.5, "normal", C.ink3); doc.text(fmt(vv, 1), gx0 - 2, PY(vv) + 1, { align: "right" }); }
+    for (let yy = r.years[0].year; yy <= r.last; yy++) { font(6.5, "normal", C.ink3); doc.text(String(yy), PX(Date.parse(`${yy}-07-01`)), gy0 + gh + 4, { align: "center" }); }
+    doc.setFillColor(154, 166, 186); for (const p of r.series) { const tt = Date.parse(p.d); if (tt >= t0) doc.circle(PX(tt), PY(p.near), 0.45, "F"); }
+    const byY = {}; r.series.forEach(p => { const mo = +p.d.slice(5, 7); if (mo >= 6 && mo <= 8) (byY[p.d.slice(0, 4)] = byY[p.d.slice(0, 4)] || []).push(p.near); });
+    const pts = Object.entries(byY).map(([yy, a]) => { a.sort((p, q) => p - q); return [PX(Date.parse(`${yy}-07-15`)), PY(a[a.length >> 1])]; });
+    doc.setDrawColor(...C.accent); doc.setLineWidth(0.6); for (let i = 1; i < pts.length; i++) doc.line(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+    doc.setFillColor(...C.accent); pts.forEach(p => doc.circle(p[0], p[1], 0.8, "F"));
+    y = gy0 + gh + 7; font(7.5, "normal", C.ink3); doc.text(`${t("ch.ndviMean")} · ${t("ch.ndviScene")}: ${t("pdf.dots")}`, M, y); y += 3;
+
+    // utrata zieleni
+    heading(t("ch.lostTitle", { y: r.first }), 40);
+    const bx0 = M, bw0 = W, bh = 22, mx = Math.max(10, ...r.sealed.map(s => s.lost)) * 1.15, slot = bw0 / r.sealed.length;
+    r.sealed.forEach((s, i) => { const h = s.lost / mx * bh, x = bx0 + i * slot + slot * 0.2, w = slot * 0.6;
+      doc.setFillColor(...(i === r.sealed.length - 1 ? C.accent : [146, 160, 236])); if (h > 0) doc.rect(x, y + bh - h, w, h, "F");
+      font(6.8, "normal", C.ink3); doc.text(String(s.year), x + w / 2, y + bh + 3.5, { align: "center" }); font(6.8, "bold", C.ink); doc.text(`${fmt(s.lost, 0)} ha`, x + w / 2, y + bh - h - 1.2, { align: "center" }); });
+    y += bh + 6; const L = r.sealed[r.sealed.length - 1];
+    para(t("ch.lostNote", { y0: r.first, y: L.year, v: fmt(L.lost, 1), f: fmt0(L.lost / 0.714) }), M, W, 8, C.ink2);
+
+    // pokrycie terenu
+    const rows = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi);
+    heading(`${t("lc.title")} (ESA WorldCover 2021)`, 6 + rows.length * 5.5);
+    font(7, "bold", C.ink3); doc.text(t("lc.class").toUpperCase(), M, y + 3); doc.text("500 m", M + 120, y + 3, { align: "right" }); doc.text("4 × 4 km", M + 160, y + 3, { align: "right" }); y += 5;
+    rows.forEach(v2 => { const [rr, gg, bb] = hex(WCC[v2.code]); doc.setFillColor(rr, gg, bb); doc.rect(M, y + 0.8, 3, 3, "F");
+      font(8.5, "normal"); doc.text(wcName(v2.code), M + 5, y + 3.5); font(8.5, "normal", C.ink2); doc.text(`${fmt(v2.near)}%`, M + 120, y + 3.5, { align: "right" }); doc.text(`${fmt(v2.aoi)}%`, M + 160, y + 3.5, { align: "right" });
+      doc.setDrawColor(...C.line); doc.setLineWidth(0.15); doc.line(M, y + 5.2, M + 160, y + 5.2); y += 5.5; });
+
+    // zmiany
+    if (r.patches.length) {
+      heading(t("chg.title"), 16);
+      r.patches.slice(0, 6).forEach((p, i) => { need(6); font(8.5, "normal"); doc.text(`${i + 1}. ${t("chg.item", { ha: fmt(p.ha) })} · ${t("chg.from", { d: dirTo(r, p) })}`, M, y + 3.5); y += 5.2; });
+      para(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) }), M, W, 8, C.ink2);
+    }
+
+    // źródła i zastrzeżenia
+    heading(t("prov.title"), 20);
+    para(`${t("prov.scenes")}: ${r.years.map(x => `${x.year} ${x.scene}`).join("; ")}.`, M, W, 7.5, C.ink2);
+    if (r.event) para(`${t("prov.event")}: ${(r.event.scenes || [r.event.scene]).join(", ")} vs ${r.event.pre}.`, M, W, 7.5, C.ink2);
+    para(t("prov.gov"), M, W, 7.5, C.ink2);
+    para(`${t("prov.other")}: ESA WorldCover 10 m v200 (2021, CC BY 4.0); ${t("prov.dem", { s: r.dem_source || "Copernicus DEM GLO-30" })}; JRC Global Surface Water v1.4 (1984–2021). ${t("prov.series", { n: r.metrics.n_scenes })}.`, M, W, 7.5, C.ink2);
+    para(t("prov.limits").replace(/<[^>]+>/g, ""), M, W, 7.5, C.ink2);
+    y += 2; para(`${t("footer.attr")} ${t("footer.disclaimer")}`, M, W, 7, C.ink3);
+    need(8); font(8, "normal", C.accent); doc.textWithLink(t("pdf.online"), M, y + 4, { url: location.href }); y += 6;
+
+    // stopki
+    const n = doc.getNumberOfPages();
+    for (let i = 1; i <= n; i++) { doc.setPage(i); font(7, "normal", C.ink3); doc.text(`Landsight · ${locName(r.id)}`, M, 297 - 8); doc.text(`${i} / ${n}`, 210 - M, 297 - 8, { align: "right" }); }
+    const slug = locName(r.id).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l").replace(/Ł/g, "L").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+    doc.save(`landsight-${slug || r.id}.pdf`);
+  } catch (e) { console.error(e); alert(t("pdf.err")); }
+  finally { btn.disabled = false; btn.textContent = t("pdf.btn"); }
+}
+function bindPdf() {
+  // pobieranie pliku działa poza podglądem Claude (tam pobrania są zablokowane); build ustawia LS_CONFIG.print
+  if (!(window.LS_CONFIG && window.LS_CONFIG.print)) return;
+  $("pdf").hidden = false;
+  $("pdf").addEventListener("click", exportPdf);
+}
+function bindDynamic() {
+  bindPdf();
+  $("dyn-retry").addEventListener("click", () => lastReq && startDynamic(lastReq.lat, lastReq.lon, lastReq.label));
+  $("dyn-close").addEventListener("click", () => { dynToken++; if (engine) { engine.terminate(); engine = null; } hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
+  $("share").addEventListener("click", async () => {
+    const url = location.href;
+    try { await navigator.clipboard.writeText(url); $("share").textContent = t("dyn.copied"); }
+    catch (e) { const sel = getSelection(), rng = document.createRange(); $("share-url").textContent = url; $("share-url").hidden = false; rng.selectNodeContents($("share-url")); sel.removeAllRanges(); sel.addRange(rng); }
+    setTimeout(() => { $("share").textContent = t("dyn.share"); }, 2200);
+  });
+}
+
+// ---------- start ----------
+applyStatic();
+Promise.all([loadReports(), loadContent()]).then(() => { renderLocCards(); route(); })
+  .catch(() => { const el = $("v-start"); el.classList.add("on"); el.innerHTML = `<p class="wrap" style="padding-block:40px;color:var(--ink-2)">${esc(t("load.error"))}</p>`; route(); });
+})();
