@@ -229,6 +229,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 @media (max-width:720px){.strip img{width:52px;height:52px}}
 .toggle{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:#A9B3C6;cursor:pointer;user-select:none}
 .toggle input{accent-color:#8C9EFF;width:16px;height:16px}
+.cmp-l input[type=date]{background:#141A26;color:#E6EAF2;border:1px solid #2C3548;border-radius:8px;padding:3px 8px;font:inherit;color-scheme:dark}
 .cmp-l select{background:#141A26;color:#E6EAF2;border:1px solid #2C3548;border-radius:8px;padding:4px 8px;font:inherit;cursor:pointer}
 .cmp-l[hidden]{display:none}
 .readout{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--frame-line);border-radius:6px;overflow:hidden;margin-top:8px}
