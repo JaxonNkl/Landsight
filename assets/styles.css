@@ -218,6 +218,15 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .timeline input{width:100%;accent-color:#8C9EFF}
 .ticks{display:flex;justify-content:space-between;font-family:var(--f-mono);font-size:10.5px;color:#7F8AA0}
 .ticks span.on{color:#fff}
+.strip{position:relative;display:flex;gap:8px;overflow-x:auto;padding:12px 6px 2px;scrollbar-width:thin;scroll-snap-type:x proximity}
+.strip[hidden]{display:none}
+.strip button{flex:none;display:flex;flex-direction:column;align-items:center;gap:5px;padding:3px;background:transparent;border:1px solid transparent;border-radius:9px;cursor:pointer;scroll-snap-align:center;color:#8B96AB;font:500 11.5px var(--f-mono)}
+.strip img{width:64px;height:64px;border-radius:6px;object-fit:cover;display:block;opacity:.7;transition:opacity .15s}
+.strip button:hover img{opacity:1}
+.strip button[aria-pressed="true"]{border-color:#E6EBF4;color:#fff}
+.strip button[aria-pressed="true"] img{opacity:1}
+.ticks[hidden]{display:none}
+@media (max-width:720px){.strip img{width:52px;height:52px}}
 .toggle{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:#A9B3C6;cursor:pointer;user-select:none}
 .toggle input{accent-color:#8C9EFF;width:16px;height:16px}
 .cmp-l select{background:#141A26;color:#E6EAF2;border:1px solid #2C3548;border-radius:8px;padding:4px 8px;font:inherit;cursor:pointer}
