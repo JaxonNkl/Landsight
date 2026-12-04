@@ -30,7 +30,7 @@ jobs:
       - if: steps.check.outputs.ok == 'true'
         id: osmcache
         uses: actions/cache/restore@v4
-        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v1-${{ steps.week.outputs.w }}" }
+        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v3-${{ steps.week.outputs.w }}" }
       - if: steps.check.outputs.ok == 'true' && steps.osmcache.outputs.cache-hit != 'true'
         id: osmbuild
         timeout-minutes: 50
@@ -46,7 +46,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/osm/meta.json" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.osmbuild.outputs.ok == 'true'
         uses: actions/cache/save@v4
-        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v1-${{ steps.week.outputs.w }}" }
+        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v3-${{ steps.week.outputs.w }}" }
       - if: steps.check.outputs.ok == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -61,10 +61,12 @@ jobs:
           cd worker
           npm ci --no-audit --no-fund
           # udostępnione raporty: przestrzeń KV „landsight-reports” (tworzona przy pierwszym wdrożeniu; token potrzebuje uprawnienia Workers KV Storage: Edit)
-          KV_ID=$(npx wrangler kv namespace list 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const n=JSON.parse(s.slice(s.indexOf("["))).find(x=>/landsight-reports$/.test(x.title));console.log(n?n.id:"")}catch(e){console.log("")}})')
-          if [ -z "$KV_ID" ]; then KV_ID=$(npx wrangler kv namespace create landsight-reports 2>&1 | grep -oE '[0-9a-f]{32}' | head -1); fi
-          if [ -n "$KV_ID" ]; then printf '\n[[kv_namespaces]]\nbinding = "REPORTS"\nid = "%s"\n' "$KV_ID" >> wrangler.toml; echo "KV: $KV_ID"
-          else echo "::warning::Brak przestrzeni KV (uprawnienie Workers KV Storage: Edit w tokenie Cloudflare?): linki do raportów liczą raport od nowa."; fi
+          kvid() { npx wrangler kv namespace list 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const n=JSON.parse(s.slice(s.indexOf("["))).find(x=>/landsight-reports$/.test(x.title));console.log(n?n.id:"")}catch(e){console.log("")}})'; }
+          KV_ID=$(kvid)
+          if [ -z "$KV_ID" ]; then npx wrangler kv namespace create landsight-reports >/dev/null 2>&1 || true; KV_ID=$(kvid); fi
+          # identyfikator tylko z listy przestrzeni (nigdy z komunikatów wranglera, w których bywa identyfikator konta)
+          if [[ "$KV_ID" =~ ^[0-9a-f]{32}$ ]]; then printf '\n[[kv_namespaces]]\nbinding = "REPORTS"\nid = "%s"\n' "$KV_ID" >> wrangler.toml; echo "KV: przestrzeń landsight-reports podpięta"
+          else echo "::warning::Brak przestrzeni KV landsight-reports (token Cloudflare bez uprawnienia Workers KV Storage: Edit?): przycisk udostępniania daje link, który liczy raport od nowa."; fi
           if [ -n "$CUSTOM_DOMAIN" ]; then
             sed -i "s|^workers_dev = true|workers_dev = true\nroutes = [{ pattern = \"$CUSTOM_DOMAIN\", custom_domain = true }, { pattern = \"www.$CUSTOM_DOMAIN\", custom_domain = true }]|" wrangler.toml
           fi

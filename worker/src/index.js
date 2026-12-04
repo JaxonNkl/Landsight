@@ -8,7 +8,7 @@
 //   GET  /api/mpzp?lat=&lon=     plan miejscowy w punkcie (zbiorcza usługa KIMPZP GUGiK), cache 7 dni
 //   GET  /api/proxy?u=<url>      odczyt fragmentów (Range) z archiwów bez CORS: ESA WorldCover, Copernicus DEM
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
-//   GET  /api/ortho?bbox=&px=    ortofotomapa GUGiK z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
+//   GET  /api/ortho?bbox=&px=[&t=rok]  ortofotomapa GUGiK (t: archiwalna, stan na koniec roku) z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
 //   GET  /api/nmt?bbox=&px=      model terenu LiDAR (GUGiK NMT, EPSG:2180, GeoTIFF float32) z cache na brzegu
 //   POST /api/share              udostępnienie raportu (gzip) w KV na 90 dni → {id}; GET /api/share/<id> zwraca go
 //   GET  /api/nmpt?x=&y=         model pokrycia terenu (GUGiK NMPT, budynki i drzewa) 400 × 400 m co 2 m, ESRI ASCII, do nasłonecznienia
@@ -30,7 +30,9 @@ way["power"~"^(line|minor_line|cable)$"](around:700,${A});out tags geom;
  nwr["leisure"~"^(park|playground)$"](around:1000,${A}););out tags center 600;
 is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
 (rel["boundary"~"^(protected_area|national_park)$"](around:2000,${A});way["boundary"~"^(protected_area|national_park)$"](around:2000,${A});
- rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;`; };
+ rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;
+(way["highway"~"^(motorway|trunk|primary|secondary)$"](around:500,${A});way["railway"~"^(rail|tram)$"][!"service"](around:500,${A}););out tags geom;
+way["aeroway"="runway"](around:5000,${A});out tags geom;`; };
 const SHARE_MAX = 12e6;   // udostępniony raport (gzip) najwyżej 12 MB; limit wartości KV to 25 MiB
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
@@ -211,16 +213,25 @@ async function handleApi(req, url, ctx, env) {
   // ortofotomapa GUGiK: ten sam obraz dla tego samego raportu, więc cache na brzegu Cloudflare skraca ~8 s do ~0,2 s
   if (p === "/api/ortho" && req.method === "GET") {
     const bbox = (url.searchParams.get("bbox") || "").split(",").map(Number), px = Number(url.searchParams.get("px"));
-    if (bbox.length !== 4 || bbox.some(v => !Number.isFinite(v)) || ![256, 512, 1024, 2048, 4096].includes(px) || bbox[2] - bbox[0] > 20000 || bbox[3] - bbox[1] > 20000) return json({ error: "bad_request" }, 400);
-    const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
-      `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
-    const key = new Request(`${url.origin}/api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}`);
+    const yr = url.searchParams.get("t") || "";   // archiwalna ortofotomapa: stan na koniec roku (usługa StandardResolutionTime)
+    if (bbox.length !== 4 || bbox.some(v => !Number.isFinite(v)) || ![96, 256, 512, 1024, 2048, 4096].includes(px) || bbox[2] - bbox[0] > 20000 || bbox[3] - bbox[1] > 20000 || (yr && !/^(199[5-9]|20[0-4]\d)$/.test(yr))) return json({ error: "bad_request" }, 400);
+    const u = `https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution${yr ? "Time" : ""}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857` +
+      `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg` + (yr ? `&TIME=${yr}-12-31T00:00:00Z` : "");
+    const key = new Request(`${url.origin}/api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}&v=2` + (yr ? `&t=${yr}` : ""));
     const hit = await caches.default.match(key);
     if (hit) return hit;
-    const r = await fetch(u, { headers: { "user-agent": UA } });
-    if (!r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) return json({ error: "ortho_unavailable" }, 502);
-    const res = new Response(r.body, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=2592000" } });
-    ctx.waitUntil(caches.default.put(key, res.clone()));
+    // GUGiK co kilka zapytań oddaje jednolity biały/czarny obraz (~0,03 B/px zamiast ~0,17; przy 96 px nagłówek JPEG to ~0,8 kB): ponawiamy, a pustego nie zapisujemy
+    let buf = null;
+    for (let i = 0, n = px <= 96 ? 2 : 4; i < n; i++) {   // miniatury roczników: lata bez zdjęć są naprawdę puste, więc krócej
+      const r = await fetch(u, { headers: { "user-agent": UA } }).catch(() => null);
+      if (!r || !r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) continue;
+      buf = await r.arrayBuffer();
+      if (buf.byteLength > px * px * 0.06 + 800) break;
+    }
+    if (!buf) return json({ error: "ortho_unavailable" }, 502);
+    const ok = buf.byteLength > px * px * 0.06 + 800;
+    const res = new Response(buf, { headers: { "content-type": "image/jpeg", "cache-control": ok ? "public, max-age=2592000" : "no-store" } });
+    if (ok) ctx.waitUntil(caches.default.put(key, res.clone()));
     return res;
   }
 
@@ -273,7 +284,7 @@ async function handleApi(req, url, ctx, env) {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon"));
     if (!(lat >= 48.9 && lat <= 55 && lon >= 14 && lon <= 24.3)) return json({ error: "bad_request" }, 400);
     const la = lat.toFixed(4), lo = lon.toFixed(4);
-    const key = new Request(`${url.origin}/api/osm?v=1&lat=${la}&lon=${lo}`);
+    const key = new Request(`${url.origin}/api/osm?v=3&lat=${la}&lon=${lo}`);
     const hit = await caches.default.match(key);
     if (hit) return hit;
     const q = osmQuery(lat, lon);

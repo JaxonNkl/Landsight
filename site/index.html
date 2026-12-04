@@ -43,11 +43,10 @@
         <div class="eyebrow" id="d-kind"></div>
         <h1 id="d-name" style="margin-top:6px">—</h1>
         <div class="addr" id="d-addr"></div>
-        <div class="parcel mono" id="d-parcel" hidden></div>
-        <ul class="glance" id="glance" hidden data-i18n-attr="aria-label:gx.label"></ul>
+        <div class="parcel" id="d-parcel" hidden></div>
+        <div class="d-meta mono" id="d-meta"></div>
       </div>
       <div class="d-side">
-        <div class="mono" style="font-size:12px;color:var(--ink-3);text-align:right" id="d-meta"></div>
         <div class="d-actions">
           <button type="button" class="btn btn-ghost share" id="cmpadd" hidden aria-pressed="false" data-i18n="cmp.add">Dodaj do porównania</button>
           <a class="btn btn-ghost share" id="cmpgo" href="#porownaj" hidden>Porównaj</a>
@@ -57,6 +56,7 @@
         <span class="mono share-url" id="share-url" hidden></span>
       </div>
     </div>
+    <section class="brief" id="brief" hidden data-i18n-attr="aria-label:gx.label"></section>
   </div>
 
   <div class="wrap">
@@ -65,6 +65,7 @@
         <div class="map-toolbar" id="layers" role="toolbar" data-i18n-attr="aria-label:demo.layers"></div>
         <div class="stage" id="stage">
           <canvas id="cv"></canvas>
+          <div class="split-h" id="split-h" role="slider" tabindex="0" aria-valuemin="2" aria-valuemax="98" data-i18n-attr="aria-label:demo.split" hidden></div>
           <div class="loading" id="loading" data-i18n="demo.loading">Wczytywanie scen…</div>
           <div class="aer-load" id="aer-load" hidden><i></i><span id="aer-load-t">Wczytuję zdjęcie lotnicze…</span></div>
           <div class="dyn" id="dyn" hidden role="status" aria-live="polite">
@@ -76,10 +77,13 @@
           <div class="scalebar" id="scalebar"><span id="sb-l">1 km</span><i id="sb-i" style="width:100px"></i></div>
           <div class="zoom"><button id="z-in" data-i18n-attr="aria-label:demo.zoomIn">+</button><button id="z-out" data-i18n-attr="aria-label:demo.zoomOut">−</button><button id="z-0" data-i18n-attr="aria-label:demo.zoomReset">1:1</button></div>
         </div>
+        <div class="strip" id="strip" hidden role="group" data-i18n-attr="aria-label:demo.strip"></div>
         <div class="map-controls">
           <button class="play" id="play" data-i18n-attr="aria-label:demo.play"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg></button>
           <div class="timeline"><input type="range" id="year" min="0" max="7" step="1" value="7" data-i18n-attr="aria-label:demo.year"><div class="ticks" id="ticks"></div></div>
           <label class="toggle"><input type="checkbox" id="cmp"> <span data-i18n="demo.compare">Porównaj</span></label>
+          <label class="toggle cmp-l" id="sun-dw" hidden><span data-i18n="demo.sunDay">Dzień</span> <input type="date" id="sun-d"></label>
+          <label class="toggle cmp-l" id="cmp-lw" hidden><span data-i18n="demo.cmpFrom">Porównaj z rokiem</span> <select id="cmp-l"></select></label>
           <label class="toggle" id="lbl-wrap"><input type="checkbox" id="lbl" checked> <span data-i18n="demo.labels">Ulice i nazwy</span></label>
         </div>
         <div class="legend" id="legend"></div>
@@ -120,6 +124,16 @@
     <section class="panel mpzp" id="osm" hidden>
       <div class="panel-h"><h3 data-i18n="osm.title">Okolica: linie, przyroda, usługi</h3><span class="eyebrow">OpenStreetMap</span></div>
       <div class="panel-b" id="osm-b"></div>
+    </section>
+
+    <section class="panel mpzp" id="air" hidden>
+      <div class="panel-h"><h3 data-i18n="air.title">Jakość powietrza</h3><span class="eyebrow">CAMS · Copernicus</span></div>
+      <div class="panel-b" id="air-b"></div>
+    </section>
+
+    <section class="panel mpzp" id="noise" hidden>
+      <div class="panel-h"><h3 data-i18n="nz.title">Hałas</h3><span class="eyebrow" data-i18n="nz.sub">Szacunek · OpenStreetMap</span></div>
+      <div class="panel-b" id="noise-b"></div>
     </section>
 
     <section class="panel mpzp" id="sun" hidden>

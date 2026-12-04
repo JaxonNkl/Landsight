@@ -17,16 +17,21 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
       for (let d = Date.UTC(y0, 0, 1); d <= Date.UTC(y1, 11, 31); d += 864e5) { const doy = (d - Date.UTC(new Date(d).getUTCFullYear(), 0, 1)) / 864e5, a = 8.5 - 11 * Math.cos(2 * Math.PI * (doy - 15) / 365);
         time.push(new Date(d).toISOString().slice(0, 10)); mean.push(+a.toFixed(1)); mx.push(+(a + 5).toFixed(1)); mn.push(+(a - 5).toFixed(1)); }
       r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ elevation: 100, daily: { time, temperature_2m_mean: mean, temperature_2m_max: mx, temperature_2m_min: mn } }) }); });
+    // jakość powietrza (CAMS przez Open-Meteo): godzinowe stężenia z cyklem rocznym
+    await p.route(/air-quality-api\.open-meteo\.com/, r => { const u = new URL(r.request().url()), y = +u.searchParams.get("start_date").slice(0, 4), time = [], a = [], b = [], c = [];
+      for (let d = Date.UTC(y, 0, 1); d < Date.UTC(y + 1, 0, 1); d += 36e5) { const w = 1 + Math.cos(2 * Math.PI * (d - Date.UTC(y, 0, 15)) / 3.156e10); time.push(new Date(d).toISOString().slice(0, 16)); a.push(+(8 + 12 * w).toFixed(1)); b.push(+(12 + 16 * w).toFixed(1)); c.push(14); }
+      r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ hourly: { time, pm2_5: a, pm10: b, nitrogen_dioxide: c } }) }); });
     // nasłonecznienie: płaski teren 100 m z budynkiem 15 m na południe od punktu (20–40 m), w formacie odpowiedzi WCS GUGiK
     await p.route(/\/api\/nmpt\?/, r => { const u = new URL(r.request().url()), x = +u.searchParams.get("x"), y = +u.searchParams.get("y"), rows = [];
       for (let i = 0; i < 200; i++) { const row = []; for (let j = 0; j < 200; j++) row.push(i >= 110 && i < 120 && j >= 92 && j < 108 ? 115 : 100); rows.push(" " + row.join(" ")); }
       r.fulfill({ status: 200, contentType: "text/plain", body: `--wcs\nContent-Type: image/x-aaigrid\n\nncols        200\nnrows        200\nxllcorner    ${x - 200}\nyllcorner    ${y - 200}\ncellsize     2\n${rows.join("\n")}\n--wcs--\n` }); });
-    await p.route(/\/osm\/meta\.json$/, r => r.fulfill({ status: 200, contentType: "application/json", body: "{}" }));   // bez indeksu OSM: ścieżka Overpass (fikstura niżej)
+    await p.route(/\/osm\/meta\.json(\?.*)?$/, r => r.fulfill({ status: 200, contentType: "application/json", body: "{}" }));   // bez indeksu OSM: ścieżka Overpass (fikstura niżej)
     await p.route(/overpass-api\.de|\/api\/osm\?/, r => { const u = new URL(r.request().url()), m = /around:700,([\d.]+),([\d.]+)/.exec(decodeURIComponent((r.request().postData() || "").replace(/\+/g, " ")));
       const la = m ? +m[1] : +u.searchParams.get("lat"), lo = m ? +m[2] : +u.searchParams.get("lon"), dx = 100 / (111320 * Math.cos(la * Math.PI / 180));
       r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ t: "2026-12-01T00:00:00Z", osm3s: { timestamp_osm_base: "2026-12-01T00:00:00Z" }, elements: [
         { type: "way", id: 1, tags: { power: "line", voltage: "110000" }, geometry: [{ lat: la - 0.004, lon: lo + dx }, { lat: la + 0.004, lon: lo + dx }] },
         { type: "node", id: 2, lat: la + 0.002, lon: lo, tags: { shop: "supermarket", name: "Sklep" } },
+        { type: "way", id: 9, tags: { highway: "primary", ref: "7" }, geometry: [{ lat: la + 0.0005, lon: lo - 0.01 }, { lat: la + 0.0005, lon: lo + 0.01 }] },
         { type: "node", id: 3, lat: la - 0.001, lon: lo, tags: { highway: "bus_stop", name: "Przystanek" } },
         { type: "area", id: 4, tags: { boundary: "protected_area", name: "Dolina Testowa", protection_title: "Obszar Natura 2000" } }] }) }); });
     await p.route(/basemaps\.cartocdn\.com|\/api\/(tiles|ortho|kiut)|mapy\.geoportal\.gov\.pl|integracja\.gugik\.gov\.pl/, r => r.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: PNG1 }));
