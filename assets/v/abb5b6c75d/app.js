@@ -387,7 +387,7 @@ function renderLegend(id) {
   else if (id === "aerial") h = `<span>${esc(t("lg.aerial"))}</span>`;
   else if (id === "noise") h = cls("#E63946", t("lg.nz65")) + cls("#FFA62B", t("lg.nz55")) + cls("#C77DFF", t("nz.k.runway")) + `<span>${esc(t("lg.nzNote"))}</span>`;
   else if (id === "sun") { const st = SUNS[r.id], S = shT(r), e = S && S.list[S.i];
-    h = cls("rgba(12,18,44,.75)", t("lg.shade")) + cls("#FFC94D", t("lg.sunDir")) + (e ? `<span>${esc(t(shLit(st, e) ? "lg.pinSun" : "lg.pinShade"))}</span>` : ""); }
+    h = cls("rgba(12,18,44,.75)", t("lg.shade")) + cls("#FFC94D", t("lg.sunDir")) + (e ? `<span>${esc(t(e.alt <= 0.5 ? "lg.pinNight" : shLit(st, e) ? "lg.pinSun" : "lg.pinShade"))}</span>` : ""); }
   else if (id === "ndvi") h = `<span>${fmt(0)}</span><span class="ramp" style="background:${g("ndvi", 128, 255)}"></span><span>${fmt(0.9)} NDVI</span>`;
   else if (id === "change") h = cls("#FF4D3D", t("lg.loss")) + cls("#3FD6C2", t("lg.gain")) + `<span class="mono">${r.first} → ${r.last}</span>`;
   else if (id === "landcover") h = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi).map(v => cls(WCC[v.code], wcName(v.code))).join("");
@@ -1350,16 +1350,21 @@ const shHm = lm => `${String(lm / 60 | 0).padStart(2, "0")}:${String(lm % 60).pa
 function shList(r, st) {                         // chwile ze Słońcem nad horyzontem w wybranym dniu
   const k = r.id + "|" + shDate(); if (SHD.key === k) return SHD.list;
   const [y, m, d] = shDate().split("-").map(Number), t0 = Date.UTC(y, m - 1, d), off = sunOff(t0 + 12 * 36e5), L = [];
-  for (let lm = 0; lm < 1440; lm += SHD_STEP) { const ms = t0 + (lm - off) * 6e4, [alt, az] = sunPos(ms, st.lat, st.lon); if (alt > 0.5) L.push({ lm, ms, alt, az }); }
+  // od wschodu (najpóźniej od 6:00) do 21:00 (albo do zachodu, gdy późniejszy); po zachodzie cała okolica w cieniu
+  const A = []; for (let lm = 0; lm < 1440; lm += SHD_STEP) { const ms = t0 + (lm - off) * 6e4, [alt, az] = sunPos(ms, st.lat, st.lon); A.push({ lm, ms, alt, az }); }
+  const up = A.filter(e => e.alt > 0.5), a0 = Math.min(360, up.length ? up[0].lm : 360), a1 = Math.max(1260, up.length ? up[up.length - 1].lm : 1260);
+  for (const e of A) if (e.lm >= a0 && e.lm <= a1) L.push(e);
   SHD.key = k; SHD.list = L; SHD.fr.clear();
   // na start: bieżąca chwila (dziś za dnia), w pozostałe dni najwyższe Słońce
   const now = Date.now(); let i = L.length && now >= L[0].ms && now <= L[L.length - 1].ms + SHD_STEP * 6e4 ? L.findIndex(e => e.ms + SHD_STEP * 3e4 >= now) : -1;
+  if (i >= 0 && L[i].alt <= 0.5 && up.length) i = -1;   // wieczorem po zachodzie: start w południe
   if (i < 0) { i = 0; L.forEach((e, j) => { if (e.alt > L[i].alt) i = j; }); }
   SHD.i = i; return L;
 }
 const shT = r => (r && state.layer === "sun" && SUNS[r.id] && SUNS[r.id].ok && shList(r, SUNS[r.id]).length > 1 ? SHD : null);
 function shFrame(st, e) {                        // maska cienia: z każdej komórki idziemy w stronę Słońca; cień, gdy coś wystaje ponad promień
   let c = SHD.fr.get(e.ms); if (c) return c;
+  if (e.alt <= 0.5) { const G = st.g; c = document.createElement("canvas"); c.width = G.w; c.height = G.h; const x = c.getContext("2d"); x.fillStyle = "rgba(12,18,44,.65)"; x.fillRect(0, 0, G.w, G.h); SHD.fr.set(e.ms, c); return c; }
   const G = st.g, w = G.w, h = G.h, z = G.z, g = e.az * D2R + st.conv, sx = Math.sin(g), sy = -Math.cos(g), m = Math.max(Math.abs(sx), Math.abs(sy));
   const dx = sx / m, dy = sy / m, rise = G.cs / m * Math.tan(e.alt * D2R);
   if (st.zmax === undefined) { st.zmax = -Infinity; for (const v of z) if (v > st.zmax) st.zmax = v; }
@@ -1388,6 +1393,7 @@ function drawShade(g, k, r, ox, oy, s) {
   const [p0, p1, p2] = c.map(([x, y]) => [ox + x * s, oy + y * s]), p3 = [p1[0] + p2[0] - p0[0], p1[1] + p2[1] - p0[1]];
   g.save(); g.setLineDash([6, 5]); g.lineWidth = 1.5; g.strokeStyle = "rgba(255,255,255,.7)";
   g.beginPath(); g.moveTo(...p0); g.lineTo(...p1); g.lineTo(...p3); g.lineTo(...p2); g.closePath(); g.stroke(); g.setLineDash([]);
+  if (e.alt <= 0.5) return g.restore();         // Słońce pod horyzontem: bez strzałki
   // kierunek Słońca od pinezki (azymut siatki UTM = azymut geograficzny + zbieżność)
   const n = r.px, px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, a = e.az * D2R + st.uconv, L = Math.max(46, Math.min(120, 14 * s));
   const qx = px + Math.sin(a) * L, qy = py - Math.cos(a) * L;
@@ -1887,7 +1893,7 @@ function draw() {
   if (!gl || GL.opaque) drawLabels(ox, oy, s);
   const L = layerDef(layer);
   const AT = aerT(r), HT = shT(r), he = HT && HT.list[HT.i];
-  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : AT ? t("lg.aerYear", { y: AT.list[AT.i].y }) : he ? t("lg.sunAt", { d: dateFmt(shDate()), t: shHm(he.lm), a: fmt(he.alt, 0) }) : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
+  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : AT ? t("lg.aerYear", { y: AT.list[AT.i].y }) : he ? t(he.alt > 0.5 ? "lg.sunAt" : "lg.sunNight", { d: dateFmt(shDate()), t: shHm(he.lm), a: fmt(he.alt, 0) }) : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
   $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "sun" ? "NMPT LiDAR GUGiK" : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "noise" ? t("lg.nzTr") : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
