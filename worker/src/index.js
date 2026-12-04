@@ -284,7 +284,7 @@ async function handleApi(req, url, ctx, env) {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon"));
     if (!(lat >= 48.9 && lat <= 55 && lon >= 14 && lon <= 24.3)) return json({ error: "bad_request" }, 400);
     const la = lat.toFixed(4), lo = lon.toFixed(4);
-    const key = new Request(`${url.origin}/api/osm?v=2&lat=${la}&lon=${lo}`);
+    const key = new Request(`${url.origin}/api/osm?v=3&lat=${la}&lon=${lo}`);
     const hit = await caches.default.match(key);
     if (hit) return hit;
     const q = osmQuery(lat, lon);

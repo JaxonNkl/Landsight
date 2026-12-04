@@ -131,6 +131,8 @@ def main(out, src):
                 continue
             hw, rw = tg.get("highway"), tg.get("railway")
             kind = hw if hw in ROADS else rw if rw in ("rail", "tram") and not tg.get("service") else "runway" if tg.get("aeroway") == "runway" else None
+            if kind and tg.get("tunnel") not in (None, "no") or kind and tg.get("covered") == "yes":
+                continue                                      # tunel albo przykryty odcinek: nie słychać
             if kind and g.geom_type in ("LineString", "MultiLineString"):
                 if kind == "runway":
                     c = [p for ln in lines_of(g) for p in ln.coords]
