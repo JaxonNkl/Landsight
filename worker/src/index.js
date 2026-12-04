@@ -10,6 +10,7 @@
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
 //   GET  /api/ortho?bbox=&px=    ortofotomapa GUGiK z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
 //   GET  /api/nmt?bbox=&px=      model terenu LiDAR (GUGiK NMT, EPSG:2180, GeoTIFF float32) z cache na brzegu
+//   POST /api/share              udostępnienie raportu (gzip) w KV na 90 dni → {id}; GET /api/share/<id> zwraca go
 //   GET  /api/nmpt?x=&y=         model pokrycia terenu (GUGiK NMPT, budynki i drzewa) 400 × 400 m co 2 m, ESRI ASCII, do nasłonecznienia
 //   GET  /api/osm?lat=&lon=      OpenStreetMap z Overpass: linie energetyczne, usługi i przystanki, obszary chronione; cache 30 dni
 //   GET  /api/tiles/z/x/y.png    nazwy ulic (CARTO, dane OSM); wymaga sekretu CARTO_KEY, inaczej 404 i warstwa się ukrywa
@@ -30,6 +31,7 @@ way["power"~"^(line|minor_line|cable)$"](around:700,${A});out tags geom;
 is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
 (rel["boundary"~"^(protected_area|national_park)$"](around:2000,${A});way["boundary"~"^(protected_area|national_park)$"](around:2000,${A});
  rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;`; };
+const SHARE_MAX = 12e6;   // udostępniony raport (gzip) najwyżej 12 MB; limit wartości KV to 25 MiB
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
 
@@ -332,6 +334,38 @@ async function handleApi(req, url, ctx, env) {
     if (body.length > 20000) return json({ error: "bad_request" }, 400);
     const r = await fetch("https://earth-search.aws.element84.com/v1/search", { method: "POST", headers: { "content-type": "application/json", "user-agent": UA }, body });
     return new Response(r.body, { status: r.status, headers: { "content-type": "application/geo+json", "cache-control": "no-store" } });
+  }
+
+  // udostępnione raporty (KV REPORTS): przeglądarka wysyła raport skompresowany gzipem, klucz = 16 bajtów SHA-256 treści (base64url),
+  // więc link pokazuje dokładnie to, co policzył nadawca, i nie da się podmienić raportu pod cudzym linkiem ani pod adresem.
+  // Wygasa po 90 dniach. Treść sprawdza przeglądarka odbiorcy (cleanShared w app.js); tu tylko rozmiar, nagłówek gzip i limit na IP.
+  if (p === "/api/share" && req.method === "POST") {
+    if (!env.REPORTS) return json({ error: "share_unavailable" }, 501);
+    if (+(req.headers.get("content-length") || 0) > SHARE_MAX) return json({ error: "too_large" }, 413);
+    const ip = req.headers.get("cf-connecting-ip") || "?", rk = new Request(`${url.origin}/rl/share/${encodeURIComponent(ip)}/${new Date().toISOString().slice(0, 10)}`);
+    const seen = await caches.default.match(rk), n = seen ? +(await seen.text()) || 0 : 0;
+    if (n >= 30) return json({ error: "rate_limited" }, 429);
+    const buf = await req.arrayBuffer(), u8 = new Uint8Array(buf);
+    if (buf.byteLength > SHARE_MAX) return json({ error: "too_large" }, 413);
+    if (buf.byteLength < 200) return json({ error: "bad_request" }, 400);
+    if (u8[0] !== 0x1f || u8[1] !== 0x8b) return json({ error: "bad_request" }, 400);
+    const h = new Uint8Array(await crypto.subtle.digest("SHA-256", buf)).slice(0, 16);
+    const id = btoa(String.fromCharCode(...h)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const have = await env.REPORTS.get(id, { type: "stream" });
+    if (have) await have.cancel(); else await env.REPORTS.put(id, buf, { expirationTtl: 90 * 86400 });
+    ctx.waitUntil(caches.default.put(rk, new Response(String(n + 1), { headers: { "cache-control": "public, max-age=86400" } })));
+    return json({ id });
+  }
+  const sm = /^\/api\/share\/([A-Za-z0-9_-]{22})$/.exec(p);
+  if (sm && req.method === "GET") {
+    if (!env.REPORTS) return json({ error: "share_unavailable" }, 501);
+    const key = new Request(`${url.origin}/api/share/${sm[1]}`), hit = await caches.default.match(key);
+    if (hit) return hit;
+    const v = await env.REPORTS.get(sm[1], { type: "arrayBuffer" });
+    if (!v) return json({ error: "not_found" }, 404);
+    const res = new Response(v, { headers: { "content-type": "application/octet-stream", "cache-control": "public, max-age=86400" } });
+    ctx.waitUntil(caches.default.put(key, res.clone()));
+    return res;
   }
 
   return json({ error: "not_found" }, 404);
