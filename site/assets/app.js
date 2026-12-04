@@ -1609,7 +1609,10 @@ function renderVerdict(r) {
     setLayer(g); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
 }
 function view() {
-  if (GLON()) { const n = R[state.loc].px, a = GL.map.project(GL.ll0), b = GL.map.project(GL.ll1); return { s: Math.hypot(b.x - a.x, b.y - a.y) / n, ox: a.x, oy: a.y, n }; }
+  if (GLON()) {   // przekształcenie liczone wokół środka ekranu: Merkator i UTM różnią się skalą na 4 km o kilka metrów, a nakładka musi trafiać w zdjęcie co do piksela
+    const n = R[state.loc].px, m = GL.map, c = m.getCenter(), [gx, gy] = GL.toGrid(c.lng, c.lat), d = n / 2 ** (m.getZoom() - GL.fit) / 4;
+    const p0 = m.project(GL.toLL(gx - d, gy - d)), p1 = m.project(GL.toLL(gx + d, gy + d)), sx = (p1.x - p0.x) / (2 * d), sy = (p1.y - p0.y) / (2 * d);
+    const s = (sx + sy) / 2; return { s, ox: (p0.x + p1.x) / 2 - gx * s, oy: (p0.y + p1.y) / 2 - gy * s, n }; }
   const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
 function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
 const yearOK = (r, yi) => !!(IMGS[`${r.id}/rgb_${r.years[yi].year}.jpg`] && ARRV[`${r.id}/ndvi_${r.years[yi].year}.png`]);
@@ -1685,6 +1688,34 @@ function aerialUrl(bbox, px) {
   return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
     `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
 }
+// GUGiK co kilka zapytań oddaje jednolity biały/czarny obraz zamiast zdjęcia: sprawdzamy każdy kafel
+// (pomniejszenie do 16 × 16 px; puste = wszystkie piksele równe i białe/czarne) i ponawiamy do 4 razy
+async function aerBlank(blob) {
+  try {
+    const bm = await createImageBitmap(blob, { resizeWidth: 16, resizeHeight: 16 });
+    const c = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(16, 16) : Object.assign(document.createElement("canvas"), { width: 16, height: 16 });
+    const g = c.getContext("2d"); g.drawImage(bm, 0, 0, 16, 16); bm.close && bm.close();
+    const d = g.getImageData(0, 0, 16, 16).data, v = d[0];
+    if (v > 5 && v < 250) return false;
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - v) > 2 || Math.abs(d[i + 1] - v) > 2 || Math.abs(d[i + 2] - v) > 2) return false;
+    return true;
+  } catch (e) { return false; }
+}
+async function aerFetch(url, signal) {
+  let last = null;
+  for (let i = 0; i < 4; i++) {
+    if (i) await new Promise(res => setTimeout(res, [0, 400, 1200, 2500][i]));
+    if (signal && signal.aborted) throw new DOMException("aborted", "AbortError");
+    try {
+      const r = await fetch(url, { signal });
+      if (!r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) { last = new Error("ortho " + r.status); continue; }
+      const b = await r.blob();
+      if (!(await aerBlank(b))) return b;
+      last = new Error("ortho blank");
+    } catch (e) { if (e.name === "AbortError") throw e; last = e; }
+  }
+  throw last || new Error("ortho");
+}
 // wczytywanie stopniowe: 1024 px (szybko) → 2048 px → 4096 px przy przybliżeniu
 async function loadAerial(r, px = 1024) {
   if (!window.proj4) return;
@@ -1709,7 +1740,7 @@ async function loadAerial(r, px = 1024) {
     if (state.layer === "aerial") setLayer("rgb");
     document.querySelector('[data-layer="aerial"]')?.remove();
   };
-  im.src = aerialUrl(A.bbox, px);
+  aerFetch(aerialUrl(A.bbox, px)).then(b => { im.src = URL.createObjectURL(b); }, () => im.onerror());
 }
 function drawAerial(r, ox, oy, s, g = ctx, k = dpr) {
   if (AER.id !== r.id || !AER.c) return false;
@@ -1728,8 +1759,8 @@ const glBad = r => (GL.err[r.id] || 0) >= 6 && !GL.ok[r.id];       // kafelki or
 const glRoot = () => location.href.replace(/[?#].*$/, "").replace(/[^/]*$/, "");   // adres bezwzględny (kafelki pobiera MapLibre), bez kodowania {…}
 function glOrtoUrl() {
   const px = (window.devicePixelRatio || 1) > 1.3 ? 512 : 256;
-  if (API) return glRoot() + `api/ortho?bbox={bbox-epsg-3857}&px=${px}&v=2`;
-  return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
+  if (API) return "lso://" + glRoot() + `api/ortho?bbox={bbox-epsg-3857}&px=${px}&v=2`;
+  return "lso://https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
     `&BBOX={bbox-epsg-3857}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
 }
 async function initGL() {
@@ -1739,8 +1770,13 @@ async function initGL() {
     const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "assets/vendor/maplibre-gl-5.24.1.css"; document.head.appendChild(css);
     await Promise.all([loadScript("assets/vendor/maplibre-gl-5.24.1.js"), apiReady]);
     const el = document.createElement("div"); el.id = "gl"; el.className = "gl"; $("stage").insertBefore(el, cv);
-    const r0 = R[state.loc], sources = { orto: { type: "raster", tiles: [glOrtoUrl()], tileSize: 256, maxzoom: 19 } },
-      layers = [{ id: "bg", type: "background", paint: { "background-color": "#000" } }, { id: "orto", type: "raster", source: "orto", paint: { "raster-fade-duration": 120 } }];
+    // kafelki ortofotomapy przez protokół lso:// (sprawdzenie pustych kafli i ponowienia); pod spodem ta sama ortofotomapa
+    // w niskiej rozdzielczości (z13, 1–4 kafle na raport): gdy szczegółowy kafel jednak nie przyjdzie, widać zdjęcie, a nie dziurę
+    maplibregl.addProtocol("lso", async (params, ac) => ({ data: await (await aerFetch(params.url.slice(6), ac.signal)).arrayBuffer() }));
+    const r0 = R[state.loc], sources = { orto: { type: "raster", tiles: [glOrtoUrl()], tileSize: 256, maxzoom: 19 },
+        lo: { type: "raster", tiles: [glOrtoUrl()], tileSize: 256, maxzoom: 13 } },
+      layers = [{ id: "bg", type: "background", paint: { "background-color": "#1b1f24" } }, { id: "lo", type: "raster", source: "lo", paint: { "raster-fade-duration": 0 } },
+        { id: "orto", type: "raster", source: "orto", paint: { "raster-fade-duration": 120 } }];
     if (API) { sources.lbl = { type: "raster", tiles: [glRoot() + "api/tiles/{z}/{x}/{y}.png"], tileSize: 256, minzoom: 10, maxzoom: 18 };
       layers.push({ id: "lbl", type: "raster", source: "lbl", layout: { visibility: "none" } }); }
     const map = new maplibregl.Map({ container: el, style: { version: 8, sources, layers }, center: [r0.lon, r0.lat], zoom: 12,
@@ -1795,8 +1831,10 @@ function glResize() {
 function glApply() {
   const d = GL.dim, key = (d ? d.join() : "") + "|" + (LBL.on && !GL.opaque);
   if (key === GL.dimKey) return; GL.dimKey = key; const map = GL.map;
-  map.setPaintProperty("orto", "raster-saturation", d ? d[0] - 1 : 0);
-  map.setPaintProperty("orto", "raster-brightness-max", d ? d[1] : 1);
+  for (const id of ["lo", "orto"]) {
+    map.setPaintProperty(id, "raster-saturation", d ? d[0] - 1 : 0);
+    map.setPaintProperty(id, "raster-brightness-max", d ? d[1] : 1);
+  }
   if (map.getLayer("lbl")) map.setLayoutProperty("lbl", "visibility", key.endsWith("true") ? "visible" : "none");
 }
 
