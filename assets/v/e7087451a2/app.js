@@ -1884,7 +1884,13 @@ async function exportPdf() {
       para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
     const lsx = LST[r.id], clx = CLIM[r.id];
     const vdx = verdictItems(r).filter(i => i.st !== "wait");
-    if (vdx.length) { y += 1; para(t("pdf.verdict"), M, W, 9, C.ink, "bold"); vdx.forEach(i => para(`${t("vd.s." + i.st)} · ${t("vd.k." + i.k)}: ${i.txt}`, M, W, 8, i.st === "bad" ? C.bad : i.st === "warn" ? C.warn : C.ink2)); y += 1; }
+    if (vdx.length) { y += 1; para(t("pdf.verdict"), M, W, 9, C.ink, "bold"); y += 0.6;
+      vdx.forEach(i => {   // kropka w kolorze statusu, pogrubiona nazwa i status, potem opis
+        const col = i.st === "bad" ? C.bad : i.st === "warn" ? C.warn : i.st === "good" ? C.good : C.ink3, head = `${t("vd.k." + i.k)} · ${t("vd.s." + i.st)}: `;
+        font(8, "bold", C.ink); const hw = doc.getTextWidth(head); font(8, "normal"); const lines = doc.splitTextToSize(i.txt, W - 4 - hw);
+        need(lines.length * lh(8)); doc.setFillColor(...col); doc.circle(M + 1.1, y + lh(8) * 0.5, 1.05, "F");
+        font(8, "bold", C.ink); doc.text(head, M + 4, y + lh(8) * 0.75); font(8, "normal", C.ink2); doc.text(lines, M + 4 + hw, y + lh(8) * 0.75); y += lines.length * lh(8) + 0.5; });
+      y += 1; }
     const vwx = VIEW[r.id]; if (vwx && vwx.ok) para(vwx.main ? t("pdf.view", { p: vwx.main.top.name, e: fmt0(vwx.main.top.ele), d: fmt(vwx.main.top.d / 1000, 0), h: fmt(vwx.main.block[2].top, 0), eye: fmt(vwx.eye, 1) }) : t("pdf.viewNone"), M, W, 8.5, C.ink2);
     if (lsx && lsx.ok) para(t("pdf.lst", { v: degC(lsx.pt), a: degC(lsx.aoi), n: lsx.scenes.length }), M, W, 8.5, C.ink2);
     if (clx && clx.mean != null) para(t("pdf.clim", { v: degC(clx.mean), h: fmt(clx.hot), f: fmt(clx.frost), a: clx.y0, b: clx.y1 }), M, W, 8.5, C.ink2);
