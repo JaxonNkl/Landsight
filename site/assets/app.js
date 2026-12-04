@@ -350,7 +350,7 @@ function setLayer(id) {
   document.querySelectorAll("#layers .lyr").forEach(b => b.setAttribute("aria-pressed", b.dataset.layer === id));
   const r0 = R[state.loc];
   if (id !== "aerial" && r0 && AERT[r0.id] && AERT[r0.id].i !== AERT[r0.id].list.length - 1) { AERT[r0.id].i = AERT[r0.id].list.length - 1; glAerYear(r0); }   // inne warstwy leżą na bieżącym zdjęciu
-  const timed = !!layerDef(id).time || !!aerT(r0), cmpOK = !!layerDef(id).time || id === "event";
+  const timed = !!layerDef(id).time || !!aerT(r0), cmpOK = !!layerDef(id).time || id === "event" || !!aerT(r0);
   syncSlider();
   $("play").disabled = !timed; $("year").disabled = !timed; $("play").style.opacity = timed ? 1 : .35; $("year").parentElement.style.opacity = timed ? 1 : .35;
   $("cmp").disabled = !cmpOK; $("cmp").parentElement.style.opacity = cmpOK ? 1 : .35;
@@ -1637,6 +1637,15 @@ function draw() {
     ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
     left = layer === "event" ? evPre(r) : String(r.years[0].year); right = layer === "event" ? dateFmt(r.event.date) : String(r.years[state.yi].year);
   } else paintLayer(ctx, dpr, r, layer, yi, ox, oy, s);
+  const CA = gl && glCmp(r), sh = $("split-h");
+  sh.hidden = !(gl && state.cmp && (CA || layer === "rgb" || layer === "ndvi" || layer === "event"));
+  if (!sh.hidden) { sh.style.left = (size * state.split) + "px"; sh.setAttribute("aria-valuenow", Math.round(state.split * 100)); }
+  if (CA) {   // linia podziału nad dwiema mapami ze zdjęciami lotniczymi
+    const sx = size * state.split;
+    ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, size); ctx.beginPath(); ctx.arc(sx, size / 2, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
+    left = String(CA.list[CA.l || 0].y); right = String(CA.list[CA.i].y);
+  }
   drawParcel(r, ox, oy, s);
   const px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, rad = 50 * s;
   ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
@@ -1650,7 +1659,7 @@ function draw() {
   if (!gl || GL.opaque) drawLabels(ox, oy, s);
   const L = layerDef(layer);
   const AT = aerT(r);
-  $("ovl-tl").textContent = AT ? t("lg.aerYear", { y: AT.list[AT.i].y }) : state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
+  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : AT ? t("lg.aerYear", { y: AT.list[AT.i].y }) : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
   $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
@@ -1797,16 +1806,39 @@ function setYi(v) {
   if (S) { S.i = v; glAerYear(r); } else state.yi = v;
   draw();
 }
-function glAerYear(r) {
-  if (!GLON()) return; const S = AERT[r.id], y = S && S.list.length > 1 && S.i < S.list.length - 1 ? S.list[S.i].y : null, u = glOrtoUrl(y);
-  if ((GL.aerUrl || glOrtoUrl()) === u) return; GL.aerUrl = u;
-  // nowe źródła zamiast setTiles: MapLibre trzymałby kafle poprzedniego rocznika i na brzegach mieszał lata
-  const map = GL.map, before = map.getLayer("lbl") ? "lbl" : undefined;
-  for (const id of ["orto", "lo"]) { map.removeLayer(id); map.removeSource(id); }
+// nowe źródła zamiast setTiles: MapLibre trzymałby kafle poprzedniego rocznika i na brzegach mieszał lata
+function glSetOrto(map, u) {
+  const before = map.getLayer("lbl") ? "lbl" : undefined;
+  for (const id of ["orto", "lo"]) { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); }
   map.addSource("lo", { type: "raster", tiles: [u], tileSize: 256, maxzoom: 13 });
   map.addSource("orto", { type: "raster", tiles: [u], tileSize: 256, maxzoom: 19 });
   map.addLayer({ id: "lo", type: "raster", source: "lo", paint: { "raster-fade-duration": 0 } }, before);
   map.addLayer({ id: "orto", type: "raster", source: "orto", paint: { "raster-fade-duration": 120 } }, before);
+}
+// „Przed / po” na zdjęciach lotniczych: druga mapa (bez obsługi myszy) ze starszym rocznikiem, ta sama kamera,
+// przycięta CSS do lewej części ekranu; prawa część to główna mapa z rocznikiem z suwaka
+function glCmp(r) {
+  const S = aerT(r), on = !!(S && state.cmp);
+  if (!on) { if (GL.m2) GL.m2el.hidden = true; $("cmp-lw").hidden = true; return null; }
+  if (!GL.m2) {
+    const el = GL.m2el = document.createElement("div"); el.className = "gl gl2"; $("gl").after(el);
+    const m2 = GL.m2 = new maplibregl.Map({ container: el, style: { version: 8, sources: {}, layers: [{ id: "bg", type: "background", paint: { "background-color": "#1b1f24" } }] },
+      interactive: false, attributionControl: false, renderWorldCopies: false, fadeDuration: 0, center: GL.map.getCenter(), zoom: GL.map.getZoom(), bearing: GL.map.getBearing() });
+    GL.sync = () => GL.m2 && !GL.m2el.hidden && GL.m2.jumpTo({ center: GL.map.getCenter(), zoom: GL.map.getZoom(), bearing: GL.map.getBearing() });
+    GL.map.on("move", GL.sync); m2.once("load", () => { GL.m2ok = true; draw(); });
+  }
+  const sel = $("cmp-l"), key = S.list.map(e => e.y).join();
+  if (sel.dataset.k !== key) { sel.dataset.k = key; sel.innerHTML = S.list.map((e, i) => `<option value="${i}">${e.y}</option>`).join(""); }
+  sel.value = S.l || 0; $("cmp-lw").hidden = false;
+  GL.m2el.hidden = false; GL.m2el.style.clipPath = `inset(0 ${((1 - state.split) * 100).toFixed(2)}% 0 0)`;
+  const u = glOrtoUrl(S.list[S.l || 0].y);
+  if (GL.m2ok && GL.m2url !== u) { GL.m2url = u; glSetOrto(GL.m2, u); }
+  GL.sync(); return S;
+}
+function glAerYear(r) {
+  if (!GLON()) return; const S = AERT[r.id], y = S && S.list.length > 1 && S.i < S.list.length - 1 ? S.list[S.i].y : null, u = glOrtoUrl(y);
+  if ((GL.aerUrl || glOrtoUrl()) === u) return; GL.aerUrl = u;
+  const map = GL.map; glSetOrto(map, u);
   GL.dimKey = ""; GL.aerBusy = true;
   const done = () => { if (!GL.aerBusy) return; GL.aerBusy = false; draw(); };
   map.once("idle", done); setTimeout(done, 6000);   // kafle na brzegach bywają ponawiane kilka sekund: wskaźnik najwyżej 6 s
@@ -1888,7 +1920,7 @@ function zoomTo(gx, gy, f, ease) {
 }
 function glResize() {
   if (!GLON()) return; const f = state.zoom, c = GL.map.getCenter();
-  GL.map.resize(); const id = GL.id; glSetLoc(R[id]); GL.map.jumpTo({ center: c, zoom: GL.fit + Math.log2(f) });
+  GL.map.resize(); if (GL.m2) GL.m2.resize(); const id = GL.id; glSetLoc(R[id]); GL.map.jumpTo({ center: c, zoom: GL.fit + Math.log2(f) });
 }
 // przygaszenie zdjęcia pod danymi: w trybie MapLibre przez właściwości warstwy rastrowej (nakładka jest przezroczysta)
 function glApply() {
@@ -1980,6 +2012,15 @@ function bindMap() {
     hover = e.pointerType === "mouse" || !drag ? d : null; pending.d = d; pending.redraw ||= !!drag; schedule(); });
   const end = () => { drag = null; $("stage").classList.remove("dragging"); };
   cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+  // uchwyt linii podziału w trybie MapLibre: mapę dalej można przesuwać, a linię przeciąga się tylko za uchwyt
+  $("cmp-l").addEventListener("change", e => { const S = aerT(R[state.loc]); if (S) { S.l = +e.target.value; draw(); } });
+  const sh = $("split-h"); let shd = false;
+  const shAt = e => { const b = $("stage").getBoundingClientRect(); state.split = Math.max(0.02, Math.min(0.98, (e.clientX - b.left) / b.width)); draw(); };
+  sh.addEventListener("pointerdown", e => { shd = true; sh.setPointerCapture(e.pointerId); shAt(e); e.preventDefault(); });
+  sh.addEventListener("pointermove", e => { if (shd) shAt(e); });
+  sh.addEventListener("pointerup", () => shd = false); sh.addEventListener("pointercancel", () => shd = false);
+  sh.addEventListener("keydown", e => { if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return; e.preventDefault();
+    state.split = Math.max(0.02, Math.min(0.98, state.split + (e.key === "ArrowLeft" ? -0.05 : 0.05))); draw(); });
   $("stage").addEventListener("pointerleave", () => { hover = null; pending.d = null; schedule(); });
 }
 const PLAY = '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg>', PAUSE = '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2" y="1.5" width="3" height="9" fill="currentColor"/><rect x="7" y="1.5" width="3" height="9" fill="currentColor"/></svg>';
