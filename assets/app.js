@@ -333,21 +333,36 @@ async function selectLoc(id, force) {
   loadLabels(r);
   $("loading").hidden = true; resizeMap(); updateReadout(null);
 }
+// warstwy: kilka głównych jako zakładki, reszta w menu „Więcej warstw” pogrupowana tematycznie
+const LY_MAIN = ["aerial", "rgb", "event", "isok", "mpzp"];
+const LY_GROUPS = [["risk", ["flood", "water", "slide", "heat"]], ["near", ["permits", "media", "osm", "view", "change"]], ["land", ["relief", "landcover", "ndvi"]]];
+const EVENT_SW = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>';
+const lySw = l => l.event ? EVENT_SW : `<span class="sw" style="background:${l.sw}"></span>`;
 function renderLayers(r) {
   const L = LAYERS.filter(l => API || (l.id !== "media" && l.id !== "osm")); if (r.event) L.splice(1, 0, EVENT_LAYER);
   if (r.isok) L.splice(r.event ? 2 : 1, 0, ISOK_LAYER);
-  // główne warstwy zawsze widoczne, specjalistyczne pod "Więcej warstw" (chyba że jedna z nich jest właśnie włączona)
-  const showMore = state.moreLayers || L.some(l => l.more && l.id === state.layer);
-  $("layers").innerHTML = L.filter(l => !l.more || showMore).map(l => `<button class="lyr${l.event ? " event" : ""}" data-layer="${l.id}" aria-pressed="${state.layer === l.id}">${l.event ? '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>' : `<span class="sw" style="background:${l.sw}"></span>`}${esc(t("ly." + l.id))}</button>`).join("") +
-    `<button class="lyr lyr-more" data-more="1" aria-expanded="${showMore}">${esc(t(showMore ? "ly.less" : "ly.more"))}</button>`;
+  const has = id => L.some(l => l.id === id), main = LY_MAIN.filter(has).map(layerDef);
+  const groups = LY_GROUPS.map(([g, ids]) => [g, ids.filter(has).map(layerDef)]).filter(([, a]) => a.length);
+  $("layers").innerHTML = `<div class="lyr-seg">` + main.map(l => `<button class="lyr${l.event ? " event" : ""}" data-layer="${l.id}" aria-pressed="${state.layer === l.id}">${lySw(l)}${esc(t("ly." + l.id))}</button>`).join("") + `</div>` +
+    `<div class="lyr-dd"><button class="lyr lyr-menu" data-more="1" aria-haspopup="true" aria-expanded="${!!state.moreLayers}"></button>` +
+    `<div class="lyr-pop" role="menu"${state.moreLayers ? "" : " hidden"}>` + groups.map(([g, a]) => `<div class="lyr-g"><p>${esc(t("lyg." + g))}</p>` +
+      a.map(l => `<button class="lyr-i" role="menuitemradio" data-layer="${l.id}" aria-pressed="${state.layer === l.id}" aria-checked="${state.layer === l.id}">${lySw(l)}<span>${esc(t("ly." + l.id))}</span></button>`).join("") + `</div>`).join("") + `</div></div>`;
   setLayer(state.layer);
 }
+// przycisk menu pokazuje nazwę wybranej warstwy z menu (albo „Więcej warstw”)
+function syncLayerMenu() {
+  const mb = document.querySelector("#layers .lyr-menu"); if (!mb) return;
+  const inMenu = !LY_MAIN.includes(state.layer) && document.querySelector(`#layers .lyr-pop [data-layer="${state.layer}"]`), l = inMenu && layerDef(state.layer);
+  mb.innerHTML = (l ? `${lySw(l)}${esc(t("ly." + l.id))}` : esc(t("ly.menu"))) + '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>';
+  mb.setAttribute("aria-pressed", !!l); mb.setAttribute("aria-expanded", !!state.moreLayers);
+  const pop = document.querySelector("#layers .lyr-pop"); if (pop) pop.hidden = !state.moreLayers;
+}
 function setLayer(id) {
-  if (layerDef(id) && layerDef(id).more && !document.querySelector(`#layers [data-layer="${id}"]`) && R[state.loc]) { state.layer = id; state.moreLayers = true; return renderLayers(R[state.loc]); }
   if (id === "media" && state.layer !== "media" && R[state.loc] && state.zoom < 8) { const r0 = R[state.loc]; zoomTo(r0.pin[0] * r0.px, r0.pin[1] * r0.px, 10, true); }   // okno sieci ma tylko 200 m
   if (!GLON() && id !== "media" && state.zoom > 6) state.zoom = 6;   // większe przybliżenie tylko dla okna sieci
   state.layer = id;
-  document.querySelectorAll("#layers .lyr").forEach(b => b.setAttribute("aria-pressed", b.dataset.layer === id));
+  document.querySelectorAll("#layers [data-layer]").forEach(b => { b.setAttribute("aria-pressed", b.dataset.layer === id); if (b.classList.contains("lyr-i")) b.setAttribute("aria-checked", b.dataset.layer === id); });
+  syncLayerMenu();
   const r0 = R[state.loc];
   if (id !== "aerial" && r0 && AERT[r0.id] && AERT[r0.id].i !== AERT[r0.id].list.length - 1) { AERT[r0.id].i = AERT[r0.id].list.length - 1; glAerYear(r0); }   // inne warstwy leżą na bieżącym zdjęciu
   const timed = !!layerDef(id).time || !!aerT(r0), cmpOK = !!layerDef(id).time || id === "event" || !!aerT(r0);
@@ -1593,6 +1608,39 @@ function verdictItems(r) {
   if (V && V.ok && V.main) I.push({ k: "view", st: V.main.block[2].top < 10 ? "warn" : "good", txt: t("vd.view", { p: V.main.top.name, h: fmt(V.main.block[2].top, 0) }), go: "view" });
   return I;
 }
+// „W skrócie” pod tytułem: zdjęcie działki, najważniejsze punkty listy kontrolnej i ocena łączna
+const BRIEF = {};
+function briefPhoto(r) {
+  if (BRIEF[r.id] || !window.proj4) return BRIEF[r.id];
+  const crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, n = r.px, ring = r.parcel && r.parcel.ring && r.parcel.ring.length > 2 ? r.parcel.ring : null;
+  const g = ring || [[r.pin[0] * n, r.pin[1] * n]], m = proj4(crs, "EPSG:3857");
+  const P = g.map(([x, y]) => m.forward([b0 + x * (b2 - b0) / n, b3 - y * (b3 - b1) / n]));
+  const xs = P.map(p => p[0]), ys = P.map(p => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const k = 1 / Math.cos(r.lat * Math.PI / 180), h = Math.max(70 * k, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 0.75);
+  const bb = [cx - h, cy - h, cx + h, cy + h], sx = X => (X - bb[0]) / (2 * h) * 100, sy = Y => (bb[3] - Y) / (2 * h) * 100;
+  const B = BRIEF[r.id] = { url: null, poly: ring ? P.map(p => `${sx(p[0]).toFixed(2)},${sy(p[1]).toFixed(2)}`).join(" ") : "", pin: [sx(P[0][0]), sy(P[0][1])] };
+  if (!ring) { const [px, py] = [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)], q = m.forward([px, py]); B.pin = [sx(q[0]), sy(q[1])]; }
+  aerFetch(aerialUrl(bb, 512)).then(b => { B.url = URL.createObjectURL(b); if (state.loc === r.id) renderVerdict(r); }, () => { B.failed = true; });
+  return B;
+}
+function renderBrief(r, I, head, wait) {
+  const el = $("brief"); if (!el) return;
+  const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, rank = { bad: 0, warn: 1 };
+  let top = I.filter(i => i.st === "bad" || i.st === "warn").sort((a, b) => rank[a.st] - rank[b.st]).slice(0, 3);
+  if (!top.length) top = I.filter(i => i.st === "good").slice(0, 3);
+  const cnt = st => I.filter(i => i.st === st).length, v = r.scores.total, C = 2 * Math.PI * 27, B = briefPhoto(r) || {};
+  const photo = B.url ? `<img src="${B.url}" alt="${esc(t("br.photo"))}">` + `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${B.poly ? `<polygon points="${B.poly}" class="br-parcel"/>` : ""}</svg>` +
+    (B.poly ? "" : `<i class="br-pin" style="left:${B.pin[0]}%;top:${B.pin[1]}%"></i>`) : `<div class="skel br-skel"><i></i></div>`;
+  el.hidden = false;
+  el.innerHTML = `<a class="br-photo" href="#stage" data-br="map">${photo}<span class="br-cap">${esc(t(B.poly ? "br.parcel" : "br.place"))}</span></a>
+    <div class="br-main"><p class="br-head ${head[0]}">${esc(head[1])}${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p>
+      <ul class="br-top">${top.map(i => `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b><span>${esc(i.txt)}</span></div></li>`).join("")}</ul>
+      <div class="br-tally"><span class="good" title="${esc(t("vd.s.good"))}">✓ ${cnt("good")}</span><span class="warn" title="${esc(t("vd.s.warn"))}">! ${cnt("warn")}</span><span class="bad" title="${esc(t("vd.s.bad"))}">✕ ${cnt("bad")}</span>${cnt("wait") ? `<span class="wait" title="${esc(t("vd.s.wait"))}">… ${cnt("wait")}</span>` : ""}
+      <a href="#verdict" data-br="list">${esc(t("br.all", { n: I.length }))}</a></div></div>
+    <div class="br-score"><svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="27" fill="none" stroke="var(--sunk)" stroke-width="6"/><circle cx="38" cy="38" r="27" fill="none" stroke="${gradeColor(v)}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}" transform="rotate(-90 38 38)"/></svg>
+      <b class="num">${v}</b><span style="color:${gradeColor(v)}">${esc(grade(v))}</span></div>`;
+  el.querySelectorAll("[data-br]").forEach(a => a.onclick = e => { e.preventDefault(); (a.dataset.br === "map" ? $("stage") : $("verdict")).scrollIntoView({ behavior: "smooth", block: a.dataset.br === "map" ? "center" : "start" }); });
+}
 function renderVerdict(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
   el.hidden = false; const I = verdictItems(r), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
@@ -1601,10 +1649,7 @@ function renderVerdict(r) {
   $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
     I.map(i => `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}${i.go ? ` <a href="#" data-goto="${i.go}">${esc(t("cat.layer"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</small></div></li>`).join("") +
     `</ul><p class="vd-foot">${esc(t("vd.foot"))}</p>`;
-  const gx = $("glance");   // „W skrócie” pod tytułem: te same punkty listy kontrolnej jako plakietki
-  if (gx) { gx.hidden = false;
-    gx.innerHTML = I.map(i => `<li class="gx ${i.st}"><a href="#verdict" title="${esc(i.txt)}"><span class="gx-ic" aria-hidden="true">${ic[i.st]}</span>${esc(t("vd.k." + i.k))}<span class="sr">: ${esc(t("vd.s." + i.st))}</span></a></li>`).join("");
-    gx.querySelectorAll("a").forEach(a => a.onclick = e => { e.preventDefault(); $("verdict").scrollIntoView({ behavior: "smooth", block: "start" }); }); }
+  renderBrief(r, I, head, wait);
   $("verdict-b").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); const g = a.dataset.goto;
     if (g === "mpzp" || g === "permits") { const sec = $(g); if (g === "mpzp" && sec) return sec.scrollIntoView({ behavior: "smooth", block: "start" }); }
     setLayer(g); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
@@ -1978,8 +2023,11 @@ function bindMap() {
   $("lbl").checked = LBL.on; $("lbl-attr").hidden = !LBL.on;
   $("lbl").addEventListener("change", e => { LBL.on = e.target.checked; ls.set("landsight.labels", LBL.on ? "1" : "0"); $("lbl-attr").hidden = !LBL.on; draw(); });
   $("layers").addEventListener("click", e => {
-    if (e.target.closest("[data-more]")) { state.moreLayers = !state.moreLayers; renderLayers(R[state.loc]); return; }
-    const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); setLayer(b.dataset.layer); } });
+    if (e.target.closest("[data-more]")) { state.moreLayers = !state.moreLayers; syncLayerMenu(); if (state.moreLayers) document.querySelector("#layers .lyr-i")?.focus({ preventScroll: true }); return; }
+    const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); state.moreLayers = false; setLayer(b.dataset.layer); } });
+  const closeMenu = f => { if (!state.moreLayers) return; state.moreLayers = false; syncLayerMenu(); if (f) document.querySelector("#layers .lyr-menu")?.focus(); };
+  document.addEventListener("pointerdown", e => { if (!e.target.closest(".lyr-dd")) closeMenu(); });
+  $("layers").addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(true); });
   $("year").addEventListener("input", e => { stopPlay(); setYi(+e.target.value); updateReadout(hover); });
   $("cmp").addEventListener("change", e => { state.cmp = e.target.checked; state.split = 0.5; draw(); });
   $("play").addEventListener("click", () => playing ? stopPlay() : startPlay());
