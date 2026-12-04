@@ -570,3 +570,15 @@ table.t td.r{text-align:right}
 .skel i:nth-of-type(2){width:82%}.skel i:nth-of-type(3){width:58%}
 @keyframes skel{from{background-position:100% 0}to{background-position:-100% 0}}
 @media (prefers-reduced-motion:reduce){.skel i,.gx.wait .gx-ic{animation:none}}
+/* okolica z OpenStreetMap */
+.osm-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.osm-grid h4{font-family:var(--f-body);font-size:13px;font-weight:600;color:var(--ink);margin:0 0 8px;letter-spacing:0}
+.osm-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.osm-list li{display:flex;align-items:baseline;gap:8px;font-size:14px;padding:5px 0;border-bottom:1px solid var(--line);color:var(--ink-2)}
+.osm-list li>span:not(.osm-sw){flex:1;min-width:0}
+.osm-list li .muted{display:block;font-size:12.5px;color:var(--ink-3)}
+.osm-list li b{font-weight:500;font-size:13px;color:var(--ink);white-space:nowrap}
+.osm-sw{flex:none;width:14px;height:4px;border-radius:2px;align-self:center}
+.osm-note{margin-top:10px;font-size:13.5px;padding:8px 10px;border-radius:var(--r-sm);background:var(--sunk);color:var(--ink-2)}
+.osm-note.bad{background:var(--bad-bg);color:var(--ink)}.osm-note.warn{background:var(--warn-bg);color:var(--ink);margin-top:0}
+@media (max-width:860px){.osm-grid{grid-template-columns:1fr;gap:18px}}
