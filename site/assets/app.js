@@ -284,7 +284,7 @@ function initDemo() {
   mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
   renderChips();
   $("loc-chips")?.addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
-  bindSearch($("q"), $("sugg")); bindMap(); bindAsk(); bindDynamic();
+  bindSearch($("q"), $("sugg")); bindMap(); bindAsk(); bindDynamic(); initGL();
   new ResizeObserver(resizeMap).observe($("stage"));
   const h = location.hash.slice(1);
   const saved = ls.get("landsight.loc");
@@ -293,17 +293,17 @@ function initDemo() {
 }
 function resizeMap() {
   if (!cv) return; const b = $("stage").getBoundingClientRect(); if (!b.width) return;
-  dpr = Math.min(window.devicePixelRatio || 1, 2); size = b.width; cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.width * dpr); draw();
+  dpr = Math.min(window.devicePixelRatio || 1, 2); size = b.width; cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.width * dpr); glResize(); draw();
 }
 async function selectLoc(id, force) {
   if (!R[id]) return; if (!force && state.loc === id && mapReady && comp.id === id) return;
   if (state.loc !== id) state.layer = "aerial";   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego
   state.loc = id; if (!isDyn(id)) ls.set("landsight.loc", id); const r = R[id];
   if (!mapReady) return;
-  state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay();
+  state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r); loadSlide(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r); loadSlide(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -338,8 +338,8 @@ function renderLayers(r) {
 }
 function setLayer(id) {
   if (layerDef(id) && layerDef(id).more && !document.querySelector(`#layers [data-layer="${id}"]`) && R[state.loc]) { state.layer = id; state.moreLayers = true; return renderLayers(R[state.loc]); }
-  if (id === "media" && state.layer !== "media" && R[state.loc] && state.zoom < 8) { const r0 = R[state.loc]; state.zoom = 10; state.cx = r0.pin[0] * r0.px; state.cy = r0.pin[1] * r0.px; }   // okno sieci ma tylko 200 m
-  if (id !== "media" && state.zoom > 6) state.zoom = 6;   // większe przybliżenie tylko dla okna sieci
+  if (id === "media" && state.layer !== "media" && R[state.loc] && state.zoom < 8) { const r0 = R[state.loc]; zoomTo(r0.pin[0] * r0.px, r0.pin[1] * r0.px, 10, true); }   // okno sieci ma tylko 200 m
+  if (!GLON() && id !== "media" && state.zoom > 6) state.zoom = 6;   // większe przybliżenie tylko dla okna sieci
   state.layer = id;
   document.querySelectorAll("#layers .lyr").forEach(b => b.setAttribute("aria-pressed", b.dataset.layer === id));
   const timed = !!layerDef(id).time, cmpOK = timed || id === "event";
@@ -506,36 +506,43 @@ function composite(layer, yi) {                  // pełny obraz warstwy na podk
 }
 // warstwa na mapie: dane na przygaszonym zdjęciu lotniczym (pełna ostrość przy każdym przybliżeniu) albo obraz z composite()
 function dim(g, d, ox, oy, W) {
+  if (glPaint(g) && !glBad(R[state.loc])) { GL.dim = d; return; }
   g.save(); g.globalCompositeOperation = "saturation"; g.globalAlpha = 1 - d[0]; g.fillStyle = "#808080"; g.fillRect(ox, oy, W, W);
   g.globalCompositeOperation = "multiply"; g.globalAlpha = 1; const b = Math.round(d[1] * 255); g.fillStyle = `rgb(${b},${b},${b})`; g.fillRect(ox, oy, W, W); g.restore();
+}
+function aerBase(g, k, r, ox, oy, s, W) {          // podkład: zdjęcie lotnicze (w MapLibre: nic do rysowania), a bez niego Sentinel-2
+  if (glPaint(g) ? !glBad(r) : (aerBest(r) && drawAerial(r, ox, oy, s, g, k))) return;
+  g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
 }
 function paintLayer(g, k, r, layer, yi, ox, oy, s) {
   const n = r.px, d = OVL[layer], W = n * s;
   if (layer === "permits") {                       // budowy z rejestru GUNB jako ponumerowane punkty na zdjęciu lotniczym
-    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    aerBase(g, k, r, ox, oy, s, W);
     dim(g, [0.2, 0.62], ox, oy, W); drawPermits(g, r, ox, oy, s); return;
   }
   if (layer === "slide") {                         // osuwiska i tereny zagrożone (SOPO) na przygaszonym zdjęciu lotniczym
-    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    aerBase(g, k, r, ox, oy, s, W);
     dim(g, [0.3, 0.7], ox, oy, W); drawSlide(g, r, ox, oy, s); return;
   }
   if (layer === "view") {                          // widok na góry: klin kierunku i wysokości zasłaniające na zdjęciu lotniczym
-    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    aerBase(g, k, r, ox, oy, s, W);
     dim(g, [0.25, 0.6], ox, oy, W); drawView(g, r, ox, oy, s); return;
   }
   if (layer === "media") {                         // sieci uzbrojenia w oknie 200 × 200 m na przygaszonym zdjęciu lotniczym
-    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    aerBase(g, k, r, ox, oy, s, W);
     dim(g, [0.3, 0.75], ox, oy, W); drawParcel(r, ox, oy, s, g); drawMedia(g, r, ox, oy, s, k); return;
   }
   if (layer === "mpzp") {                          // rysunek planu gminy na przygaszonym zdjęciu lotniczym
-    if (aerBest(r)) drawAerial(r, ox, oy, s, g, k); else g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
+    aerBase(g, k, r, ox, oy, s, W);
     dim(g, [0.35, 0.8], ox, oy, W);
     const st = MPT[r.id]; if (st) { g.save(); g.globalAlpha = 0.82; st.tiles.forEach(tl => drawAffine(g, k, tl.im, tl.c, ox, oy, s)); g.restore(); }
     return;
   }
-  if (d && aerBest(r)) {
-    drawAerial(r, ox, oy, s, g, k); dim(g, d, ox, oy, W);
+  if (d && (glPaint(g) ? !glBad(r) : aerBest(r))) {
+    aerBase(g, k, r, ox, oy, s, W); dim(g, d, ox, oy, W);
     g.drawImage(overlay(layer, yi), ox, oy, W, W);
+  } else if (layer === "aerial" && glPaint(g) && !glBad(r)) {
+    // zdjęcie lotnicze pokazuje sam MapLibre
   } else {
     g.drawImage(composite(layer, yi), ox, oy, W, W);
     if (layer === "aerial") drawAerial(r, ox, oy, s, g, k);
@@ -704,7 +711,7 @@ function renderPermits(r) {
   if (!P.busy && P.total > PM_BUDGET) h += `<p class="mp-more">${esc(t("pm.budget", { n: PM_BUDGET, t: P.total }))}</p>`;
   h += `<div class="mp-foot"><a href="#" id="pm-map">${esc(t("pm.showMap"))}</a><span>${esc(t("pm.disclaimer", { d: P.d ? dateFmt(P.d) : "—" }))}</span></div>`;
   b.innerHTML = h;
-  $("pm-map").onclick = e => { e.preventDefault(); state.zoom = 2.2; state.cx = r.pin[0] * r.px; state.cy = r.pin[1] * r.px; setLayer("permits"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+  $("pm-map").onclick = e => { e.preventDefault(); zoomTo(r.pin[0] * r.px, r.pin[1] * r.px, 2.2, true); setLayer("permits"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
 }
 // rzeźba terenu z LiDAR GUGiK w ~3 m (przez Workera, cache 30 dni), cieniowanie liczone w przeglądarce
 const RELHI = {}, RK = 3;
@@ -1029,7 +1036,7 @@ function renderView(r) {
   h += `<div class="mp-foot"><a href="#" id="vw-map">${esc(t("vw.showMap"))}</a><span>${esc(t("vw.src"))}</span></div>`;
   b.innerHTML = h; renderVerdict(r);
   b.querySelectorAll("[data-eye]").forEach(x => x.onclick = () => { VW.eye = +x.dataset.eye; vwCompute(st); renderView(r); if (state.layer === "view") { renderLegend("view"); draw(); } });
-  $("vw-map").onclick = e => { e.preventDefault(); state.zoom = 1.6; state.cx = r.pin[0] * r.px; state.cy = r.pin[1] * r.px; setLayer("view"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+  $("vw-map").onclick = e => { e.preventDefault(); zoomTo(r.pin[0] * r.px, r.pin[1] * r.px, 1.6, true); setLayer("view"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
   if (st.main && st.mpzp === undefined) vwMpzp(r, st);
 }
 async function vwMpzp(r, st) {                    // przeznaczenie terenu w kierunku szczytu (plan miejscowy co 150 m)
@@ -1264,18 +1271,20 @@ function renderVerdict(r) {
     if (g === "mpzp" || g === "permits") { const sec = $(g); if (g === "mpzp" && sec) return sec.scrollIntoView({ behavior: "smooth", block: "start" }); }
     setLayer(g); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
 }
-function view() { const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
+function view() {
+  if (GLON()) { const n = R[state.loc].px, a = GL.map.project(GL.ll0), b = GL.map.project(GL.ll1); return { s: Math.hypot(b.x - a.x, b.y - a.y) / n, ox: a.x, oy: a.y, n }; }
+  const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
 function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
 function draw() {
   if (!ctx || comp.id !== state.loc || !comp.dem) return;
-  const r = R[state.loc]; clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
-  $("stage").classList.toggle("zoomed", state.zoom > 1);
+  const r = R[state.loc], gl = GLON(); if (!gl) clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
+  $("stage").classList.toggle("zoomed", state.zoom > 1.001); $("stage").classList.toggle("gl", gl); $("stage").classList.toggle("cmp", !!state.cmp);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
   else if (layer === "permits") loadPermits(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r);
-  const waitAer = (layer === "aerial" || OVL[layer]) && !aerBest(r) && !(AER.id === r.id && AER.failed);
+  const waitAer = (layer === "aerial" || OVL[layer]) && (gl ? !GL.ok[r.id] && !glBad(r) : !aerBest(r) && !(AER.id === r.id && AER.failed));
   const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy);
   $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
   if (state.cmp && (layer === "rgb" || layer === "ndvi" || layer === "event")) {
@@ -1294,9 +1303,10 @@ function draw() {
   if (layer === "change") r.patches.forEach((p, i) => { const x = ox + p.x * n * s, y = oy + p.y * n * s;
     ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fillStyle = "#FF4D3D"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.font = "600 10.5px 'IBM Plex Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5); });
-  drawLabels(ox, oy, s);
+  if (gl) glApply(state.cmp ? "" : layer);
+  if (!gl || layer !== "aerial" || state.cmp || glBad(r)) drawLabels(ox, oy, s);
   const L = layerDef(layer);
-  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !aerBest(r) ? " · " + t("lg.aerialLoading") : ""));
+  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
   $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
@@ -1355,7 +1365,8 @@ async function loadAerial(r, px = 1024) {
   im.onerror = () => {
     A.busy[px] = false;
     if (px !== 1024 || AER !== A) return;
-    A.failed = true; draw();
+    A.failed = true; if (GL) return;   // w MapLibre to tylko obraz do PDF
+    draw();
     if (state.layer === "aerial") setLayer("rgb");
     document.querySelector('[data-layer="aerial"]')?.remove();
   };
@@ -1363,9 +1374,91 @@ async function loadAerial(r, px = 1024) {
 }
 function drawAerial(r, ox, oy, s, g = ctx, k = dpr) {
   if (AER.id !== r.id || !AER.c) return false;
-  if (g === ctx && state.zoom >= 2 && !AER.img[4096]) loadAerial(r, 4096);
+  if (g === ctx && !GL && state.zoom >= 2 && !AER.img[4096]) loadAerial(r, 4096);
   const im = aerBest(r); if (!im) return false;
   drawAffine(g, k, im, AER.c, ox, oy, s); return true;
+}
+
+// ---------- mapa MapLibre GL: ortofotomapa GUGiK jako kafelki WMS, przesuwanie i przybliżanie ----------
+// mapa jest obrócona o zbieżność południków, więc siatka UTM raportu leży na ekranie prosto; warstwy raportu,
+// pinezkę i działkę rysuje nad nią przezroczysta nakładka #cv (te same funkcje co w PDF). Bez WebGL zostaje sam canvas.
+let GL = null;   // { map, ready, id, fit, ll0, ll1, toGrid, toLL, ok: {}, err: {}, dim }
+const GLON = () => !!(GL && GL.ready && GL.id === state.loc);
+const glPaint = g => g === ctx && GLON();
+const glBad = r => (GL.err[r.id] || 0) >= 6 && !GL.ok[r.id];       // kafelki ortofotomapy nie przychodzą: podkład z Sentinel-2
+const glRoot = () => location.href.replace(/[?#].*$/, "").replace(/[^/]*$/, "");   // adres bezwzględny (kafelki pobiera MapLibre), bez kodowania {…}
+function glOrtoUrl() {
+  const px = (window.devicePixelRatio || 1) > 1.3 ? 512 : 256;
+  if (API) return glRoot() + `api/ortho?bbox={bbox-epsg-3857}&px=${px}`;
+  return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
+    `&BBOX={bbox-epsg-3857}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
+}
+async function initGL() {
+  try { const c = document.createElement("canvas"); if (!(c.getContext("webgl2") || c.getContext("webgl"))) return; } catch (e) { return; }
+  GL = { ready: false, ok: {}, err: {}, dim: null, dimKey: "" };
+  try {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "assets/vendor/maplibre-gl-5.24.1.css"; document.head.appendChild(css);
+    await Promise.all([loadScript("assets/vendor/maplibre-gl-5.24.1.js"), apiReady]);
+    const el = document.createElement("div"); el.id = "gl"; el.className = "gl"; $("stage").insertBefore(el, cv);
+    const r0 = R[state.loc], sources = { orto: { type: "raster", tiles: [glOrtoUrl()], tileSize: 256, maxzoom: 19 } },
+      layers = [{ id: "bg", type: "background", paint: { "background-color": "#000" } }, { id: "orto", type: "raster", source: "orto", paint: { "raster-fade-duration": 120 } }];
+    if (API) { sources.lbl = { type: "raster", tiles: [glRoot() + "api/tiles/{z}/{x}/{y}.png"], tileSize: 256, minzoom: 10, maxzoom: 18 };
+      layers.push({ id: "lbl", type: "raster", source: "lbl", layout: { visibility: "none" } }); }
+    const map = new maplibregl.Map({ container: el, style: { version: 8, sources, layers }, center: [r0.lon, r0.lat], zoom: 12,
+      attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 0, renderWorldCopies: false, fadeDuration: 0,
+      cooperativeGestures: true, transformConstrain: glConstrain,
+      locale: { "CooperativeGesturesHandler.WindowsHelpText": t("gl.coopWin"), "CooperativeGesturesHandler.MacHelpText": t("gl.coopMac"), "CooperativeGesturesHandler.MobileHelpText": t("gl.coopMobile") } });
+    map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation();
+    GL.map = map;
+    map.on("error", e => { if (e.sourceId === "orto") { GL.err[state.loc] = (GL.err[state.loc] || 0) + 1; if (glBad(R[state.loc])) draw(); } });
+    map.on("data", e => { if (e.sourceId === "orto" && e.tile && !GL.ok[state.loc]) { GL.ok[state.loc] = 1; draw(); } });
+    map.on("move", () => { if (!GLON()) return; state.zoom = 2 ** (map.getZoom() - GL.fit); draw(); });
+    await new Promise(res => map.once("load", res));
+    GL.ready = true;
+    if (R[state.loc]) { glSetLoc(R[state.loc]); draw(); }
+  } catch (e) {
+    console.warn("MapLibre:", e); GL && GL.map && GL.map.remove(); $("gl")?.remove(); GL = null;
+    if (R[state.loc]) { loadAerial(R[state.loc], 1024); draw(); }
+  }
+}
+// kamera nie wychodzi poza siatkę raportu (jak dawne clampCenter) i trzyma przybliżenie 1×–16×
+function glConstrain(ll, z) {
+  if (!GL || !GL.ready || !GL.id) return { center: ll, zoom: z };
+  z = Math.max(GL.fit, Math.min(GL.fit + 4, z));
+  const n = GL.n, half = n / 2 / 2 ** (z - GL.fit), [gx, gy] = GL.toGrid(ll.lng, ll.lat);
+  const cx = Math.max(half, Math.min(n - half, gx)), cy = Math.max(half, Math.min(n - half, gy));
+  if (cx === gx && cy === gy) return { center: ll, zoom: z };
+  const [lng, lat] = GL.toLL(cx, cy); return { center: new maplibregl.LngLat(lng, lat), zoom: z };
+}
+function glSetLoc(r) {
+  const map = GL.map, crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, n = r.px, kx = (b2 - b0) / n, ky = (b3 - b1) / n;
+  const inv = proj4(crs, "EPSG:4326"), fwd = proj4("EPSG:4326", crs), m = proj4(crs, "EPSG:3857");
+  const m0 = m.forward([b0, b3]), m1 = m.forward([b2, b3]), bearing = -Math.atan2(m1[1] - m0[1], m1[0] - m0[0]) * 180 / Math.PI;
+  GL.id = null; GL.toGrid = null;
+  const toLL = (gx, gy) => inv.forward([b0 + gx * kx, b3 - gy * ky]);
+  map.jumpTo({ center: toLL(n / 2, n / 2), zoom: 12, bearing });
+  const a = map.project(toLL(0, 0)), b = map.project(toLL(n, 0));
+  Object.assign(GL, { n, fit: 12 + Math.log2(size / Math.hypot(b.x - a.x, b.y - a.y)), ll0: toLL(0, 0), ll1: toLL(n, 0), toLL,
+    toGrid: (lng, lat) => { const [X, Y] = fwd.forward([lng, lat]); return [(X - b0) / kx, (b3 - Y) / ky]; } });
+  map.setMinZoom(GL.fit - 0.01); map.setMaxZoom(GL.fit + 4);
+  GL.id = r.id; map.jumpTo({ zoom: GL.fit }); state.zoom = 1;
+}
+// przybliżenie f× (1 = cały obszar) ze środkiem w punkcie siatki; bez WebGL ustawia stan dawnego canvasu
+function zoomTo(gx, gy, f, ease) {
+  if (GLON()) { const o = { center: GL.toLL(gx, gy), zoom: GL.fit + Math.log2(f) }; return ease ? GL.map.easeTo({ ...o, duration: 450 }) : GL.map.jumpTo(o); }
+  state.zoom = f; state.cx = gx; state.cy = gy;
+}
+function glResize() {
+  if (!GLON()) return; const f = state.zoom, c = GL.map.getCenter();
+  GL.map.resize(); const id = GL.id; glSetLoc(R[id]); GL.map.jumpTo({ center: c, zoom: GL.fit + Math.log2(f) });
+}
+// przygaszenie zdjęcia pod danymi: w trybie MapLibre przez właściwości warstwy rastrowej (nakładka jest przezroczysta)
+function glApply(layer) {
+  const d = GL.dim, key = (d ? d.join() : "") + "|" + (LBL.on && layer === "aerial" && !state.cmp);
+  if (key === GL.dimKey) return; GL.dimKey = key; const map = GL.map;
+  map.setPaintProperty("orto", "raster-saturation", d ? d[0] - 1 : 0);
+  map.setPaintProperty("orto", "raster-brightness-max", d ? d[1] : 1);
+  if (map.getLayer("lbl")) map.setLayoutProperty("lbl", "visibility", key.endsWith("true") ? "visible" : "none");
 }
 
 // ---------- podkład z nazwami ulic (CARTO, dane OpenStreetMap), rzutowany kafelek po kafelku na siatkę UTM ----------
@@ -1418,10 +1511,13 @@ function bindMap() {
   $("year").addEventListener("input", e => { stopPlay(); state.yi = +e.target.value; draw(); updateReadout(hover); });
   $("cmp").addEventListener("change", e => { state.cmp = e.target.checked; state.split = 0.5; draw(); });
   $("play").addEventListener("click", () => playing ? stopPlay() : startPlay());
-  const zoomAt = (f, sx = size / 2, sy = size / 2) => { const { s, ox, oy } = view(), dx = (sx - ox) / s, dy = (sy - oy) / s;
+  const zoomAt = (f, sx = size / 2, sy = size / 2) => {
+    if (GLON()) return GL.map.easeTo({ zoom: GL.map.getZoom() + Math.log2(f), around: GL.map.unproject([sx, sy]), duration: 250 });
+    const { s, ox, oy } = view(), dx = (sx - ox) / s, dy = (sy - oy) / s;
     state.zoom = Math.max(1, Math.min(state.layer === "media" ? 10 : 6, state.zoom * f)); const s2 = size / R[state.loc].px * state.zoom;
     state.cx = dx - (sx - size / 2) / s2; state.cy = dy - (sy - size / 2) / s2; draw(); };
-  $("z-in").onclick = () => zoomAt(1.6); $("z-out").onclick = () => zoomAt(1 / 1.6); $("z-0").onclick = () => { state.zoom = 1; draw(); };
+  $("z-in").onclick = () => zoomAt(1.6); $("z-out").onclick = () => zoomAt(1 / 1.6);
+  $("z-0").onclick = () => { const n = R[state.loc].px; if (GLON()) return zoomTo(n / 2, n / 2, 1, true); state.zoom = 1; draw(); };
   cv.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const b = cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
   cv.addEventListener("dblclick", e => { const b = cv.getBoundingClientRect(); zoomAt(2, e.clientX - b.left, e.clientY - b.top); });
   let drag = null;
@@ -1434,16 +1530,17 @@ function bindMap() {
     updateReadout(pending.d); });
   cv.addEventListener("pointerdown", e => { const d = toData(e);
     if (state.cmp && Math.abs(d.sx - size * state.split) < 22) drag = { split: true };
-    else if (state.zoom > 1) drag = { x: e.clientX, y: e.clientY, cx: state.cx, cy: state.cy };
+    else if (state.zoom > 1 && !GLON()) drag = { x: e.clientX, y: e.clientY, cx: state.cx, cy: state.cy };
     else if (state.cmp) { drag = { split: true }; state.split = d.sx / size; draw(); }
     if (drag) { cv.setPointerCapture(e.pointerId); $("stage").classList.add("dragging"); } });
-  cv.addEventListener("pointermove", e => { const d = toData(e);
+  $("stage").addEventListener("pointermove", e => { if (e.target !== cv && !e.target.closest(".gl")) { hover = null; pending.d = null; return schedule(); }   // przyciski i podpisy na mapie
+    const d = toData(e);
     if (drag && drag.split) state.split = Math.max(0.02, Math.min(0.98, d.sx / size));
     else if (drag) { const s = size / R[state.loc].px * state.zoom; state.cx = drag.cx - (e.clientX - drag.x) / s; state.cy = drag.cy - (e.clientY - drag.y) / s; }
     hover = e.pointerType === "mouse" || !drag ? d : null; pending.d = d; pending.redraw ||= !!drag; schedule(); });
   const end = () => { drag = null; $("stage").classList.remove("dragging"); };
   cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
-  cv.addEventListener("pointerleave", () => { hover = null; pending.d = null; schedule(); });
+  $("stage").addEventListener("pointerleave", () => { hover = null; pending.d = null; schedule(); });
 }
 const PLAY = '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg>', PAUSE = '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2" y="1.5" width="3" height="9" fill="currentColor"/><rect x="7" y="1.5" width="3" height="9" fill="currentColor"/></svg>';
 function startPlay() { if ($("year").disabled) return; const r = R[state.loc]; if (state.yi >= r.years.length - 1) state.yi = 0; draw();
@@ -1546,7 +1643,7 @@ function renderPatches(r) {
   $("chg-span").textContent = `${r.first} → ${r.last}`;
   $("patches").innerHTML = r.patches.length ? r.patches.slice(0, 6).map((p, i) => `<div class="patch"><span class="i">${i + 1}</span><span>${esc(t("chg.item", { ha: fmt(p.ha) }))}<small>${esc(t("chg.from", { d: dirTo(r, p) }))}</small></span><a href="#" data-p="${i}" style="font-size:13px">${esc(t("chg.show"))}</a></div>`).join("") + `<p style="font-size:13px;color:var(--ink-2);margin-top:12px">${esc(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) }))}</p>` : `<p style="color:var(--ink-2)">${esc(t("chg.none"))}</p>`;
   $("patches").querySelectorAll("[data-p]").forEach(a => a.onclick = e => { e.preventDefault(); const p = r.patches[+a.dataset.p];
-    state.zoom = 2.6; state.cx = p.x * r.px; state.cy = p.y * r.px; setLayer("change"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
+    zoomTo(p.x * r.px, p.y * r.px, 2.6, true); setLayer("change"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
 }
 function renderProv(r) {
   $("prov").innerHTML = `<div><b>${esc(t("prov.scenes"))}</b><ul class="mono" style="font-size:11.5px">${r.years.map(y => `<li>${y.year}: ${esc(y.scene)} <span style="color:var(--ink-3)">${esc(t("prov.median", { n: y.n - 1 }))}</span></li>`).join("")}${r.event ? `<li>${esc(t("prov.event"))}: ${esc((r.event.scenes || [r.event.scene]).join(", "))} vs ${esc(r.event.pre)}</li>` : ""}</ul></div>
@@ -1730,6 +1827,8 @@ function mapImage(r, layer, yi, px, labels = false, zoom = 1) {   // obraz warst
 async function exportPdf() {
   const btn = $("pdf"), r = R[state.loc]; if (!r || comp.id !== r.id) return;
   btn.disabled = true; btn.textContent = t("pdf.busy");
+  if (!aerBest(r)) { loadAerial(r, 1024);   // z MapLibre zdjęcie lotnicze jako jeden obraz wczytujemy dopiero do PDF
+    for (let i = 0; i < 60 && !aerBest(r) && !(AER.id === r.id && AER.failed); i++) await new Promise(f => setTimeout(f, 250)); }
   if (API) { loadMpzpMap(r); if (r.isok) loadIsokHi(r);
     for (let i = 0; i < 80 && [MPT[r.id], ISOKHI[r.id], MEDIA[r.id]].some(q => q && q.busy); i++) await new Promise(f => setTimeout(f, 250)); }
   try {

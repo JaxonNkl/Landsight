@@ -195,7 +195,7 @@ async function handleApi(req, url, ctx, env) {
   // ortofotomapa GUGiK: ten sam obraz dla tego samego raportu, więc cache na brzegu Cloudflare skraca ~8 s do ~0,2 s
   if (p === "/api/ortho" && req.method === "GET") {
     const bbox = (url.searchParams.get("bbox") || "").split(",").map(Number), px = Number(url.searchParams.get("px"));
-    if (bbox.length !== 4 || bbox.some(v => !Number.isFinite(v)) || ![1024, 2048, 4096].includes(px) || bbox[2] - bbox[0] > 20000 || bbox[3] - bbox[1] > 20000) return json({ error: "bad_request" }, 400);
+    if (bbox.length !== 4 || bbox.some(v => !Number.isFinite(v)) || ![256, 512, 1024, 2048, 4096].includes(px) || bbox[2] - bbox[0] > 20000 || bbox[3] - bbox[1] > 20000) return json({ error: "bad_request" }, 400);
     const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
       `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
     const key = new Request(`${url.origin}/api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}`);
