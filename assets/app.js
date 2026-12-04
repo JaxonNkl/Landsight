@@ -309,7 +309,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -1820,22 +1820,45 @@ async function aerSig(blob) {
   for (let i = 0; i < 576; i++) o[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
   return o;
 }
+const AERT_KEY = id => "landsight.aert." + id, AERT_TTL = 30 * 864e5;
+// ostatni rok w archiwum GUGiK (wymiar TIME z GetCapabilities, CORS, ~14 kB; zapamiętany na tydzień):
+// dla późniejszych dat usługa zwraca pusty obraz, więc nie pytamy o nie wcale
+async function aerTimeEnd() {
+  const y1 = new Date().getFullYear();
+  try { const c = JSON.parse(ls.get("landsight.aert.end") || "null"); if (c && Date.now() - c.t < 7 * 864e5 && c.y > 2000) return c.y; } catch (e) {}
+  try {
+    const x = await (await fetch("https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolutionTime?SERVICE=WMS&REQUEST=GetCapabilities", { signal: AbortSignal.timeout(6000) })).text();
+    const m = x.match(/name="time"[^>]*>[^<]*\/(\d{4})-\d\d-\d\dT[^<\/]*\/P/);
+    if (m) { const y = Math.min(+m[1], y1); ls.set("landsight.aert.end", JSON.stringify({ t: Date.now(), y })); return y; }
+  } catch (e) {}
+  return y1 - 1;
+}
 async function loadAerTime(r) {
   if (AERT[r.id] || !window.proj4) return;
   const S = AERT[r.id] = { busy: true, list: [], i: 0 };
   await apiReady;
   const crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, ll = proj4(crs, "EPSG:4326", [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)]);
   const m = proj4("EPSG:4326", "EPSG:3857").forward(ll), h = 250 / Math.cos(ll[1] * Math.PI / 180), bb = [m[0] - h, m[1] - h, m[0] + h, m[1] + h];
-  const y1 = new Date().getFullYear(), years = []; for (let y = AERT_Y0; y <= y1; y++) years.push(y);
-  const sig = new Array(years.length).fill(null), blob = []; let k = 0;
-  await Promise.all(Array.from({ length: 6 }, async () => { while (k < years.length) { const i = k++;
-    try { blob[i] = await aerFetch(aerialUrl(bb, 96, years[i]), null, 2); sig[i] = await aerSig(blob[i]); } catch (e) {} } }));
+  const done = () => { S.i = Math.max(0, S.list.length - 1); S.busy = false; if (state.loc === r.id && state.layer === "aerial") setLayer("aerial"); };
+  // lista roczników zapamiętana w tej przeglądarce (30 dni): pasek od razu, miniatury z cache Workera / przeglądarki
+  try { const c = JSON.parse(ls.get(AERT_KEY(r.id)) || "null");
+    if (c && Date.now() - c.t < AERT_TTL && Array.isArray(c.y) && c.y.length > 1 && c.y.every(Number.isInteger)) {
+      S.list = c.y.map(y => ({ y, th: (API ? glRoot() : "") + aerialUrl(bb, 96, y) })); return done(); } } catch (e) {}
+  // wszystkie lata naraz (GUGiK odpowiada na 23 zapytania w ~3 s); ten sam nalot = identyczne bajty JPEG,
+  // a na wypadek różnic w kodowaniu dodatkowo porównanie miniatur 24 × 24 px
+  const y1 = new Date().getFullYear(), years = []; for (let y = AERT_Y0; y < y1; y++) years.push(y);
+  const endP = aerTimeEnd();   // równolegle z miniaturami; bieżący rok dopiero, gdy jest już w archiwum
+  const one = async y => { try {
+    const b = await aerFetch(aerialUrl(bb, 96, y), null, 2), buf = await b.arrayBuffer();
+    const hs = crypto.subtle ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", buf)).slice(0, 8)).join() : "";
+    return { y, b, hs, g: await aerSig(b) }; } catch (e) { return null; } };
+  const res = await Promise.all([...years.map(one), endP.then(e => e >= y1 ? one(y1) : null)]);
   let prev = null;
-  years.forEach((y, i) => { const g = sig[i]; if (!g) return;
-    let d = 0; if (prev) { for (let j = 0; j < 576; j++) d += Math.abs(g[j] - prev[j]); d /= 576; }
-    if (!prev || d > 4) { S.list.push({ y, th: URL.createObjectURL(blob[i]) }); prev = g; } });   // miniatura zostaje na pasku roczników
-  S.i = Math.max(0, S.list.length - 1); S.busy = false;
-  if (state.loc === r.id && state.layer === "aerial") setLayer("aerial");
+  for (const e of res) { if (!e) continue;
+    let d = 99; if (prev) { if (e.hs && e.hs === prev.hs) continue; d = 0; for (let j = 0; j < 576; j++) d += Math.abs(e.g[j] - prev.g[j]); d /= 576; }
+    if (!prev || d > 4) { S.list.push({ y: e.y, th: URL.createObjectURL(e.b) }); prev = e; } }   // miniatura zostaje na pasku roczników
+  if (S.list.length > 1) ls.set(AERT_KEY(r.id), JSON.stringify({ t: Date.now(), y: S.list.map(e => e.y) }));
+  done();
 }
 const aerT = r => (GLON() && r && state.layer === "aerial" && AERT[r.id] && AERT[r.id].list.length > 1 ? AERT[r.id] : null);
 // suwak lat: lata zdjęć lotniczych albo lata scen Sentinel-2
