@@ -12,8 +12,10 @@ raz w miesiącu i trzyma w actions/cache; deploy.yml tylko go dokleja.
 
 Wymaga: shapely 2, pyproj, numpy.
 Użycie: python3 scripts/noise_index.py <katalog_wyjściowy> [województwo ...]   (bez listy: całe 16)
+        python3 scripts/noise_index.py fetch <katalog_tsv> <województwo ...>    (część: noise.yml liczy województwa równolegle)
+        python3 scripts/noise_index.py merge <katalog_tsv> <katalog_wyjściowy>
 """
-import concurrent.futures as cf, json, math, os, pathlib, re, shutil, sys, tempfile, time, urllib.parse, urllib.request
+import concurrent.futures as cf, hashlib, json, math, os, pathlib, re, shutil, sys, tempfile, time, urllib.parse, urllib.request
 from collections import defaultdict
 
 import numpy as np
@@ -41,7 +43,7 @@ def level(przedzial):
     return int(m.group(1)) // 5 * 5 if m else None
 
 
-def get(params, tries=5):
+def get(params, tries=7):
     url = API + "?" + urllib.parse.urlencode(params)
     for i in range(tries):
         try:
@@ -54,8 +56,8 @@ def get(params, tries=5):
         except Exception as e:
             if i == tries - 1:
                 raise
-            print(f"  ponawiam ({e!s:.80}) za {20 * (i + 1)} s", flush=True)
-            time.sleep(20 * (i + 1))
+            print(f"  ponawiam ({e!s:.80}) za {30 * (i + 1)} s", flush=True)
+            time.sleep(30 * (i + 1))
 
 
 def cells(b, km):
@@ -101,36 +103,50 @@ def fetch_one(woj, src, tmp):
                 if not g.is_valid:
                     g = make_valid(g)
                 g = g.simplify(3)                     # metry w EPSG:2180
-            except Exception:
+                if not g.is_valid:                    # uproszczenie potrafi zepsuć topologię
+                    g = make_valid(g)
+            except Exception as e:
+                print(f"  pomijam rekord ({e!s:.80})", flush=True)
                 continue
             for p in polys(g):
                 if p.area < 100:                      # okruchy < 100 m²
                     continue
-                p = to_ll(p)
-                for iy, ix in cells(p.bounds, BUF_KM):
-                    for q in polys(p.intersection(cellbox(iy, ix, BUF_KM))):
-                        out[(iy, ix)].append(f"{SRC[src]}\t{lv}\t{shapely.to_wkb(q, hex=True)}\n")
+                try:
+                    p = to_ll(p)
+                    if not p.is_valid:
+                        p = make_valid(p)
+                    for iy, ix in cells(p.bounds, BUF_KM):
+                        for q in polys(p.intersection(cellbox(iy, ix, BUF_KM))):
+                            out[(iy, ix)].append(f"{SRC[src]}\t{lv}\t{shapely.to_wkb(q, hex=True)}\n")
+                except Exception as e:                # pojedynczy wadliwy wielokąt nie przerywa budowy
+                    print(f"  pomijam wielokąt ({e!s:.80})", flush=True)
             n += 1
         page += 1
         if len(F) < PAGE or page * PAGE >= (d.get("liczbaRekordow") or 0):
             break
+    tag = hashlib.md5(f"{woj}|{src}".encode()).hexdigest()[:10]
     for (iy, ix), rows in out.items():
-        with open(tmp / f"{iy}_{ix}.{os.getpid()}.{abs(hash((woj, src))) % 10**8}.tsv", "w") as fh:
+        with open(tmp / f"{iy}_{ix}.{tag}.tsv", "w") as fh:
             fh.writelines(rows)
     return woj, src, n, mb
 
 
-def main(out, woj):
-    out, tmp = pathlib.Path(out), pathlib.Path(tempfile.mkdtemp(prefix="noiseidx"))
-    t0, total = time.time(), 0.0
+def fetch(tmp, woj, threads=2):
+    tmp, t0, total = pathlib.Path(tmp), time.time(), 0.0
+    tmp.mkdir(parents=True, exist_ok=True)
     jobs = [(w, s) for w in woj for s in SRC]
-    with cf.ThreadPoolExecutor(4) as ex:                  # 4 zapytania naraz: nie obciążamy serwera GIOŚ
+    with cf.ThreadPoolExecutor(threads) as ex:            # mało zapytań naraz: nie obciążamy serwera GIOŚ
         for fu in cf.as_completed([ex.submit(fetch_one, w, s, tmp) for w, s in jobs]):
             w, s, n, mb = fu.result()
             total += mb
             print(f"{w} · {s}: {n} rekordów, {mb:.0f} MB ({(time.time() - t0) / 60:.0f} min)", flush=True)
+    print(f"pobrano {total:.0f} MB GeoJSON w {(time.time() - t0) / 60:.0f} min", flush=True)
+
+
+def merge(tmp, out):
+    tmp, out, t0 = pathlib.Path(tmp), pathlib.Path(out), time.time()
     files = defaultdict(list)
-    for f in tmp.glob("*.tsv"):
+    for f in tmp.rglob("*.tsv"):
         files[f.name.split(".")[0]].append(f)
     if out.exists():
         shutil.rmtree(out)
@@ -144,8 +160,11 @@ def main(out, woj):
                 groups[(s, int(lv))].append(shapely.from_wkb(h))
         N = []
         for (s, lv), G in sorted(groups.items()):
-            u = shapely.union_all(G).simplify(0.00002)    # ok. 2 m
-            for p in polys(u):
+            try:
+                u = shapely.union_all(G)
+            except Exception:                             # wadliwa topologia: scal po naprawie
+                u = shapely.union_all([make_valid(g) for g in G])
+            for p in polys(u.simplify(0.00002)):          # ok. 2 m
                 N.append([s, lv, [[[round(x, 5), round(y, 5)] for x, y in r.coords] for r in [p.exterior, *p.interiors]]])
         if N:
             txt = json.dumps({"N": N}, separators=(",", ":"))
@@ -154,11 +173,19 @@ def main(out, woj):
     keys = sorted(p.stem for p in out.glob("*.json"))
     (out / "meta.json").write_text(json.dumps({"v": 1, "r": ROUND, "t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                                "dy": DY, "dx": DX, "n": len(keys), "c": keys}))
-    shutil.rmtree(tmp, ignore_errors=True)
-    print(f"hałas: {len(keys)} kafli, {size / 1e6:.1f} MB (pobrano {total:.0f} MB GeoJSON) w {(time.time() - t0) / 60:.0f} min")
+    print(f"hałas: {len(keys)} kafli, {size / 1e6:.1f} MB w {(time.time() - t0) / 60:.0f} min")
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    main(sys.argv[1], [w.upper() for w in sys.argv[2:]] or WOJ)
+    a = sys.argv[1:]
+    if a[0] == "fetch":
+        fetch(a[1], [w.upper() for w in a[2:]] or WOJ)
+    elif a[0] == "merge":
+        merge(a[1], a[2])
+    else:
+        tmp = tempfile.mkdtemp(prefix="noiseidx")
+        fetch(tmp, [w.upper() for w in a[1:]] or WOJ, 4)
+        merge(tmp, a[0])
+        shutil.rmtree(tmp, ignore_errors=True)

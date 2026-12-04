@@ -1,6 +1,9 @@
 name: Noise index
-# Indeks strategicznych map hałasu GIOŚ (scripts/noise_index.py): pobranie całej Polski trwa długo, więc osobno od wdrożenia,
-# raz w miesiącu i na żądanie. Wynik w actions/cache (klucz noise-index-v1-<rok-miesiąc>); deploy.yml dokleja najnowszy.
+# Indeks strategicznych map hałasu GIOŚ (scripts/noise_index.py): pobranie całej Polski trwa wiele godzin (API oddaje
+# ~10 rekordów na minutę), więc osobno od wdrożenia, raz w miesiącu i na żądanie. Każde województwo to osobne zadanie
+# (limit 6 h na zadanie), najwyżej 3 naraz, żeby nie obciążać serwera GIOŚ; zadanie merge scala kafle tylko wtedy, gdy
+# wszystkie województwa się udały (niepełny indeks dawałby fałszywe „< 55 dB”). Wynik w actions/cache
+# (klucz noise-index-v1-<rok-miesiąc>-<run>); deploy.yml dokleja najnowszy.
 on:
   schedule:
     - cron: "17 2 3 * *"   # 3. dnia miesiąca w nocy
@@ -12,17 +15,40 @@ concurrency:
   group: noise-index
   cancel-in-progress: false
 jobs:
-  build:
+  fetch:
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    strategy:
+      fail-fast: true
+      max-parallel: 3
+      matrix:
+        woj: ["DOLNOŚLĄSKIE", "KUJAWSKO-POMORSKIE", "LUBELSKIE", "LUBUSKIE", "ŁÓDZKIE", "MAŁOPOLSKIE", "MAZOWIECKIE",
+              "OPOLSKIE", "PODKARPACKIE", "PODLASKIE", "POMORSKIE", "ŚLĄSKIE", "ŚWIĘTOKRZYSKIE", "WARMIŃSKO-MAZURSKIE",
+              "WIELKOPOLSKIE", "ZACHODNIOPOMORSKIE"]
     steps:
       - uses: actions/checkout@v5
+      - run: pip install -q shapely pyproj numpy
+      - run: python3 -u scripts/noise_index.py fetch "$RUNNER_TEMP/tsv" "${{ matrix.woj }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noise-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/tsv
+          retention-days: 3
+          if-no-files-found: ignore
+  merge:
+    needs: fetch
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install -q shapely pyproj numpy
+      - uses: actions/download-artifact@v4
+        with: { pattern: "noise-*", path: "${{ runner.temp }}/tsv" }
       - id: month
         run: echo "m=$(date -u +%Y-%m)-${{ github.run_id }}" >> "$GITHUB_OUTPUT"
-      - run: pip install -q shapely pyproj numpy
       - id: build
         run: |
-          python3 -u scripts/noise_index.py "$RUNNER_TEMP/noise"
+          python3 -u scripts/noise_index.py merge "$RUNNER_TEMP/tsv" "$RUNNER_TEMP/noise"
           if [ -f "$RUNNER_TEMP/noise/meta.json" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.build.outputs.ok == 'true'
         uses: actions/cache/save@v4
