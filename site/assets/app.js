@@ -303,7 +303,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); loadLst(r); loadClimate(r); loadView(r); loadSlide(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadView(r); loadSlide(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -512,6 +512,7 @@ function dim(g, d, ox, oy, W) {
 }
 function aerBase(g, k, r, ox, oy, s, W) {          // podkład: zdjęcie lotnicze (w MapLibre: nic do rysowania), a bez niego Sentinel-2
   if (glPaint(g) ? !glBad(r) : (aerBest(r) && drawAerial(r, ox, oy, s, g, k))) return;
+  if (glPaint(g)) GL.opaque = true;
   g.drawImage(composite("rgb", r.years.length - 1), ox, oy, W, W);
 }
 function paintLayer(g, k, r, layer, yi, ox, oy, s) {
@@ -544,6 +545,7 @@ function paintLayer(g, k, r, layer, yi, ox, oy, s) {
   } else if (layer === "aerial" && glPaint(g) && !glBad(r)) {
     // zdjęcie lotnicze pokazuje sam MapLibre
   } else {
+    if (glPaint(g)) GL.opaque = true;
     g.drawImage(composite(layer, yi), ox, oy, W, W);
     if (layer === "aerial") drawAerial(r, ox, oy, s, g, k);
   }
@@ -775,6 +777,14 @@ async function lsGrid(url, r, nearest) {          // pasmo sceny Landsat → sia
   }
   return out;
 }
+// temperatura z Landsata (~5 MB, kilka sekund) dopiero gdy panel zbliża się do ekranu, przy warstwie „Temperatura” albo przy PDF
+let lstIO = null;
+function lazyLst(r) {
+  renderTemp(r); if (lstIO) lstIO.disconnect();
+  if (LST[r.id] || !("IntersectionObserver" in window)) return loadLst(r);
+  lstIO = new IntersectionObserver(es => { if (!es.some(e => e.isIntersecting)) return; lstIO.disconnect(); lstIO = null; if (state.loc === r.id) loadLst(r); }, { rootMargin: "800px 0px" });
+  lstIO.observe($("tp-b"));
+}
 async function loadLst(r) {
   if (!window.proj4 || LST[r.id]) return;
   const st = LST[r.id] = { busy: true }; renderTemp(r);
@@ -783,7 +793,8 @@ async function loadLst(r) {
     const crs = utmCrs(r), [bx0, by0, bx1, by1] = r.bounds, ll = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1]].map(p => proj4(crs, "EPSG:4326", p));
     const bbox = [Math.min(...ll.map(p => p[0])), Math.min(...ll.map(p => p[1])), Math.max(...ll.map(p => p[0])), Math.max(...ll.map(p => p[1]))];
     const y1 = new Date().getUTCFullYear(), body = { collections: ["landsat-c2-l2"], bbox, datetime: `${y1 - 4}-06-01T00:00:00Z/${y1}-08-31T23:59:59Z`, limit: 250,
-      query: { "eo:cloud_cover": { lt: 50 }, platform: { in: ["landsat-8", "landsat-9"] } }, sortby: [{ field: "properties.eo:cloud_cover", direction: "asc" }] };
+      query: { "eo:cloud_cover": { lt: 50 }, platform: { in: ["landsat-8", "landsat-9"] } }, sortby: [{ field: "properties.eo:cloud_cover", direction: "asc" }],
+      fields: { include: ["id", "properties.datetime", "assets.qa_pixel.href", "assets.lwir11.href"], exclude: ["links", "geometry", "bbox", "stac_extensions", "stac_version", "type", "collection"] } };   // tylko potrzebne pola: ~80 kB zamiast ~3,3 MB
     const [sr, tk] = await Promise.all([fetch(PC + "stac/v1/search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(x => x.json()),
       fetch(PC + "sas/v1/token/landsat-c2-l2").then(x => x.json())]);
     const seen = new Set(), cand = (sr.features || []).filter(f => /-0[678]-/.test(f.properties.datetime.slice(4, 8)))
@@ -1280,11 +1291,11 @@ function draw() {
   const r = R[state.loc], gl = GLON(); if (!gl) clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1.001); $("stage").classList.toggle("gl", gl); $("stage").classList.toggle("cmp", !!state.cmp);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
-  else if (layer === "permits") loadPermits(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r);
+  else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && (gl ? !GL.ok[r.id] && !glBad(r) : !aerBest(r) && !(AER.id === r.id && AER.failed));
   const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy);
   $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; GL.opaque = false; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
   if (state.cmp && (layer === "rgb" || layer === "ndvi" || layer === "event")) {
@@ -1303,8 +1314,8 @@ function draw() {
   if (layer === "change") r.patches.forEach((p, i) => { const x = ox + p.x * n * s, y = oy + p.y * n * s;
     ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fillStyle = "#FF4D3D"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.font = "600 10.5px 'IBM Plex Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5); });
-  if (gl) glApply(state.cmp ? "" : layer);
-  if (!gl || layer !== "aerial" || state.cmp || glBad(r)) drawLabels(ox, oy, s);
+  if (gl) glApply();   // nazwy ulic: nad zdjęciem z MapLibre ostre na każdym przybliżeniu, nad obrazem z Sentinel-2 rysowane na nakładce
+  if (!gl || GL.opaque) drawLabels(ox, oy, s);
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
   $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
@@ -1453,8 +1464,8 @@ function glResize() {
   GL.map.resize(); const id = GL.id; glSetLoc(R[id]); GL.map.jumpTo({ center: c, zoom: GL.fit + Math.log2(f) });
 }
 // przygaszenie zdjęcia pod danymi: w trybie MapLibre przez właściwości warstwy rastrowej (nakładka jest przezroczysta)
-function glApply(layer) {
-  const d = GL.dim, key = (d ? d.join() : "") + "|" + (LBL.on && layer === "aerial" && !state.cmp);
+function glApply() {
+  const d = GL.dim, key = (d ? d.join() : "") + "|" + (LBL.on && !GL.opaque);
   if (key === GL.dimKey) return; GL.dimKey = key; const map = GL.map;
   map.setPaintProperty("orto", "raster-saturation", d ? d[0] - 1 : 0);
   map.setPaintProperty("orto", "raster-brightness-max", d ? d[1] : 1);
@@ -1733,8 +1744,8 @@ async function ask(question) {
 // ---------- raporty na żądanie: liczone w przeglądarce (engine.worker.js), pośrednik API na Cloudflare ----------
 let API = false;
 const apiReady = (async () => {
-  if (!(window.LS_CONFIG && window.LS_CONFIG.api)) return;       // API tylko w wersji z backendem (build z LANDSIGHT_API=1)
-  try { const res = await fetch("api/health", { cache: "no-store" }); API = res.ok && (res.headers.get("content-type") || "").includes("json"); } catch (e) { API = false; }
+  // API tylko w wersji z backendem (build z LANDSIGHT_API=1); tam ten sam Worker serwuje stronę, więc bez sprawdzania /api/health (~1 s)
+  API = !!(window.LS_CONFIG && window.LS_CONFIG.api);
   document.documentElement.classList.toggle("has-api", API);
 })();
 let dynToken = 0, lastReq = null, engine = null;
@@ -1829,8 +1840,8 @@ async function exportPdf() {
   btn.disabled = true; btn.textContent = t("pdf.busy");
   if (!aerBest(r)) { loadAerial(r, 1024);   // z MapLibre zdjęcie lotnicze jako jeden obraz wczytujemy dopiero do PDF
     for (let i = 0; i < 60 && !aerBest(r) && !(AER.id === r.id && AER.failed); i++) await new Promise(f => setTimeout(f, 250)); }
-  if (API) { loadMpzpMap(r); if (r.isok) loadIsokHi(r);
-    for (let i = 0; i < 80 && [MPT[r.id], ISOKHI[r.id], MEDIA[r.id]].some(q => q && q.busy); i++) await new Promise(f => setTimeout(f, 250)); }
+  loadLst(r); if (API) { loadMpzpMap(r); if (r.isok) loadIsokHi(r); }
+  for (let i = 0; i < 80 && [MPT[r.id], ISOKHI[r.id], MEDIA[r.id], LST[r.id]].some(q => q && q.busy); i++) await new Promise(f => setTimeout(f, 250));
   try {
     await loadScript("assets/vendor/jspdf-3.0.1.js");
     const [reg, bold] = await Promise.all([fontB64("assets/vendor/fonts/Inter-Regular.ttf"), fontB64("assets/vendor/fonts/Inter-Bold.ttf")]);
