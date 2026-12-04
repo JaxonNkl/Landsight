@@ -1179,11 +1179,12 @@ const OSM_AM = [["stop", t => t.highway === "bus_stop" || t.railway === "tram_st
 const OSM_COL = { hv: "#FF4D3D", mv: "#FFA62B", lv: "#FFE066", unk: "#C9D2E3" };
 function osmNature(tg) {                          // rodzaj formy ochrony z tagów OSM
   const s = [tg.protection_title, tg.designation, tg["protection_title:pl"], tg.name, tg.ref].filter(Boolean).join(" ");
+  if (+tg.protect_class >= 21 || /pomnik historii|unesco|kulturow|zabyt/i.test(s)) return null;   // ochrona kulturowa, nie przyrodnicza
   if (tg.boundary === "national_park" || tg.protect_class === "2" || /park narodowy/i.test(s)) return "np";
   if (/natura\s*2000/i.test(s) || /^PL[BH]\d/.test(tg.ref || "") || /PL[BH]\d{6}/.test(s)) return "n2k";
-  if (tg.leisure === "nature_reserve" || /rezerwat/i.test(s)) return "nr";
-  if (/park krajobrazowy/i.test(s)) return "pk";
+  if (/park krajobrazowy/i.test(s)) return "pk";                     // przed rezerwatem: parki bywają oznaczone leisure=nature_reserve
   if (/chronionego krajobrazu/i.test(s)) return "ock";
+  if (tg.leisure === "nature_reserve" || /rezerwat/i.test(s)) return "nr";
   if (/użytek ekologiczny|zespół przyrodniczo/i.test(s)) return "ue";
   return "oth";
 }
@@ -1241,10 +1242,10 @@ async function loadOsm(r) {
     }).filter(l => l.d <= 700).sort((a, b) => a.d - b.d);
     // obszary chronione: zawierające punkt (is_in → "area") i w promieniu 2 km
     const nat = tg => ({ kind: osmNature(tg), name: tg.name || tg["name:pl"] || "" });
-    const inside = E.filter(e => e.type === "area" && e.tags).map(e => nat(e.tags));
+    const inside = E.filter(e => e.type === "area" && e.tags).map(e => nat(e.tags)).filter(a => a.kind);
     const seen = new Set(inside.map(a => a.name)), near = [];
     E.filter(e => (e.type === "relation" || e.type === "way") && e.tags && !e.tags.power && (e.tags.boundary === "protected_area" || e.tags.boundary === "national_park" || e.tags.leisure === "nature_reserve"))
-      .forEach(e => { const a = nat(e.tags); if (a.name && seen.has(a.name)) return; seen.add(a.name); near.push(a); });
+      .forEach(e => { const a = nat(e.tags); if (!a.kind || (a.name && seen.has(a.name))) return; seen.add(a.name); near.push(a); });
     st.inside = inside; st.near = near;
     // usługi: najbliższy obiekt każdej kategorii i liczba w promieniu 1 km
     st.am = {};

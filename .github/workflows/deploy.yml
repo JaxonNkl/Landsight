@@ -23,7 +23,7 @@ jobs:
       - if: steps.check.outputs.ok == 'true'
         uses: actions/setup-node@v5
         with: { node-version: "22" }
-      # indeks OSM (scripts/osm_index.py): wyciąg Geofabrik ~2 GB, więc przebudowa raz w tygodniu, w pozostałe dni z cache
+      # indeks OSM (scripts/osm_index.py): wyciąg Geofabrik ~2,1 GB pobiera się na GitHubie ok. 19 min, więc przebudowa raz w tygodniu, w pozostałe dni z cache
       - if: steps.check.outputs.ok == 'true'
         id: week
         run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
@@ -32,12 +32,12 @@ jobs:
         uses: actions/cache/restore@v4
         with: { path: "${{ runner.temp }}/osm", key: "osm-index-v1-${{ steps.week.outputs.w }}" }
       - if: steps.check.outputs.ok == 'true' && steps.osmcache.outputs.cache-hit != 'true'
-        timeout-minutes: 25
+        timeout-minutes: 50
         continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/pbf"
           sudo apt-get install -y -q osmium-tool >/dev/null && pip install -q shapely \
-            && curl -fsSL --retry 3 --speed-limit 500000 --speed-time 60 -m 1200 -w 'pobrano %{size_download} B w %{time_total} s\n' \
+            && curl -fsSL --retry 3 --speed-limit 500000 --speed-time 120 -m 2700 -w 'pobrano %{size_download} B w %{time_total} s\n' \
                  -o "$RUNNER_TEMP/pbf/poland-latest.osm.pbf" https://download.geofabrik.de/europe/poland-latest.osm.pbf \
             && python3 -u scripts/osm_index.py "$RUNNER_TEMP/osm" "$RUNNER_TEMP/pbf/poland-latest.osm.pbf" \
             || { echo "::warning::Indeks OSM niedostępny, wdrażam bez niego (przeglądarka użyje Overpass)."; rm -rf "$RUNNER_TEMP/osm"; }
