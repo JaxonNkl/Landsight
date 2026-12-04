@@ -18,6 +18,7 @@ const CHECKS = [
   ["Worker: adres z punktu", "nazwa raportu", `api/reverse?lang=pl&lat=${P.lat}&lon=${P.lon}`, { json: "j => !!j.label" }],
   ["Worker: ortofotomapa", "zdjęcie lotnicze", `api/ortho?bbox=${[P.mx - 500, P.my - 500, P.mx + 500, P.my + 500].join(",")}&px=1024`, { type: "image/", min: 20000 }],
   ["Worker: NMT LiDAR", "teren, widok", `api/nmt?bbox=${bb92(300)}&px=200`, { type: "image/tiff", min: 20000 }],
+  ["Worker: NMPT LiDAR (budynki, drzewa)", "nasłonecznienie", `api/nmpt?x=${P.x92}&y=${P.y92}`, { type: "text/plain", min: 300000 }],
   ["Worker: plan miejscowy", "panel planu (KIMPZP)", `api/mpzp?lat=${P.lat}&lon=${P.lon}`, { json: "j => j.status !== 'unavailable'" }],
   // KIUT w Poznaniu: dane w bazie centralnej GUGiK (integracja01), bez serwera powiatu. Serwery części powiatów (np. Krakowa)
   // odrzucają ruch spoza Polski, a test działa z USA (GitHub, serwerownia Cloudflare w USA), więc dałyby fałszywy alarm.

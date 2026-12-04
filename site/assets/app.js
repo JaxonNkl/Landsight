@@ -305,7 +305,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadView(r); loadSlide(r); loadOsm(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -612,7 +612,7 @@ const skel = txt => `<div class="skel" role="status"><p class="muted">${esc(txt)
 const retryBtn = k => ` <button type="button" class="retry" data-retry="${k}">${esc(t("retry"))}</button>`;
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-retry]"); if (!b) return; e.preventDefault();
-  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm] }[b.dataset.retry];
+  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm], sun: [SUNS, loadSun] }[b.dataset.retry];
   if (!r || !d) return; b.disabled = true; delete d[0][r.id]; d[1](r); renderVerdict(r);
 });
 function renderMpzp(r) {
@@ -1157,6 +1157,156 @@ function drawSlide(g, r, ox, oy, s) {             // granice wektorowo: ostre pr
   path(st.ev); g.fillStyle = "rgba(230,57,70,.45)"; g.fill("evenodd"); g.lineWidth = 2; g.strokeStyle = "rgba(255,120,120,1)"; g.stroke();
   g.restore();
 }
+// ---------- nasłonecznienie (NMPT GUGiK: budynki i drzewa do 200 m, NMT raportu do ~2 km, dalej horyzont z modułu widoku) ----------
+// Bezpośrednie słońce przy bezchmurnym niebie w punkcie na wysokości oka SUN.eye; rok liczony co 5 minut.
+// Kryterium orientacyjne: rozporządzenie o warunkach technicznych (§ 13): 3 h słońca 21 marca i 21 września w godz. 7–17 (1,5 h w zabudowie śródmiejskiej).
+const SUN = { eye: 1.7 }, SUNS = {}, SUN_BIN = 2;   // horyzont w przedziałach co 0,5°
+const SUN_YEAR = 2025, SUN_STEP = 5;
+function sunPos(ms, lat, lon) {                  // położenie Słońca (algorytm uproszczony, dokładność ~0,1°): [wysokość, azymut od północy] w stopniach
+  const d = ms / 864e5 - 10957.5, g = (357.529 + 0.98560028 * d) * D2R, q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * D2R, e = (23.439 - 0.00000036 * d) * D2R;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const H = ((18.697374558 + 24.06570982441908 * d) * 15 + lon) * D2R - ra, la = lat * D2R;
+  let alt = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H)) / D2R;
+  const az = (Math.atan2(-Math.sin(H), Math.tan(dec) * Math.cos(la) - Math.sin(la) * Math.cos(H)) / D2R + 360) % 360;
+  if (alt > -1) alt += 1.02 / Math.tan((alt + 10.3 / (alt + 5.11)) * D2R) / 60;   // refrakcja (Bennett)
+  return [alt, az];
+}
+const sunOff = ms => {                           // przesunięcie czasu w Polsce (min): CEST od ostatniej niedzieli marca do ostatniej niedzieli października, 1:00 UTC
+  const y = new Date(ms).getUTCFullYear(), last = m => { const x = Date.UTC(y, m + 1, 0); return x - new Date(x).getUTCDay() * 864e5 + 36e5; };
+  return ms >= last(2) && ms < last(9) ? 120 : 60;
+};
+function sunParse(txt) {                         // ESRI ASCII z odpowiedzi multipart WCS
+  const i = txt.indexOf("ncols"); if (i < 0) throw new Error("nmpt");
+  const lines = txt.slice(i).split("\n"), h = {}; let k = 0;
+  for (; k < 8; k++) { const m = /^\s*([a-zA-Z_]+)\s+(-?[\d.eE+-]+)\s*$/.exec(lines[k]); if (!m) break; h[m[1].toLowerCase()] = +m[2]; }
+  const n = h.ncols * h.nrows, z = new Float32Array(n); let j = 0;
+  for (; k < lines.length && j < n; k++) { const L = lines[k]; if (L.startsWith("--")) break; for (const v of L.trim().split(/\s+/)) if (v && j < n) z[j++] = +v; }
+  if (j < n) throw new Error("nmpt short");
+  const nd = h.nodata_value; if (nd !== undefined) for (let q = 0; q < n; q++) if (z[q] === nd) z[q] = NaN;
+  return { w: h.ncols, h: h.nrows, x0: h.xllcorner, y1: h.yllcorner + h.nrows * h.cellsize, cs: h.cellsize, z };
+}
+async function loadSun(r) {
+  if (!API || !window.proj4 || SUNS[r.id]) return state.loc === r.id && renderSun(r);
+  const st = SUNS[r.id] = { busy: true }; renderSun(r); renderVerdict(r);
+  try {
+    const [lon, lat] = pinLonLat(r), P = def2180(), [X, Y] = proj4("EPSG:4326", P, [lon, lat]), [Xn, Yn] = proj4("EPSG:4326", P, [lon, lat + 0.01]);
+    const crs = utmCrs(r), [ux, uy] = proj4("EPSG:4326", crs, [lon, lat]), [uxn, uyn] = proj4("EPSG:4326", crs, [lon, lat + 0.01]);
+    Object.assign(st, { lat, lon, X: Math.round(X / 2) * 2, Y: Math.round(Y / 2) * 2, conv: Math.atan2(Xn - X, Yn - Y), uconv: Math.atan2(uxn - ux, uyn - uy) });
+    const res = await fetch(`api/nmpt?x=${st.X}&y=${st.Y}`); if (!res.ok) throw new Error("nmpt " + res.status);
+    st.g = sunParse(await res.text());
+    if (r.dem) st.dem = await loadGray(AK(r, "dem.png"), asset(r, "dem.png")).catch(() => null);
+    sunCompute(r, st); st.ok = true;
+  } catch (e) { st.failed = true; console.warn(e); }
+  st.busy = false;
+  if (state.loc === r.id) { renderSun(r); renderVerdict(r); }
+}
+function sunHorizon(r, st, eye) {                // wysokość horyzontu (°) w przedziałach co 0,5° azymutu (od północy geograficznej)
+  const N = 360 * SUN_BIN, hor = new Float32Array(N).fill(-90), src = new Uint8Array(N), G = st.g;
+  const zAt = (x, y) => { const fx = (x - G.x0) / G.cs - 0.5, fy = (G.y1 - y) / G.cs - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy);
+    if (x0 < 0 || y0 < 0 || x0 >= G.w - 1 || y0 >= G.h - 1) return NaN; const wx = fx - x0, wy = fy - y0, i = y0 * G.w + x0, z = G.z;
+    return (z[i] * (1 - wx) + z[i + 1] * wx) * (1 - wy) + (z[i + G.w] * (1 - wx) + z[i + G.w + 1] * wx) * wy; };
+  // grunt przy punkcie: najniższe pokrycie w promieniu 6 m (gdy pinezka trafi w dach albo koronę drzewa), nie wyżej niż NMT raportu + 1 m
+  let zg = Infinity; for (let dy = -6; dy <= 6; dy += 2) for (let dx = -6; dx <= 6; dx += 2) { const v = zAt(st.X + dx, st.Y + dy); if (v === v && dx * dx + dy * dy <= 36) zg = Math.min(zg, v); }
+  const dem = r.dem && Number.isFinite(r.dem.at) ? r.dem.at : NaN; if (dem === dem && (zg === Infinity || zg > dem + 1)) zg = dem;
+  // pinezka na budynku albo w koronie drzewa: promień pomija własny obiekt (ciągły obszar > 2,5 m nad gruntem od punktu, do 40 m),
+  // więc liczymy słońce przy jego ścianach na wybranej wysokości
+  const zp = zAt(st.X, st.Y); st.onObj = zp === zp && zp > zg + 2.5; st.zg = zg; const ze = zg + eye;
+  const n = r.px, k = r.dem ? (r.dem.max - r.dem.min) / 255 : 0, px = r.pin[0] * n, py = r.pin[1] * n, cell = (r.bounds[2] - r.bounds[0]) / n;
+  for (let i = 0; i < N; i++) {
+    const a = (i + 0.5) / SUN_BIN * D2R; let best = -90, s = 0;
+    const g = a + st.conv, sx = Math.sin(g), sy = Math.cos(g);
+    let own = st.onObj;
+    for (let d = own ? 1 : 4; d <= 198; d += d < 60 ? 1 : 2) { const v = zAt(st.X + d * sx, st.Y + d * sy); if (own) { if (v === v && v > zg + 2.5 && d < 40) continue; own = false; } if (v === v) { const b = Math.atan2(v - ze, d) / D2R; if (b > best) { best = b; s = 1; } } }
+    if (st.dem) { const u = a + st.uconv, ex = Math.sin(u) / cell, ey = Math.cos(u) / cell;
+      for (let d = 200; d < 3000; d += cell) { const gx = px + d * ex, gy = py - d * ey, x0 = gx | 0, y0 = gy | 0; if (x0 < 0 || y0 < 0 || x0 >= n - 1 || y0 >= n - 1) break;
+        const v = r.dem.min + st.dem[y0 * n + x0] * k - drop(d), b = Math.atan2(v - ze, d) / D2R; if (b > best) { best = b; s = 2; } } }
+    const V = VIEW[r.id]; if (V && V.ok && V.hor) { const j = Math.floor((i + 0.5) / N * V.hor.length) % V.hor.length; if (V.hor[j] > best) { best = V.hor[j]; s = 3; } }
+    hor[i] = best; src[i] = s;
+  }
+  return { hor, src };
+}
+function sunCompute(r, st) {
+  st.eye = SUN.eye; const { hor, src } = sunHorizon(r, st, SUN.eye); st.hor = hor; st.src = src;
+  const day = (m, dd) => Math.round((Date.UTC(SUN_YEAR, m, dd) - Date.UTC(SUN_YEAR, 0, 1)) / 864e5);
+  const D = 365, sun = new Float32Array(D), pot = new Float32Array(D), N = hor.length;
+  const keyDays = { dec: day(11, 21), eq1: day(2, 21), eq2: day(8, 21), jun: day(5, 21) }, paths = {}, work = {};
+  for (let i = 0; i < D; i++) {
+    const t0 = Date.UTC(SUN_YEAR, 0, 1 + i), off = sunOff(t0 + 12 * 36e5), want = Object.keys(keyDays).find(x => keyDays[x] === i);
+    if (want) { paths[want] = []; work[want] = 0; }
+    for (let m = 0; m < 1440; m += SUN_STEP) {
+      const [alt, az] = sunPos(t0 + (m + SUN_STEP / 2) * 6e4, st.lat, st.lon); if (alt <= 0) continue;
+      const lit = alt > hor[Math.floor(az * SUN_BIN) % N]; pot[i] += SUN_STEP; if (lit) sun[i] += SUN_STEP;
+      if (want) { const loc = (m + off) / 60; paths[want].push([az, alt, lit, loc]); if (lit && loc >= 7 && loc < 17) work[want] += SUN_STEP; }
+    }
+  }
+  const mon = Array.from({ length: 12 }, (_, m) => { let a = 0, b = 0, c = 0; for (let i = 0; i < D; i++) if (new Date(Date.UTC(SUN_YEAR, 0, 1 + i)).getUTCMonth() === m) { a += sun[i]; b += pot[i]; c++; } return { sun: a / c / 60, pot: b / c / 60 }; });
+  const tot = sun.reduce((a, b) => a + b, 0), totP = pot.reduce((a, b) => a + b, 0);
+  st.res = { paths, mon, share: tot / totP, eq: (work.eq1 + work.eq2) / 2 / 60,
+    dec: { sun: sun[keyDays.dec] / 60, pot: pot[keyDays.dec] / 60 }, jun: { sun: sun[keyDays.jun] / 60, pot: pot[keyDays.jun] / 60 },
+    eqd: { sun: (sun[keyDays.eq1] + sun[keyDays.eq2]) / 120, pot: (pot[keyDays.eq1] + pot[keyDays.eq2]) / 120 } };
+  // główna przeszkoda: najwyższy horyzont na drodze słońca zimą (azymuty 120–240°)
+  let bi = -1; for (let i = 120 * SUN_BIN; i < 240 * SUN_BIN; i++) if (bi < 0 || hor[i] > hor[bi]) bi = i;
+  st.res.block = { az: (bi + 0.5) / SUN_BIN, ang: hor[bi], src: src[bi] };
+}
+function sunVerdict(r) {
+  const st = SUNS[r.id];
+  if (!API) return null;
+  if (!st || st.busy) return { k: "sun", st: "wait", txt: t("sun.wait") };
+  if (!st.ok) return { k: "sun", st: "na", txt: t("sun.error"), retry: "sun" };
+  const q = st.res, h = fmt(q.eq, 1);
+  return q.eq >= 3 ? { k: "sun", st: "good", txt: t("vd.sunOk", { h, d: fmt(q.dec.sun, 1) }) }
+    : q.eq >= 1.5 ? { k: "sun", st: "warn", txt: t("vd.sunMid", { h }) }
+    : { k: "sun", st: "bad", txt: t("vd.sunLow", { h }) };
+}
+const sunMon = i => new Intl.DateTimeFormat(LANG, { month: "short", timeZone: "UTC" }).format(Date.UTC(2025, i, 15)).replace(".", "");
+const sunH = v => t("sun.h", { h: fmt(v, 1) });
+function sunChart(st) {                          // droga Słońca nad horyzontem (azymut 30–330°, wysokość 0–65°)
+  const W = 520, H = 210, m = { l: 30, r: 8, t: 8, b: 22 }, a0 = 30, a1 = 330, h1 = 65;
+  const X = a => m.l + (a - a0) / (a1 - a0) * (W - m.l - m.r), Y = v => m.t + (1 - Math.max(0, Math.min(h1, v)) / h1) * (H - m.t - m.b);
+  let g = "";
+  for (let v = 0; v <= 60; v += 15) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l - 5}" y="${Y(v) + 3.5}" text-anchor="end">${v}°</text>`;
+  [["NE", 45], ["E", 90], ["SE", 135], ["S", 180], ["SW", 225], ["W", 270], ["NW", 315]].forEach(([k, a]) => g += `<text x="${X(a)}" y="${H - 6}" text-anchor="middle">${esc(t("sun.c." + k))}</text>`);
+  // horyzont: wypełnienie od dołu
+  let d = `M${X(a0)},${Y(0)}`; for (let a = a0; a <= a1; a += 0.5) d += `L${X(a).toFixed(1)},${Y(st.hor[Math.floor(a * SUN_BIN) % st.hor.length]).toFixed(1)}`;
+  g += `<path d="${d}L${X(a1)},${Y(0)}Z" fill="var(--sun-hz)" stroke="var(--ink-3)" stroke-width="1"/>`;
+  const col = { jun: "var(--sun-jun)", eq1: "var(--sun-eq)", dec: "var(--sun-dec)" };
+  for (const k of ["jun", "eq1", "dec"]) {
+    const P = (st.res.paths[k] || []).filter(p => p[0] >= a0 && p[0] <= a1); let seg = "", prev = null;
+    for (const p of P) { const pt = `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`; seg += (prev === null || prev !== p[2] ? `" /><path class="${p[2] ? "lit" : "sh"}" d="M` : "L") + pt; prev = p[2]; }
+    g += `<g class="sun-p" style="--c:${col[k]}"><path d="M0,0${seg}" /></g>`;
+    P.forEach(p => { const lt = p[3]; if (Math.abs(lt - Math.round(lt)) < 0.04 && Math.round(lt) % 3 === 0) g += `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="2.5" fill="${col[k]}"/><text class="sun-t" x="${X(p[0])}" y="${Y(p[1]) - 6}" text-anchor="middle">${Math.round(lt)}</text>`; });
+  }
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("sun.aria"))}">${g}</svg></div>`;
+}
+function sunMonths(st) {
+  const M = st.res.mon, W = 520, H = 120, m = { l: 26, r: 6, t: 8, b: 20 }, top = Math.ceil(Math.max(...M.map(x => x.pot)) / 4) * 4;
+  const bw = (W - m.l - m.r) / 12, Y = v => m.t + (1 - v / top) * (H - m.t - m.b);
+  let g = ""; for (let v = 0; v <= top; v += 4) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l - 5}" y="${Y(v) + 3.5}" text-anchor="end">${v}</text>`;
+  M.forEach((x, i) => { const cx = m.l + i * bw;
+    g += `<g><title>${esc(t("sun.mTip", { m: sunMon(i), s: fmt(x.sun, 1), p: fmt(x.pot, 1) }))}</title><rect x="${cx + 3}" y="${Y(x.pot)}" width="${bw - 6}" height="${Y(0) - Y(x.pot)}" rx="2" fill="var(--sunk)"/>` +
+      `<rect x="${cx + 3}" y="${Y(x.sun)}" width="${bw - 6}" height="${Y(0) - Y(x.sun)}" rx="2" fill="var(--sun-eq)"/><text x="${cx + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(sunMon(i))}</text></g>`; });
+  return `<div class="clegend"><span><i class="tp-i" style="background:var(--sun-eq)"></i>${esc(t("sun.lMon"))}</span><span><i class="tp-i" style="background:var(--sunk)"></i>${esc(t("sun.lPot"))}</span></div><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("sun.mAria"))}">${g}</svg></div>`;
+}
+function renderSun(r) {
+  const el = $("sun"), b = $("sun-b"); if (!el || !b || state.loc !== r.id) return;
+  el.hidden = !API; if (!API) return;
+  const st = SUNS[r.id];
+  if (!st || st.busy) { b.innerHTML = skel(t("sun.loading")); return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("sun.error"))}${retryBtn("sun")}</p>`; return; }
+  const q = st.res, v = sunVerdict(r);
+  let h = `<div class="vw-eyes" role="group" aria-label="${esc(t("vw.eyeAria"))}">${VW_EYES.map((e, i) => `<button type="button" class="chip" data-seye="${e}" aria-pressed="${e === st.eye}">${esc(t("vw.eye." + i))}</button>`).join("")}</div>`;
+  h += `<p class="vw-head"><b>${esc(t("sun.head", { h: fmt(q.eq, 1) }))}</b> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></p>`;
+  h += `<dl class="tp-stats sun-stats">${[["dec", q.dec], ["eq", q.eqd], ["jun", q.jun]].map(([k, x]) => `<div><dt>${esc(t("sun.d." + k))}</dt><dd>${esc(sunH(x.sun))}</dd><small>${esc(t("sun.of", { p: fmt(x.pot, 1) }))}</small></div>`).join("")}` +
+    `<div><dt>${esc(t("sun.year"))}</dt><dd>${esc(fmt0(q.share * 100))}%</dd><small>${esc(t("sun.yearSub"))}</small></div></dl>`;
+  const leg = `<div class="clegend"><span><i class="tp-i" style="background:var(--sun-jun)"></i>${esc(t("sun.d.jun"))}</span><span><i class="tp-i" style="background:var(--sun-eq)"></i>${esc(t("sun.d.eq"))}</span><span><i class="tp-i" style="background:var(--sun-dec)"></i>${esc(t("sun.d.dec"))}</span><span><i class="tp-i" style="background:var(--sun-hz)"></i>${esc(t("sun.lHz"))}</span></div>`;
+  h += `<div class="sun-grid"><div>${leg}${sunChart(st)}</div><div>${sunMonths(st)}</div></div>`;
+  const B = q.block; if (B.ang > 2) h += `<p class="tp-note">${esc(t("sun.block", { dir: vwAzName(B.az * D2R), a: fmt(B.ang, 0), src: t("sun.src." + B.src) }))}</p>`;
+  if (st.onObj) h += `<p class="tp-note">${esc(t("sun.onObj"))}</p>`;
+  h += `<p class="tp-note">${esc(t("sun.note"))}</p><div class="mp-foot"><span>${esc(t("sun.srcLine"))}</span></div>`;
+  b.innerHTML = h;
+  b.querySelectorAll("[data-seye]").forEach(x => x.onclick = () => { SUN.eye = +x.dataset.seye; sunCompute(r, st); renderSun(r); renderVerdict(r); });
+}
 // ---------- okolica z OpenStreetMap (Overpass przez Workera /api/osm): linie energetyczne, obszary chronione, usługi ----------
 const OSM = {};
 // to samo zapytanie wysyła zapasowo Worker (worker/src/index.js, osmQuery): zmieniając je, zmień w obu miejscach
@@ -1426,7 +1576,7 @@ function verdictItems(r) {
       I.push(big && big.dist <= 200 ? { k: "permits", st: "warn", txt: t("vd.pmBig", { what: pmCat(big), d: big.dist }), go: "permits" }
         : { k: "permits", st: "good", txt: P.items.length ? t("vd.pmSome", { n: P.items.length }) : t("vd.pmNone"), go: "permits" });
     } else I.push({ k: "permits", st: "na", txt: t("pm.error"), retry: P.none ? "" : "permits" });
-    I.push(mediaVerdict(r), ...osmVerdicts(r));
+    I.push(mediaVerdict(r), ...osmVerdicts(r)); const sv = sunVerdict(r); if (sv) I.push(sv);
   }
   const te = cat("terrain"); I.push({ k: "terrain", st: lv(s.terrain), txt: te.why, go: "relief" });
   const L = LST[r.id];

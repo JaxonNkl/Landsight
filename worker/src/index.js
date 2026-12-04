@@ -10,6 +10,7 @@
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
 //   GET  /api/ortho?bbox=&px=    ortofotomapa GUGiK z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
 //   GET  /api/nmt?bbox=&px=      model terenu LiDAR (GUGiK NMT, EPSG:2180, GeoTIFF float32) z cache na brzegu
+//   GET  /api/nmpt?x=&y=         model pokrycia terenu (GUGiK NMPT, budynki i drzewa) 400 × 400 m co 2 m, ESRI ASCII, do nasłonecznienia
 //   GET  /api/osm?lat=&lon=      OpenStreetMap z Overpass: linie energetyczne, usługi i przystanki, obszary chronione; cache 30 dni
 //   GET  /api/tiles/z/x/y.png    nazwy ulic (CARTO, dane OSM); wymaga sekretu CARTO_KEY, inaczej 404 i warstwa się ukrywa
 
@@ -234,6 +235,31 @@ async function handleApi(req, url, ctx, env) {
     const r = await fetch(u, { headers: { "user-agent": UA } });
     if (!r.ok || !(r.headers.get("content-type") || "").includes("tiff")) return json({ error: "nmt_unavailable" }, 502);
     const res = new Response(r.body, { headers: { "content-type": "image/tiff", "cache-control": "public, max-age=2592000" } });
+    ctx.waitUntil(caches.default.put(key, res.clone()));
+    return res;
+  }
+
+  // numeryczny model pokrycia terenu (GUGiK NMPT: budynki i drzewa) do nasłonecznienia: okno 400 × 400 m co 2 m wokół punktu
+  // w EPSG:2180. Wartości wysokości daje tylko format tekstowy ESRI ASCII (TIFF z tej usługi to 8-bitowy obraz), bez CORS;
+  // przekazujemy go bez parsowania (bez kosztu CPU), Cloudflare kompresuje tekst w drodze do przeglądarki, cache 30 dni
+  if (p === "/api/nmpt" && req.method === "GET") {
+    const x = Math.round(Number(url.searchParams.get("x")) / 2) * 2, y = Math.round(Number(url.searchParams.get("y")) / 2) * 2;
+    if (!(x > 140000 && x < 900000 && y > 120000 && y < 800000)) return json({ error: "bad_request" }, 400);
+    const key = new Request(`${url.origin}/api/nmpt?x=${x}&y=${y}`);
+    const hit = await caches.default.match(key);
+    if (hit) return hit;
+    const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMPT/GRID1/WCS/DigitalSurfaceModel?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage" +
+      `&COVERAGEID=DSM_PL-EVRF2007-NH&FORMAT=image/x-aaigrid&SUBSET=x(${x - 200},${x + 200})&SUBSET=y(${y - 200},${y + 200})&SCALESIZE=x(200),y(200)`;
+    let r = null;
+    // GUGiK liczy wycinek 13–30 s; limit 45 s na całość
+    const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 45000);
+    try { r = await fetch(u, { headers: { "user-agent": UA }, signal: ac.signal }); } catch (e) { r = null; }
+    if (!r || !r.ok || !(r.headers.get("content-type") || "").includes("multipart")) { clearTimeout(tm); return json({ error: "nmpt_unavailable" }, 502); }
+    // całość do pamięci (~0,8 MB): do cache trafia tylko pełna odpowiedź zakończona znacznikiem końca części multipart
+    let body = null; try { body = await r.arrayBuffer(); } catch (e) { body = null; }
+    clearTimeout(tm);
+    if (!body || !new TextDecoder().decode(new Uint8Array(body, Math.max(0, body.byteLength - 64))).includes("--wcs--")) return json({ error: "nmpt_unavailable", reason: "truncated" }, 502);
+    const res = new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=2592000" } });
     ctx.waitUntil(caches.default.put(key, res.clone()));
     return res;
   }

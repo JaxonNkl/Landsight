@@ -11,6 +11,10 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
     // zewnętrzne kafelki etykiet podmieniamy na pusty PNG, żeby test nie zależał od sieci
     // obrazy z zewnętrznych serwisów (kafelki ulic, zdjęcie lotnicze) podmieniamy na pusty PNG, żeby test nie zależał od sieci
     // OpenStreetMap: przykładowa odpowiedź Workera wokół zapytanego punktu (linia 110 kV ~100 m na wschód, sklep, przystanek, Natura 2000)
+    // nasłonecznienie: płaski teren 100 m z budynkiem 15 m na południe od punktu (20–40 m), w formacie odpowiedzi WCS GUGiK
+    await p.route(/\/api\/nmpt\?/, r => { const u = new URL(r.request().url()), x = +u.searchParams.get("x"), y = +u.searchParams.get("y"), rows = [];
+      for (let i = 0; i < 200; i++) { const row = []; for (let j = 0; j < 200; j++) row.push(i >= 110 && i < 120 && j >= 92 && j < 108 ? 115 : 100); rows.push(" " + row.join(" ")); }
+      r.fulfill({ status: 200, contentType: "text/plain", body: `--wcs\nContent-Type: image/x-aaigrid\n\nncols        200\nnrows        200\nxllcorner    ${x - 200}\nyllcorner    ${y - 200}\ncellsize     2\n${rows.join("\n")}\n--wcs--\n` }); });
     await p.route(/\/osm\/meta\.json$/, r => r.fulfill({ status: 200, contentType: "application/json", body: "{}" }));   // bez indeksu OSM: ścieżka Overpass (fikstura niżej)
     await p.route(/overpass-api\.de|\/api\/osm\?/, r => { const u = new URL(r.request().url()), m = /around:700,([\d.]+),([\d.]+)/.exec(decodeURIComponent((r.request().postData() || "").replace(/\+/g, " ")));
       const la = m ? +m[1] : +u.searchParams.get("lat"), lo = m ? +m[2] : +u.searchParams.get("lon"), dx = 100 / (111320 * Math.cos(la * Math.PI / 180));
