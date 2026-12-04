@@ -19,7 +19,9 @@ const CHECKS = [
   ["Worker: ortofotomapa", "zdjęcie lotnicze", `api/ortho?bbox=${[P.mx - 500, P.my - 500, P.mx + 500, P.my + 500].join(",")}&px=1024`, { type: "image/", min: 20000 }],
   ["Worker: NMT LiDAR", "teren, widok", `api/nmt?bbox=${bb92(300)}&px=200`, { type: "image/tiff", min: 20000 }],
   ["Worker: plan miejscowy", "panel planu (KIMPZP)", `api/mpzp?lat=${P.lat}&lon=${P.lon}`, { json: "j => j.status !== 'unavailable'" }],
-  ["Worker: uzbrojenie KIUT", "media przy działce", `api/kiut?layer=przewod_wodociagowy&bbox=${bb92(100, 3)}&px=800`, { type: "image/", min: 1000 }],
+  // KIUT w Poznaniu: dane w bazie centralnej GUGiK (integracja01), bez serwera powiatu. Serwery części powiatów (np. Krakowa)
+  // odrzucają ruch spoza Polski, a test działa z USA (GitHub, serwerownia Cloudflare w USA), więc dałyby fałszywy alarm.
+  ["Worker: uzbrojenie KIUT", "media przy działce", "api/kiut?layer=przewod_wodociagowy&bbox=359131,506471,359331,506671&px=800", { type: "image/", min: 1000 }],
   ["Worker: GLO-30 (proxy)", "widok na góry", "api/proxy?u=" + encodeURIComponent("https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N50_00_E019_00_DEM/Copernicus_DSM_COG_10_N50_00_E019_00_DEM.tif"), { range: "bytes=0-16383", min: 16000 }],
   ["Worker: WorldCover (proxy)", "pokrycie terenu", "api/proxy?u=" + encodeURIComponent("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N48E018_Map.tif"), { range: "bytes=0-16383", min: 16000 }],
   ["Worker: kafelki z nazwami ulic", "podkład z nazwami", "api/tiles/15/18198/11155.png", { type: "image/png", min: 100, optional: true }],

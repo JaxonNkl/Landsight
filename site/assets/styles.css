@@ -543,3 +543,5 @@ table.t td.r{text-align:right}
 .md-list li.none span,.md-list li.na span{color:var(--ink-3)}
 .md-src{margin:10px 0 0;font-size:13px;color:var(--ink-3)}
 @media (max-width:560px){.md-list li{grid-template-columns:12px 1fr;}.md-list li span{grid-column:2}}
+.retry{margin-left:8px;font:inherit;font-size:13px;font-weight:600;color:var(--accent);background:var(--accent-2);border:0;border-radius:999px;padding:3px 10px;cursor:pointer;vertical-align:baseline}
+.retry:hover{filter:brightness(.96)}.retry:disabled{opacity:.5;cursor:progress}

@@ -589,6 +589,13 @@ function mpClass(sym) {
   const s = String(sym || "").toUpperCase().replace(/^[\d\s.]+/, "").replace(/[\s.]*\d.*$/, "").split(/[\/,\s-]/)[0];
   if (!s) return null; const m = MP_CODES.find(c => s.startsWith(c[0])); return m ? { code: m[2] || m[0], kind: m[1] } : null;
 }
+// „Spróbuj ponownie” po błędzie źródła: usuwa zapamiętany stan i woła loader jeszcze raz
+const retryBtn = k => ` <button type="button" class="retry" data-retry="${k}">${esc(t("retry"))}</button>`;
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-retry]"); if (!b) return; e.preventDefault();
+  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia] }[b.dataset.retry];
+  if (!r || !d) return; b.disabled = true; delete d[0][r.id]; d[1](r); renderVerdict(r);
+});
 function renderMpzp(r) {
   const el = $("mpzp"); if (!el) return;
   if (!API) { el.hidden = true; return; }
@@ -607,7 +614,7 @@ function renderMpzp(r) {
     if (links.length) h += `<div class="mp-links">${links.join("")}</div>`;
     if (!z) h += `<p class="mp-info">${esc(t("mp.noZone"))}</p>`;
   }
-  if (!z && !d.plan) h += `<p class="mp-info">${esc(t({ none: "mp.none", no_service: "mp.noService" }[d.status] || "mp.unavailable"))}</p>`;
+  if (!z && !d.plan) h += `<p class="mp-info">${esc(t({ none: "mp.none", no_service: "mp.noService" }[d.status] || "mp.unavailable"))}${d.status === "none" || d.status === "no_service" ? "" : retryBtn("mpzp")}</p>`;
   h += `<div class="mp-foot"><a href="#" id="mp-map">${esc(t("mp.showMap"))}</a><span>${esc(t("mp.disclaimer"))}</span></div>`;
   b.innerHTML = h; renderVerdict(r);
   $("mp-map").onclick = e => { e.preventDefault(); setLayer("mpzp"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
@@ -683,7 +690,7 @@ function renderPermits(r) {
   if (!API) { el.hidden = true; return; }
   el.hidden = false; const P = PERMITS[r.id], b = $("permits-b"); renderVerdict(r);
   if (!P) { b.innerHTML = `<p class="muted">${esc(t("pm.idle"))}</p>`; return; }
-  if (P.none || (P.error && !P.items.length)) { b.innerHTML = `<p class="mp-info">${esc(t(P.none ? "pm.noIndex" : "pm.error"))}</p>`; return; }
+  if (P.none || (P.error && !P.items.length)) { b.innerHTML = `<p class="mp-info">${esc(t(P.none ? "pm.noIndex" : "pm.error"))}${retryBtn("permits")}</p>`; return; }
   const items = P.items || [];
   const cnt = {}; items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
   let h = `<p class="pm-sum">${esc(P.busy ? t("pm.searching", { a: P.scanned, b: Math.min(P.total, PM_BUDGET) }) : t(items.length ? "pm.sum" : "pm.none", { n: items.length }))}</p>`;
@@ -828,7 +835,7 @@ function renderTemp(r) {
   const b = $("tp-b"); if (!b) return; $("temp-row").hidden = false;
   const st = LST[r.id];
   if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(st && st.checked ? t("tp.checking", { a: st.checked }) : t("tp.loading"))}</p>`; return; }
-  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t(st.none ? "tp.none" : "tp.error"))}</p>`; return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t(st.none ? "tp.none" : "tp.error"))}${st.none ? "" : retryBtn("lst")}</p>`; return; }
   const d = st.pt - st.aoi, cls = Math.abs(d) < 0.5 ? "same" : d > 0 ? "warm" : "cool";
   const pos = v => Math.max(0, Math.min(100, (v - st.lo) / (st.hi - st.lo) * 100)).toFixed(1);
   let h = `<div class="tp-top"><div class="tp-big"><b class="num">${esc(degC(st.pt))}</b><span>${esc(t("tp.at", { n: st.scenes.length }))}</span></div>` +
@@ -854,7 +861,7 @@ function renderClimate(r) {
   const b = $("cl-b"); if (!b) return; $("temp-row").hidden = false;
   const C = CLIM[r.id];
   if (!C || C.busy) { b.innerHTML = `<p class="muted">${esc(t("cl.loading"))}</p>`; return; }
-  if (C.failed) { b.innerHTML = `<p class="mp-info">${esc(t("cl.error"))}</p>`; return; }
+  if (C.failed) { b.innerHTML = `<p class="mp-info">${esc(t("cl.error"))}${retryBtn("clim")}</p>`; return; }
   $("cl-sub").textContent = `ERA5-Land · ${C.y0}–${C.y1}`;
   const mn = k => new Date(2020, k, 15).toLocaleDateString(loc(), { month: "short" }).replace(".", ""), mw = C.months.reduce((a, m, k) => m[0] > C.months[a][0] ? k : a, 0), mc = C.months.reduce((a, m, k) => m[0] < C.months[a][0] ? k : a, 0);
   const h5 = C.years.slice(0, 5), t5 = C.years.slice(-5), dT = t5.reduce((s, y) => s + y.t, 0) / t5.length - h5.reduce((s, y) => s + y.t, 0) / h5.length;
@@ -995,7 +1002,7 @@ function renderView(r) {
   el.hidden = false; const b = $("view-b"), st = VIEW[r.id];
   if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(st && st.tiles ? t("vw.loadingN", { a: st.loaded, b: st.tiles }) : t("vw.loading"))}</p>`; return; }
   if (st.none) { b.innerHTML = `<p class="mp-info">${esc(t("vw.noneRange"))}</p>`; return; }
-  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("vw.error"))}</p>`; return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("vw.error"))}${retryBtn("view")}</p>`; return; }
   const eyes = `<div class="vw-eyes" role="group" aria-label="${esc(t("vw.eyeAria"))}">${VW_EYES.map((e, i) => `<button type="button" class="chip" data-eye="${e}" aria-pressed="${e === st.eye}">${esc(t("vw.eye." + i))}</button>`).join("")}</div>`;
   let h = eyes;
   if (!st.sectors.length) {
@@ -1194,7 +1201,7 @@ function renderMedia(r) {
   if (!API) { el.hidden = true; return; }
   el.hidden = false; const st = MEDIA[r.id], b = $("media-b");
   if (!st || st.busy) { b.innerHTML = `<p class="muted">${esc(t("md.wait"))}</p>`; return; }
-  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("md.allNa", { h: st.host || "KIUT" }))}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`; return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("md.allNa", { h: st.host || "KIUT" }))}${retryBtn("media")}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`; return; }
   if (st.empty) { b.innerHTML = `<p class="mp-info">${esc(t("md.empty"))}</p><p class="md-src">${st.host ? `<span class="mono">${esc(t("md.src", { h: st.host }))}</span>` : ""}</p><p class="vd-foot">${esc(t("md.foot"))}</p>`; return; }
   b.innerHTML = `<ul class="md-list">` + MD_KEYS.map(k => { const q = st.nets[k], cl = !q.ok ? "na" : q.d === null ? "none" : q.d <= MD_NEAR ? "near" : "far";
     return `<li class="${cl}"><i style="background:${MD_COL[k]}"></i><b>${esc(t("md.n." + k))}</b><span>${esc(!q.ok ? t("md.na") : q.d === null ? t("md.none") : mdDist(st, q.d))}</span></li>`; }).join("") +
@@ -1204,7 +1211,7 @@ function renderMedia(r) {
 function mediaVerdict(r) {
   const st = MEDIA[r.id];
   if (!st || st.busy) return { k: "media", st: "wait", txt: t("md.wait") };
-  if (!st.ok) return { k: "media", st: "na", txt: t("vd.mdNa") };
+  if (!st.ok) return { k: "media", st: "na", txt: t("vd.mdNa"), retry: "media" };
   if (st.empty) return { k: "media", st: "na", txt: t("vd.mdEmpty") };
   const ok = MD_KEYS.filter(k => st.nets[k].ok), near = ok.filter(k => st.nets[k].d !== null && st.nets[k].d <= MD_NEAR), miss = ok.filter(k => !near.includes(k) && k !== "cie" && k !== "tel");
   const nm = a => a.map(k => t("md.n." + k).toLowerCase()).join(", ");
@@ -1215,7 +1222,7 @@ function verdictItems(r) {
   const s = r.scores, m = r.metrics, I = [], cat = k => catsFor(r).find(c => c.k === k), lv = v => v >= 75 ? "good" : v >= 45 ? "warn" : "bad";
   const fl = cat("flood"); I.push({ k: "flood", st: lv(s.flood), txt: fl.why, go: fl.layer });
   const sl = SLIDE[r.id];
-  I.push(!sl || sl.busy ? { k: "slide", st: "wait", txt: t("vd.slideWait") } : !sl.ok ? { k: "slide", st: "na", txt: t("vd.slideNa") }
+  I.push(!sl || sl.busy ? { k: "slide", st: "wait", txt: t("vd.slideWait") } : !sl.ok ? { k: "slide", st: "na", txt: t("vd.slideNa"), retry: "slide" }
     : sl.evPt ? { k: "slide", st: "bad", txt: t("vd.slideAt"), go: "slide" }
     : sl.hzPt ? { k: "slide", st: "bad", txt: t("vd.slideHz"), go: "slide" }
     : sl.evD <= 250 || sl.hzD <= 100 ? { k: "slide", st: "warn", txt: t("vd.slideNear", { d: fmt0(Math.min(sl.evD, sl.hzD)), n: sl.near }), go: "slide" }
@@ -1226,14 +1233,14 @@ function verdictItems(r) {
     I.push(!mp ? { k: "mpzp", st: "wait", txt: t("mp.loading") }
       : c ? { k: "mpzp", st: c.kind === "house" ? "good" : c.kind === "nobuild" ? "bad" : "warn", txt: `${z.symbol}: ${t("mp.v." + c.kind)}`, go: "mpzp" }
       : mp.plan ? { k: "mpzp", st: "warn", txt: t("vd.mpPlan"), go: "mpzp" }
-      : mp.status === "none" ? { k: "mpzp", st: "warn", txt: t("vd.mpNone") } : { k: "mpzp", st: "na", txt: t("vd.mpNa") });
+      : mp.status === "none" ? { k: "mpzp", st: "warn", txt: t("vd.mpNone") } : { k: "mpzp", st: "na", txt: t("vd.mpNa"), retry: mp.status === "no_service" ? "" : "mpzp" });
     const P = PERMITS[r.id];
     if (!P || P.busy) I.push({ k: "permits", st: "wait", txt: t("pm.wait") });
     else if (P.items && !P.error && !P.none) {
       const big = P.items.filter(it => it.kind !== "D" && (it.cat === "XIII" || ["XVI", "XVII", "XVIII"].includes(it.cat))).sort((a, b) => a.dist - b.dist)[0];
       I.push(big && big.dist <= 200 ? { k: "permits", st: "warn", txt: t("vd.pmBig", { what: pmCat(big), d: big.dist }), go: "permits" }
         : { k: "permits", st: "good", txt: P.items.length ? t("vd.pmSome", { n: P.items.length }) : t("vd.pmNone"), go: "permits" });
-    } else I.push({ k: "permits", st: "na", txt: t("pm.error") });
+    } else I.push({ k: "permits", st: "na", txt: t("pm.error"), retry: P.none ? "" : "permits" });
     I.push(mediaVerdict(r));
   }
   const te = cat("terrain"); I.push({ k: "terrain", st: lv(s.terrain), txt: te.why, go: "relief" });
@@ -1251,7 +1258,7 @@ function renderVerdict(r) {
   const head = nb ? ["bad", t("vd.headBad", { n: nb })] : nw ? ["warn", t("vd.headWarn", { n: nw })] : ["good", t("vd.headOk")];
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" };
   $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
-    I.map(i => `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}${i.go ? ` <a href="#" data-goto="${i.go}">${esc(t("cat.layer"))}</a>` : ""}</small></div></li>`).join("") +
+    I.map(i => `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}${i.go ? ` <a href="#" data-goto="${i.go}">${esc(t("cat.layer"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</small></div></li>`).join("") +
     `</ul><p class="vd-foot">${esc(t("vd.foot"))}</p>`;
   $("verdict-b").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); const g = a.dataset.goto;
     if (g === "mpzp" || g === "permits") { const sec = $(g); if (g === "mpzp" && sec) return sec.scrollIntoView({ behavior: "smooth", block: "start" }); }
