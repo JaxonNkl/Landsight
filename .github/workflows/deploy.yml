@@ -32,6 +32,7 @@ jobs:
         uses: actions/cache/restore@v4
         with: { path: "${{ runner.temp }}/osm", key: "osm-index-v1-${{ steps.week.outputs.w }}" }
       - if: steps.check.outputs.ok == 'true' && steps.osmcache.outputs.cache-hit != 'true'
+        id: osmbuild
         timeout-minutes: 50
         continue-on-error: true
         run: |
@@ -42,7 +43,8 @@ jobs:
             && python3 -u scripts/osm_index.py "$RUNNER_TEMP/osm" "$RUNNER_TEMP/pbf/poland-latest.osm.pbf" \
             || { echo "::warning::Indeks OSM niedostępny, wdrażam bez niego (przeglądarka użyje Overpass)."; rm -rf "$RUNNER_TEMP/osm"; }
           rm -rf "$RUNNER_TEMP/pbf"
-      - if: steps.check.outputs.ok == 'true' && steps.osmcache.outputs.cache-hit != 'true' && hashFiles(format('{0}/osm/meta.json', runner.temp)) != ''
+          if [ -f "$RUNNER_TEMP/osm/meta.json" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.osmbuild.outputs.ok == 'true'
         uses: actions/cache/save@v4
         with: { path: "${{ runner.temp }}/osm", key: "osm-index-v1-${{ steps.week.outputs.w }}" }
       - if: steps.check.outputs.ok == 'true'
