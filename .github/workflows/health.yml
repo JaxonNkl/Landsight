@@ -1,0 +1,41 @@
+name: Test źródeł danych
+# Codziennie odpytuje z przeglądarki na landsight.pl wszystkie usługi, z których korzysta raport (scripts/health.js).
+# Awaria → zgłoszenie z etykietą "zrodla-danych" (albo komentarz do otwartego); powrót do normy → komentarz i zamknięcie.
+on:
+  schedule:
+    - cron: "23 6 * * *"   # po codziennym wdrożeniu (4:41 UTC)
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: health
+  cancel-in-progress: true
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: "22" }
+      - run: npm i --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps chromium
+      - id: run
+        run: |
+          set +e
+          node scripts/health.js https://landsight.pl/ health.md
+          echo "fail=$?" >> "$GITHUB_OUTPUT"
+          cat health.md >> "$GITHUB_STEP_SUMMARY"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          FAIL: ${{ steps.run.outputs.fail }}
+        run: |
+          gh label create zrodla-danych --color D93F0B --description "Awaria zewnętrznego źródła danych" 2>/dev/null || true
+          open=$(gh issue list --label zrodla-danych --state open --json number -q '.[0].number')
+          if [ "$FAIL" != "0" ]; then
+            if [ -n "$open" ]; then gh issue comment "$open" --body-file health.md
+            else gh issue create --title "Źródła danych: coś nie działa ($(date -u +%F))" --label zrodla-danych --body-file health.md; fi
+            exit 1
+          elif [ -n "$open" ]; then
+            { echo "Wszystkie źródła znowu działają."; echo; cat health.md; } > ok.md
+            gh issue comment "$open" --body-file ok.md && gh issue close "$open"
+          fi

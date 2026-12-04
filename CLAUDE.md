@@ -37,6 +37,7 @@ Architektura beta (0 zł): raporty liczy **przeglądarka użytkownika** (`site/a
 - Sprawdzenie tłumaczeń: `python3 scripts/check_i18n.py`
 - Build Pages: `./scripts/build_pages.sh` → `_site/`; podgląd: `cd _site && python3 -m http.server 8000`
 - Test dymny (Playwright): `node scripts/smoke.js http://localhost:8000/` (podmienia kafelki CARTO, obejmuje widok mobilny)
+- Test źródeł danych: `node scripts/health.js https://landsight.pl/ [raport.md]` (23 usługi, zapytania z wnętrza strony, więc też CORS); workflow `health.yml` codziennie 6:23 UTC zakłada/zamyka zgłoszenie z etykietą `zrodla-danych`. Nowe źródło danych = nowy wpis w `CHECKS`.
 - Wdrożenie: push na `main` uruchamia `pages.yml` (GitHub Pages) i `deploy.yml` (Cloudflare Worker; sekrety CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID).
 - Backend lokalnie: `cd backend && pip install -r requirements.txt && uvicorn api:app --port 7860`
 - Worker lokalnie: `LANDSIGHT_API=1 ./scripts/build_pages.sh && cd worker && npm ci && npx wrangler dev`
