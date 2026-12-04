@@ -43,6 +43,7 @@ const CHECKS = [
   ["Planetary Computer STAC", "temperatura (Landsat)", "https://planetarycomputer.microsoft.com/api/stac/v1/search",
     { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ collections: ["landsat-c2-l2"], intersects: { type: "Point", coordinates: [P.lon, P.lat] }, datetime: `${year - 1}-06-01/${year - 1}-08-31`, limit: 1 }), json: "j => j.features && j.features.length === 1" }],
   ["Planetary Computer token SAS", "temperatura (Landsat)", "https://planetarycomputer.microsoft.com/api/sas/v1/token/landsat-c2-l2", { json: "j => !!j.token" }],
+  ["Open-Meteo jakość powietrza", "powietrze (CAMS)", `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${P.lat}&longitude=${P.lon}&hourly=pm2_5&start_date=${year - 1}-07-01&end_date=${year - 1}-07-01&domains=cams_europe`, { json: "j => j.hourly && j.hourly.pm2_5.filter(v => v != null).length >= 20" }],
   ["Open-Meteo archiwum", "klimat", `https://archive-api.open-meteo.com/v1/archive?latitude=${P.lat}&longitude=${P.lon}&start_date=${year - 1}-07-01&end_date=${year - 1}-07-02&daily=temperature_2m_max&models=era5_land`, { json: "j => j.daily && j.daily.temperature_2m_max.length === 2" }],
 ];
 

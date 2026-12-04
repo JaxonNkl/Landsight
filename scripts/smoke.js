@@ -17,6 +17,10 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
       for (let d = Date.UTC(y0, 0, 1); d <= Date.UTC(y1, 11, 31); d += 864e5) { const doy = (d - Date.UTC(new Date(d).getUTCFullYear(), 0, 1)) / 864e5, a = 8.5 - 11 * Math.cos(2 * Math.PI * (doy - 15) / 365);
         time.push(new Date(d).toISOString().slice(0, 10)); mean.push(+a.toFixed(1)); mx.push(+(a + 5).toFixed(1)); mn.push(+(a - 5).toFixed(1)); }
       r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ elevation: 100, daily: { time, temperature_2m_mean: mean, temperature_2m_max: mx, temperature_2m_min: mn } }) }); });
+    // jakość powietrza (CAMS przez Open-Meteo): godzinowe stężenia z cyklem rocznym
+    await p.route(/air-quality-api\.open-meteo\.com/, r => { const u = new URL(r.request().url()), y = +u.searchParams.get("start_date").slice(0, 4), time = [], a = [], b = [], c = [];
+      for (let d = Date.UTC(y, 0, 1); d < Date.UTC(y + 1, 0, 1); d += 36e5) { const w = 1 + Math.cos(2 * Math.PI * (d - Date.UTC(y, 0, 15)) / 3.156e10); time.push(new Date(d).toISOString().slice(0, 16)); a.push(+(8 + 12 * w).toFixed(1)); b.push(+(12 + 16 * w).toFixed(1)); c.push(14); }
+      r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ hourly: { time, pm2_5: a, pm10: b, nitrogen_dioxide: c } }) }); });
     // nasłonecznienie: płaski teren 100 m z budynkiem 15 m na południe od punktu (20–40 m), w formacie odpowiedzi WCS GUGiK
     await p.route(/\/api\/nmpt\?/, r => { const u = new URL(r.request().url()), x = +u.searchParams.get("x"), y = +u.searchParams.get("y"), rows = [];
       for (let i = 0; i < 200; i++) { const row = []; for (let j = 0; j < 200; j++) row.push(i >= 110 && i < 120 && j >= 92 && j < 108 ? 115 : 100); rows.push(" " + row.join(" ")); }

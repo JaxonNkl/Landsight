@@ -310,7 +310,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -641,7 +641,7 @@ const skel = txt => `<div class="skel" role="status"><p class="muted">${esc(txt)
 const retryBtn = k => ` <button type="button" class="retry" data-retry="${k}">${esc(t("retry"))}</button>`;
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-retry]"); if (!b) return; e.preventDefault();
-  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm], sun: [SUNS, loadSun] }[b.dataset.retry];
+  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm], sun: [SUNS, loadSun], air: [AIR, loadAir] }[b.dataset.retry];
   if (!r || !d) return; b.disabled = true; delete d[0][r.id]; d[1](r); renderVerdict(r);
 });
 function renderMpzp(r) {
@@ -1391,6 +1391,52 @@ function drawShade(g, k, r, ox, oy, s) {
   for (let j = 0; j < 8; j++) { const b = j * Math.PI / 4; g.beginPath(); g.moveTo(qx + Math.cos(b) * 12, qy + Math.sin(b) * 12); g.lineTo(qx + Math.cos(b) * 16, qy + Math.sin(b) * 16); g.stroke(); }
   g.beginPath(); g.arc(qx, qy, 8.5, 0, Math.PI * 2); g.fill(); g.restore();
 }
+// ---------- jakość powietrza: model CAMS Europe (Copernicus, ~10 km) przez Open-Meteo, ostatni pełny rok; skrót w localStorage ----------
+// Normy roczne: WHO 2021 (PM2,5 5, PM10 15, NO2 10 µg/m³), UE od 2030 r. (10/20/20), obecne w Polsce (20/40/40); PM10 dobowe > 50 µg/m³ dopuszczalne 35 dni w roku.
+const AIR = {}, AIR_N = { pm25: [5, 10, 20], pm10: [15, 20, 40], no2: [10, 20, 40] };
+async function loadAir(r) {
+  if (AIR[r.id]) return renderAir(r);
+  const y = new Date().getUTCFullYear() - 1, key = `landsight.air.${y}.${r.lat.toFixed(2)},${r.lon.toFixed(2)}`;
+  try { const c = JSON.parse(ls.get(key) || "null"); if (c && c.v === 1) { AIR[r.id] = c; return renderAir(r); } } catch (e) {}
+  AIR[r.id] = { busy: true }; renderAir(r);
+  try {
+    const j = await (await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${r.lat.toFixed(4)}&longitude=${r.lon.toFixed(4)}&hourly=pm2_5,pm10,nitrogen_dioxide&start_date=${y}-01-01&end_date=${y}-12-31&domains=cams_europe&timezone=Europe%2FWarsaw`)).json();
+    const H = j.hourly, f = { pm25: "pm2_5", pm10: "pm10", no2: "nitrogen_dioxide" }, A = { v: 1, y, mon: Array.from({ length: 12 }, () => [0, 0]) }, day = {};
+    for (const k in f) { let s = 0, c = 0; H[f[k]].forEach(v => { if (v != null) { s += v; c++; } }); if (c < 6000) throw new Error("air " + k); A[k] = +(s / c).toFixed(1); }
+    H.time.forEach((d, i) => { const a = H.pm2_5[i], b = H.pm10[i]; if (a != null) { const m = A.mon[+d.slice(5, 7) - 1]; m[0] += a; m[1]++; } if (b != null) { const q = day[d.slice(0, 10)] || (day[d.slice(0, 10)] = [0, 0]); q[0] += b; q[1]++; } });
+    A.mon = A.mon.map(m => +(m[0] / Math.max(1, m[1])).toFixed(1));
+    A.smog = Object.values(day).filter(q => q[1] >= 18 && q[0] / q[1] > 50).length;
+    AIR[r.id] = A; ls.set(key, JSON.stringify(A));
+  } catch (e) { console.warn(e); AIR[r.id] = { failed: true }; }
+  if (state.loc === r.id) { renderAir(r); renderVerdict(r); }
+}
+function airVerdict(r) {
+  const A = AIR[r.id];
+  if (!A || A.busy) return { k: "air", st: "wait", txt: t("air.loading") };
+  if (A.failed) return { k: "air", st: "na", txt: t("air.error"), retry: "air" };
+  const over = i => ["pm25", "pm10", "no2"].filter(k => A[k] > AIR_N[k][i]), bad = over(2), warn = over(1), v = { p: fmt(A.pm25, 0), d: A.smog };
+  return bad.length || A.smog > 35 ? { k: "air", st: "bad", txt: t("vd.airBad", v) } : warn.length ? { k: "air", st: "warn", txt: t("vd.airWarn", v) } : { k: "air", st: "good", txt: t("vd.airOk", v) };
+}
+function renderAir(r) {
+  const el = $("air"), b = $("air-b"); if (!el || !b || state.loc !== r.id) return; el.hidden = false;
+  const A = AIR[r.id];
+  if (!A || A.busy) { b.innerHTML = skel(t("air.loading")); return; }
+  if (A.failed) { b.innerHTML = `<p class="mp-info">${esc(t("air.error"))}${retryBtn("air")}</p>`; return; }
+  const v = airVerdict(r), lab = { pm25: LANG === "pl" ? "PM2,5" : "PM2.5", pm10: "PM10", no2: "NO₂" };
+  let h = `<p class="vw-head"><b>${esc(t("air.head", { y: A.y }))}</b> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></p><dl class="tp-stats air-stats">`;
+  for (const k of ["pm25", "pm10", "no2"]) { const [w, e] = AIR_N[k], x = A[k], st = x > AIR_N[k][2] ? "bad" : x > e ? "warn" : "good", mx = Math.max(x, AIR_N[k][2]) * 1.1;
+    h += `<div><dt>${lab[k]} <small>µg/m³</small></dt><dd class="air-${st}">${esc(fmt(x, 1))}</dd><span class="air-bar" aria-hidden="true"><i style="width:${(x / mx * 100).toFixed(1)}%"></i><b style="left:${(w / mx * 100).toFixed(1)}%"></b><b style="left:${(e / mx * 100).toFixed(1)}%"></b></span><small>${esc(t("air.norm", { w, e }))}</small></div>`; }
+  h += `<div><dt>${esc(t("air.smog"))}</dt><dd class="air-${A.smog > 35 ? "bad" : A.smog > 10 ? "warn" : "good"}">${A.smog}</dd><small>${esc(t("air.smogSub"))}</small></div></dl>`;
+  const W = 960, H = 170, m = { l: 30, r: 8, t: 10, b: 22 }, top = Math.max(15, Math.ceil(Math.max(...A.mon) / 10) * 10), bw = (W - m.l - m.r) / 12, Y = q => m.t + (1 - q / top) * (H - m.t - m.b);
+  let g = ""; for (let q = 0; q <= top; q += top > 40 ? 20 : 10) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(q)}" y2="${Y(q)}" stroke="var(--line)"/><text x="${m.l - 5}" y="${Y(q) + 3.5}" text-anchor="end">${q}</text>`;
+  A.mon.forEach((q, i) => { const cx = m.l + i * bw; g += `<g><title>${esc(sunMon(i))}: ${esc(fmt(q, 1))} µg/m³</title><rect x="${cx + 3}" y="${Y(q)}" width="${bw - 6}" height="${Y(0) - Y(q)}" rx="2" fill="${q > 25 ? "var(--bad)" : q > 10 ? "var(--warn)" : "var(--good)"}"/><text x="${cx + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(sunMon(i))}</text></g>`; });
+  g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(5)}" y2="${Y(5)}" stroke="var(--ink-2)" stroke-dasharray="4 3"/>`;
+  h += `<p class="air-cap">${esc(t("air.mon"))}</p><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("air.aria"))}">${g}</svg></div>`;
+  const wi = (A.mon[0] + A.mon[1] + A.mon[11]) / 3, su = (A.mon[5] + A.mon[6] + A.mon[7]) / 3;
+  if (su > 0 && wi / su >= 1.8) h += `<p class="tp-note">${esc(t("air.winter", { x: fmt(wi / su, 1) }))}</p>`;
+  h += `<p class="tp-note">${esc(t("air.note"))}</p><div class="mp-foot"><span>${esc(t("air.src", { y: A.y }))}</span></div>`;
+  b.innerHTML = h;
+}
 // ---------- okolica z OpenStreetMap (Overpass przez Workera /api/osm): linie energetyczne, obszary chronione, usługi ----------
 const OSM = {};
 // to samo zapytanie wysyła zapasowo Worker (worker/src/index.js, osmQuery): zmieniając je, zmień w obu miejscach
@@ -1662,6 +1708,7 @@ function verdictItems(r) {
     } else I.push({ k: "permits", st: "na", txt: t("pm.error"), retry: P.none ? "" : "permits" });
     I.push(mediaVerdict(r), ...osmVerdicts(r)); const sv = sunVerdict(r); if (sv) I.push(sv);
   }
+  I.push(airVerdict(r));
   const te = cat("terrain"); I.push({ k: "terrain", st: lv(s.terrain), txt: te.why, go: "relief" });
   const L = LST[r.id];
   I.push(L && L.busy ? { k: "heat", st: "wait", txt: t("tp.loading") } :   // bez Landsata (wczytywany leniwie) ocena z silnika
@@ -2206,7 +2253,7 @@ function renderReport(r) {
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
-  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderView(r); renderVerdict(r);
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderAir(r); renderView(r); renderVerdict(r);
   $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
@@ -2501,7 +2548,7 @@ async function renderCmp() {
   const ids = cmpList.get(), reps = (await Promise.all(ids.map(cmpReport)));
   if (!window.proj4) await loadScript("assets/vendor/proj4-2.15.0.js").catch(() => {});
   // dane asynchroniczne dla każdego adresu (te same co w raporcie, bez map GESUT powiatów i LST); wyniki zostają w pamięci strony
-  reps.forEach(r => { if (!r) return; loadSlide(r); if (API) { loadMpzp(r); loadPermits(r); loadOsm(r); loadSun(r); loadView(r); } });
+  reps.forEach(r => { if (!r) return; loadSlide(r); loadAir(r); if (API) { loadMpzp(r); loadPermits(r); loadOsm(r); loadSun(r); loadView(r); } });
   const ok = reps.filter(Boolean);
   // propozycje do dodania: demo i ostatnie raporty spoza porównania
   const sug = [...LOCS, ...recent.get().filter(x => /^r-\d+-\d+$/.test(x.id)).map(x => x.id)].filter((x, i, a) => a.indexOf(x) === i && !ids.includes(x)).slice(0, 8);
