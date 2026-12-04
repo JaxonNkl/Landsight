@@ -1984,6 +1984,7 @@ function glSetLoc(r) {
   GL.id = r.id; map.jumpTo({ zoom: GL.fit }); state.zoom = 1;
   if (AERT[r.id]) AERT[r.id].i = Math.max(0, AERT[r.id].list.length - 1);
   glAerYear(r); loadAerTime(r);
+  if (AERT[r.id] && !AERT[r.id].busy && state.layer === "aerial") setLayer("aerial");   // lista lat gotowa przed mapą: pokaż pasek teraz
 }
 // przybliżenie f× (1 = cały obszar) ze środkiem w punkcie siatki; bez WebGL ustawia stan dawnego canvasu
 function zoomTo(gx, gy, f, ease) {
