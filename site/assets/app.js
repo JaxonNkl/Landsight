@@ -1709,6 +1709,7 @@ function draw() {
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   const ti = sliderI(); document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === ti));
+  document.querySelectorAll("#strip [data-yi]").forEach(b => { const on = +b.dataset.yi === ti; if (b.getAttribute("aria-pressed") !== String(on)) { b.setAttribute("aria-pressed", on); const st = $("strip"); if (on && !st.hidden) st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: "smooth" }); } });
   if (layer === "rgb") renderLegend("rgb");
 }
 function toData(e) { const b = cv.getBoundingClientRect(), sx = e.clientX - b.left, sy = e.clientY - b.top, { s, ox, oy, n } = view(); return { sx, sy, x: (sx - ox) / s, y: (sy - oy) / s, n }; }
@@ -1826,13 +1827,13 @@ async function loadAerTime(r) {
   const crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, ll = proj4(crs, "EPSG:4326", [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)]);
   const m = proj4("EPSG:4326", "EPSG:3857").forward(ll), h = 250 / Math.cos(ll[1] * Math.PI / 180), bb = [m[0] - h, m[1] - h, m[0] + h, m[1] + h];
   const y1 = new Date().getFullYear(), years = []; for (let y = AERT_Y0; y <= y1; y++) years.push(y);
-  const sig = new Array(years.length).fill(null); let k = 0;
+  const sig = new Array(years.length).fill(null), blob = []; let k = 0;
   await Promise.all(Array.from({ length: 6 }, async () => { while (k < years.length) { const i = k++;
-    try { sig[i] = await aerSig(await aerFetch(aerialUrl(bb, 96, years[i]), null, 2)); } catch (e) {} } }));
+    try { blob[i] = await aerFetch(aerialUrl(bb, 96, years[i]), null, 2); sig[i] = await aerSig(blob[i]); } catch (e) {} } }));
   let prev = null;
   years.forEach((y, i) => { const g = sig[i]; if (!g) return;
     let d = 0; if (prev) { for (let j = 0; j < 576; j++) d += Math.abs(g[j] - prev[j]); d /= 576; }
-    if (!prev || d > 4) { S.list.push({ y }); prev = g; } });
+    if (!prev || d > 4) { S.list.push({ y, th: URL.createObjectURL(blob[i]) }); prev = g; } });   // miniatura zostaje na pasku roczników
   S.i = Math.max(0, S.list.length - 1); S.busy = false;
   if (state.loc === r.id && state.layer === "aerial") setLayer("aerial");
 }
@@ -1842,7 +1843,10 @@ function syncSlider() {
   const r = R[state.loc], S = aerT(r), yi = $("year");
   const ys = S ? S.list.map(e => e.y) : r.years.map(e => e.year);
   yi.max = ys.length - 1; yi.value = S ? S.i : state.yi;
-  const key = ys.join();
+  const key = ys.join(), st = $("strip");
+  st.hidden = !S; $("ticks").hidden = !!S;
+  if (S && st.dataset.k !== key) { st.dataset.k = key;
+    st.innerHTML = S.list.map((e, i) => `<button type="button" data-yi="${i}" aria-pressed="${i === S.i}"><img src="${e.th}" alt="" width="64" height="64"><span>${e.y}</span></button>`).join(""); }
   if ($("ticks").dataset.k !== key) { $("ticks").dataset.k = key; $("ticks").innerHTML = ys.map((y, i) => `<span data-i="${i}">’${String(y).slice(2)}</span>`).join(""); }
 }
 const sliderI = () => { const S = aerT(R[state.loc]); return S ? S.i : state.yi; };
@@ -2061,6 +2065,7 @@ function bindMap() {
   const end = () => { drag = null; $("stage").classList.remove("dragging"); };
   cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
   // uchwyt linii podziału w trybie MapLibre: mapę dalej można przesuwać, a linię przeciąga się tylko za uchwyt
+  $("strip").addEventListener("click", e => { const b = e.target.closest("[data-yi]"); if (b) { stopPlay(); setYi(+b.dataset.yi); } });
   $("cmp-l").addEventListener("change", e => { const S = aerT(R[state.loc]); if (S) { S.l = +e.target.value; draw(); } });
   const sh = $("split-h"); let shd = false;
   const shAt = e => { const b = $("stage").getBoundingClientRect(); state.split = Math.max(0.02, Math.min(0.98, (e.clientX - b.left) / b.width)); draw(); };
