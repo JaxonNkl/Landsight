@@ -2282,6 +2282,11 @@ function bindMap() {
   // uchwyt linii podziału w trybie MapLibre: mapę dalej można przesuwać, a linię przeciąga się tylko za uchwyt
   $("strip").addEventListener("click", e => { const b = e.target.closest("[data-yi]"); if (b) { stopPlay(); setYi(+b.dataset.yi); } });
   $("sun-d").addEventListener("change", e => { SHD.d = e.target.value || ""; stopPlay(); syncSlider(); draw(); });
+  document.querySelectorAll("[data-sday]").forEach(b => b.addEventListener("click", () => {   // dzień wcześniej / później, ta sama godzina
+    const lm = SHD.list[SHD.i] && SHD.list[SHD.i].lm, d = new Date(Date.parse(shDate() + "T12:00:00Z") + +b.dataset.sday * 864e5);
+    SHD.d = d.toISOString().slice(0, 10); stopPlay(); const r = R[state.loc], H = shT(r);
+    if (H && lm !== undefined) { const j = H.list.findIndex(e => e.lm === lm); if (j >= 0) H.i = j; }
+    syncSlider(); draw(); }));
   $("cmp-l").addEventListener("change", e => { const S = aerT(R[state.loc]); if (S) { S.l = +e.target.value; draw(); } });
   const sh = $("split-h"); let shd = false;
   const shAt = e => { const b = $("stage").getBoundingClientRect(); state.split = Math.max(0.02, Math.min(0.98, (e.clientX - b.left) / b.width)); draw(); };

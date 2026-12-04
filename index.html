@@ -3,7 +3,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="assets/v/abb5b6c75d/styles.css">
+<link rel="stylesheet" href="assets/v/ca387cebc7/styles.css">
 
 <header class="nav">
   <div class="wrap">
@@ -82,7 +82,7 @@
           <button class="play" id="play" data-i18n-attr="aria-label:demo.play"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg></button>
           <div class="timeline"><input type="range" id="year" min="0" max="7" step="1" value="7" data-i18n-attr="aria-label:demo.year"><div class="ticks" id="ticks"></div></div>
           <label class="toggle"><input type="checkbox" id="cmp"> <span data-i18n="demo.compare">Porównaj</span></label>
-          <label class="toggle cmp-l" id="sun-dw" hidden><span data-i18n="demo.sunDay">Dzień</span> <input type="date" id="sun-d"></label>
+          <div class="toggle cmp-l sun-dw" id="sun-dw" hidden><label for="sun-d" data-i18n="demo.sunDay">Dzień</label><button type="button" class="sun-step" data-sday="-1" data-i18n-attr="aria-label:demo.dayPrev">‹</button><input type="date" id="sun-d"><button type="button" class="sun-step" data-sday="1" data-i18n-attr="aria-label:demo.dayNext">›</button></div>
           <label class="toggle cmp-l" id="cmp-lw" hidden><span data-i18n="demo.cmpFrom">Porównaj z rokiem</span> <select id="cmp-l"></select></label>
           <label class="toggle" id="lbl-wrap"><input type="checkbox" id="lbl" checked> <span data-i18n="demo.labels">Ulice i nazwy</span></label>
         </div>
@@ -216,6 +216,6 @@
 
 <script src="assets/config.js"></script>
 <script src="assets/vendor/proj4-2.15.0.js"></script>
-<script src="assets/v/abb5b6c75d/i18n.js"></script>
-<script src="assets/v/abb5b6c75d/app.js"></script>
+<script src="assets/v/ca387cebc7/i18n.js"></script>
+<script src="assets/v/ca387cebc7/app.js"></script>
 </body></html>
