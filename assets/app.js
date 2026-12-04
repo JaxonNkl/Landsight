@@ -1480,11 +1480,11 @@ function osmNature(tg) {                          // rodzaj formy ochrony z tag�
 let osmMeta = null;
 const OSM_R = { "highway=bus_stop": 1000, "leisure=park": 1000, "leisure=playground": 1000 };
 async function osmTile(lat, lon) {
-  const meta = osmMeta || (osmMeta = fetch("osm/meta.json").then(r => r.ok ? r.json() : null).catch(() => null));
+  const meta = osmMeta || (osmMeta = fetch("osm/meta.json?v=2").then(r => r.ok ? r.json() : null).catch(() => null));
   const m = await meta; if (!m || !m.dy || !Array.isArray(m.c) || !(m.v >= 2)) return null;   // v2: ze źródłami hałasu
   const key = `${Math.floor(lat / m.dy)}_${Math.floor(lon / m.dx)}`;
   if (!(m.set || (m.set = new Set(m.c))).has(key)) return { t: m.t, elements: [] };
-  const res = await fetch(`osm/${key}.json`); if (!res.ok) return null;
+  const res = await fetch(`osm/${key}.json?v=2`);   // ?v=: kafle są w pamięci przeglądarek przez dobę, nowy format nie może trafić na stary kafel if (!res.ok) return null;
   const d = await res.json(), E = [];
   const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, dist = ([x, y]) => Math.hypot((x - lon) * kx, (y - lat) * ky);
   (d.L || []).forEach(([voltage, power, name, g]) => E.push({ type: "way", tags: { power, voltage, name }, geometry: g.map(([x, y]) => ({ lat: y, lon: x })) }));
