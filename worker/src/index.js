@@ -10,6 +10,7 @@
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
 //   GET  /api/ortho?bbox=&px=    ortofotomapa GUGiK z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
 //   GET  /api/nmt?bbox=&px=      model terenu LiDAR (GUGiK NMT, EPSG:2180, GeoTIFF float32) z cache na brzegu
+//   GET  /api/osm?lat=&lon=      OpenStreetMap z Overpass: linie energetyczne, usługi i przystanki, obszary chronione; cache 30 dni
 //   GET  /api/tiles/z/x/y.png    nazwy ulic (CARTO, dane OSM); wymaga sekretu CARTO_KEY, inaczej 404 i warstwa się ukrywa
 
 const UA = "Landsight/0.5 (open-source portfolio project; github.com/JaxonNkl/Landsight)";
@@ -227,6 +228,38 @@ async function handleApi(req, url, ctx, env) {
 
   // uzbrojenie terenu (KIUT GUGiK): GetMap jednej sieci w EPSG:2180 przy pinezce. KIUT przekierowuje do serwera powiatu,
   // który często nie ma CORS, więc idziemy za przekierowaniami tutaj. Sieci rysują się tylko w skali ≤ 1:1000, stąd mały wycinek.
+  // OpenStreetMap (Overpass API): jedno zapytanie na raport, wynik w cache brzegu na 30 dni (dane okolicy zmieniają się wolno)
+  if (p === "/api/osm" && req.method === "GET") {
+    const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon"));
+    if (!(lat >= 48.9 && lat <= 55 && lon >= 14 && lon <= 24.3)) return json({ error: "bad_request" }, 400);
+    const la = lat.toFixed(4), lo = lon.toFixed(4), A = `${la},${lo}`;
+    const key = new Request(`${url.origin}/api/osm?v=1&lat=${la}&lon=${lo}`);
+    const hit = await caches.default.match(key);
+    if (hit) return hit;
+    const q = `[out:json][timeout:25];
+way["power"~"^(line|minor_line|cable)$"](around:700,${A});out tags geom;
+(nwr["amenity"~"^(school|kindergarten|pharmacy|doctors|clinic|hospital|post_office|library)$"](around:1500,${A});
+ nwr["shop"~"^(supermarket|convenience|bakery|greengrocer|general)$"](around:1500,${A});
+ node["highway"="bus_stop"](around:1000,${A});
+ node["railway"~"^(station|halt|tram_stop)$"](around:1500,${A});
+ nwr["leisure"~"^(park|playground)$"](around:1000,${A}););out tags center 600;
+is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
+(rel["boundary"~"^(protected_area|national_park)$"](around:2000,${A});way["boundary"~"^(protected_area|national_park)$"](around:2000,${A});
+ rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;`;
+    let r;
+    try {
+      r = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", headers: { "user-agent": UA, "content-type": "application/x-www-form-urlencoded" },
+        body: "data=" + encodeURIComponent(q), signal: AbortSignal.timeout(28000) });
+    } catch (e) { return json({ error: "osm_unavailable", reason: String(e).slice(0, 80) }, 502); }
+    if (!r.ok) return json({ error: "osm_unavailable", status: r.status }, 502);
+    const j = await r.json().catch(() => null);
+    if (!j || !Array.isArray(j.elements) || (j.remark && /runtime error|timed out/i.test(j.remark))) return json({ error: "osm_unavailable", reason: j && j.remark }, 502);
+    const res = new Response(JSON.stringify({ t: j.osm3s && j.osm3s.timestamp_osm_base, elements: j.elements }),
+      { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=2592000" } });
+    ctx.waitUntil(caches.default.put(key, res.clone()));
+    return res;
+  }
+
   if (p === "/api/kiut" && req.method === "GET") {
     const bb = (url.searchParams.get("bbox") || "").split(",").map(Number), px = Number(url.searchParams.get("px")), layer = url.searchParams.get("layer");
     if (!KIUT_LAYERS.has(layer) || bb.length !== 4 || bb.some(v => !Number.isFinite(v)) || !(px >= 200 && px <= 1600) || bb[2] <= bb[0] || bb[3] <= bb[1] ||
