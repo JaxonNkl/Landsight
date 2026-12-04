@@ -1187,14 +1187,44 @@ function osmNature(tg) {                          // rodzaj formy ochrony z tag�
   if (/użytek ekologiczny|zespół przyrodniczo/i.test(s)) return "ue";
   return "oth";
 }
+// kafel statycznego indeksu (scripts/osm_index.py, budowany przy wdrożeniu z wyciągu Geofabrik) w kształcie odpowiedzi Overpass;
+// null = brak indeksu (wtedy Overpass). Promienie jak w osmQuery: linie 700 m, przystanki i parki 1 km, reszta usług 1,5 km, ochrona 2 km.
+let osmMeta = null;
+const OSM_R = { "highway=bus_stop": 1000, "leisure=park": 1000, "leisure=playground": 1000 };
+async function osmTile(lat, lon) {
+  const meta = osmMeta || (osmMeta = fetch("osm/meta.json").then(r => r.ok ? r.json() : null).catch(() => null));
+  const m = await meta; if (!m || !m.dy || !Array.isArray(m.c)) return null;
+  const key = `${Math.floor(lat / m.dy)}_${Math.floor(lon / m.dx)}`;
+  if (!(m.set || (m.set = new Set(m.c))).has(key)) return { t: m.t, elements: [] };
+  const res = await fetch(`osm/${key}.json`); if (!res.ok) return null;
+  const d = await res.json(), E = [];
+  const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, dist = ([x, y]) => Math.hypot((x - lon) * kx, (y - lat) * ky);
+  (d.L || []).forEach(([voltage, power, name, g]) => E.push({ type: "way", tags: { power, voltage, name }, geometry: g.map(([x, y]) => ({ lat: y, lon: x })) }));
+  (d.P || []).forEach(([x, y, kv, name]) => { if (dist([x, y]) > (OSM_R[kv] || 1500)) return; const [k, v] = kv.split("="); E.push({ type: "node", lat: y, lon: x, tags: { [k]: v, name } }); });
+  // ochrona przyrody: punkt w wielokącie (z otworami) → jak is_in; inaczej odległość od krawędzi ≤ 2 km
+  const segD = (a, b) => { const P = [a, b].map(([x, y]) => [(x - lon) * kx, (y - lat) * ky]), [[ax, ay], [bx, by]] = P, dx = bx - ax, dy = by - ay,
+    u = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(ax + u * dx, ay + u * dy); };
+  (d.A || []).forEach(([tags, polys]) => {
+    let inside = false, dm = Infinity;
+    for (const rings of polys) { let c = 0;
+      for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i], [xj, yj] = ring[j];
+        if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) c ^= 1;
+        dm = Math.min(dm, segD(ring[j], ring[i]));
+      }
+      if (c) inside = true; }
+    if (inside) E.push({ type: "area", tags }); else if (dm <= 2000) E.push({ type: "relation", tags });
+  });
+  return { t: m.t, elements: E };
+}
 async function loadOsm(r) {
   if (!API || !window.proj4 || OSM[r.id]) return state.loc === r.id && renderOsm(r);
   const st = OSM[r.id] = { busy: true }; renderOsm(r); renderVerdict(r);
   try {
     const [lon, lat] = pinLonLat(r);
     // najpierw prosto z Overpass (CORS, limit liczony na adres użytkownika), a gdy nie odpowie: Worker z cache i zapasowymi serwerami
-    let j = null;
-    try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: osmQuery(lat, lon) }), signal: AbortSignal.timeout(15000) });
+    let j = await osmTile(lat, lon).catch(() => null);
+    if (!j) try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: osmQuery(lat, lon) }), signal: AbortSignal.timeout(15000) });
       const x = res.ok ? await res.json() : null; if (x && Array.isArray(x.elements) && !(x.remark && /runtime error|timed out/i.test(x.remark))) j = { t: x.osm3s && x.osm3s.timestamp_osm_base, elements: x.elements }; } catch (e) {}
     if (!j) { const res = await fetch(`api/osm?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`); if (!res.ok) throw new Error("osm " + res.status); j = await res.json(); }
     const E = j.elements || [];
@@ -1208,7 +1238,7 @@ async function loadOsm(r) {
       for (let i = 0; i + 1 < P.length; i++) { const [ax, ay] = P[i], [bx, by] = P[i + 1], dx = bx - ax, dy = by - ay, u = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
         d = Math.min(d, Math.hypot(ax + u * dx, ay + u * dy)); }
       return { kv, cls, d: Math.round(d), cable: e.tags.power === "cable", name: e.tags.name || e.tags.operator || "", g: e.geometry.map(grid) };
-    }).sort((a, b) => a.d - b.d);
+    }).filter(l => l.d <= 700).sort((a, b) => a.d - b.d);
     // obszary chronione: zawierające punkt (is_in → "area") i w promieniu 2 km
     const nat = tg => ({ kind: osmNature(tg), name: tg.name || tg["name:pl"] || "" });
     const inside = E.filter(e => e.type === "area" && e.tags).map(e => nat(e.tags));
