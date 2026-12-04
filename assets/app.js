@@ -82,6 +82,7 @@ function route() {
   if (VIEWS.includes(h)) view = h;
   else if (LOCS.includes(h)) { view = "demo"; if (state.loc !== h) selectLoc(h); }
   else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (mapReady) openDynamic(h); }
+  else if (SHARE_RE.test(h)) { view = "demo"; if (mapReady) openShared(h); }
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
   document.querySelectorAll(".nav-links a").forEach(a => { if (a.dataset.route === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   const anchor = document.getElementById(h);
@@ -293,6 +294,7 @@ function initDemo() {
   const h = location.hash.slice(1);
   const saved = ls.get("landsight.loc");
   if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { selectLoc(state.loc, true); openDynamic(h); }
+  else if (SHARE_RE.test(h)) { selectLoc(state.loc, true); openShared(h); }
   else selectLoc(LOCS.includes(h) ? h : (LOCS.includes(saved) ? saved : state.loc), true);
 }
 function resizeMap() {
@@ -1907,7 +1909,7 @@ function renderReport(r) {
   $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share"); cmpButton(r);
   $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr ? fmtAddr(r.addr) : `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
   $("d-parcel").textContent = parcelLine(r.parcel); $("d-parcel").hidden = !r.parcel;
-  $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>${esc(t("demo.scenesLine", { n: fmt0(r.metrics.n_scenes), a: r.first, b: r.last }))}`;
+  $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>${esc(t("demo.scenesLine", { n: fmt0(r.metrics.n_scenes), a: r.first, b: r.last }))}` + (r.fromLink && r.generated ? `<br>${esc(t("dyn.sharedLine", { d: dateFmt(String(r.generated)) }))}` : "");
   $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
   $("ring").innerHTML = `<svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true"><circle cx="66" cy="66" r="58" fill="none" stroke="var(--sunk)" stroke-width="9"/><circle cx="66" cy="66" r="58" fill="none" stroke="${gradeColor(v)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}"/></svg><div class="v"><b class="num">${v}</b><span>${t("score.label")}</span></div>`;
   $("grade").textContent = grade(v); $("grade").style.color = gradeColor(v);
@@ -2140,6 +2142,51 @@ async function openDynamic(h) {
   if (R[h]) return selectLoc(h);
   const [la, lo] = h.slice(2).split("-").map(v => +v / 1e4);
   startDynamic(la, lo, pendingLabel.get(h) || "");
+}
+// ---------- udostępnione linki (#s-<id>): raport z KV (Worker /api/share), sprawdzany w przeglądarce przed pokazaniem ----------
+// Identyfikator to skrót SHA-256 treści, więc link pokazuje dokładnie raport nadawcy; nikt nie podmieni raportu pod adresem dla innych.
+// Treść pochodzi od innego użytkownika: cleanShared usuwa znaki, którymi dałoby się wstrzyknąć HTML/CSS, i przepuszcza tylko obrazy data:.
+const SHARE_RE = /^s-[A-Za-z0-9_-]{22}$/;
+const gzipStr = async str => new Uint8Array(await new Response(new Blob([str]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+const gunzipStr = async buf => new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+function cleanShared(b) {
+  const bad = /[<>"'`;{}\\]/g, num = x => typeof x === "number";
+  const walk = (v, d) => {
+    if (d > 10) return null;
+    if (typeof v === "string") return v.replace(bad, "").slice(0, 2000);
+    if (typeof v === "number") return Number.isFinite(v) ? v : null;
+    if (typeof v === "boolean" || v === null) return v;
+    if (Array.isArray(v)) return v.slice(0, 5000).map(x => walk(x, d + 1));
+    if (typeof v === "object") { const o = {}; for (const k of Object.keys(v).slice(0, 500)) if (/^[\w.-]{1,64}$/.test(k) && !["__proto__", "constructor", "prototype"].includes(k)) o[k] = walk(v[k], d + 1); return o; }
+    return null;
+  };
+  if (!b || typeof b !== "object" || !b.report || typeof b.layers !== "object" || !b.layers) throw new Error("share_bad");
+  const r = walk(b.report, 0), L = {};
+  if (!/^r-\d{5,6}-\d{5,6}$/.test(r.id) || !num(r.lat) || !num(r.lon) || !r.scores || !num(r.scores.total) || !Array.isArray(r.years) || !r.years.length || !Array.isArray(r.bounds) || r.bounds.length !== 4 || !r.bounds.every(num) || !num(r.px) || !r.metrics || !Array.isArray(r.pin)) throw new Error("share_bad");
+  for (const [k, v] of Object.entries(b.layers)) if (/^[a-z0-9_]{1,40}\.(png|jpg)$/.test(k) && typeof v === "string" && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(v)) L[k] = v;
+  return { report: r, layers: L };
+}
+async function openShared(h) {
+  const id = h.slice(2);
+  showProgress("", { stage: "share" }); $("d-name").textContent = t("share.loading"); $("d-kind").textContent = t("dyn.kind"); $("d-addr").textContent = ""; $("d-meta").textContent = ""; $("share").hidden = true;
+  try {
+    const res = await fetch(`api/share/${id}`); if (!res.ok) throw new Error(res.status === 404 ? "share_gone" : "share_net");
+    const b = cleanShared(JSON.parse(await gunzipStr(await res.arrayBuffer())));
+    const r = b.report; r.layers = b.layers; r.dynamic = true; r.shared = id; r.fromLink = true;
+    applyGov(r); R[r.id] = r;
+    if (!(await idb.get(r.id))) { const { layers, ...rep } = r; await idb.put(r.id, { report: rep, layers }); }
+    hideProgress(); selectLoc(r.id, true);
+  } catch (e) { console.warn(e); lastReq = null; showError(/^share_/.test(e && e.message) ? e.message : "share_bad"); }
+}
+async function shareLink(r) {                     // link #s-… do raportu (wysyłany raz; przy błędzie zostaje link #r-…, który liczy raport od nowa)
+  if (r.shared) return location.origin + location.pathname + "#s-" + r.shared;
+  try {
+    const b = await idb.get(r.id); if (!b || !b.report) throw 0;
+    const res = await fetch("api/share", { method: "POST", headers: { "content-type": "application/gzip" }, body: await gzipStr(JSON.stringify(b)) });
+    if (!res.ok) throw 0; const { id } = await res.json(); if (!/^[A-Za-z0-9_-]{22}$/.test(id || "")) throw 0;
+    r.shared = id; b.report.shared = id; await idb.put(r.id, b);
+    return location.origin + location.pathname + "#s-" + id;
+  } catch (e) { return location.origin + location.pathname + "#" + r.id; }
 }
 // ---------- porównanie adresów (#porownaj): do 3 raportów (demo albo zapisane w IndexedDB) na tej samej liście kontrolnej ----------
 const CMP_MAX = 3;
@@ -2393,7 +2440,8 @@ function bindDynamic() {
   $("dyn-close").addEventListener("click", () => { dynToken++; if (engine) { engine.terminate(); engine = null; } hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
   $("cmpadd").addEventListener("click", () => { cmpList.toggle(state.loc); cmpButton(R[state.loc]); });
   $("share").addEventListener("click", async () => {
-    const url = location.href;
+    $("share").textContent = t("share.making"); $("share").disabled = true;
+    const url = await shareLink(R[state.loc]); $("share").disabled = false;
     try { await navigator.clipboard.writeText(url); $("share").textContent = t("dyn.copied"); }
     catch (e) { const sel = getSelection(), rng = document.createRange(); $("share-url").textContent = url; $("share-url").hidden = false; rng.selectNodeContents($("share-url")); sel.removeAllRanges(); sel.addRange(rng); }
     setTimeout(() => { $("share").textContent = t("dyn.share"); }, 2200);
