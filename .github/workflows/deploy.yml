@@ -63,7 +63,8 @@ jobs:
           # udostępnione raporty: przestrzeń KV „landsight-reports” (tworzona przy pierwszym wdrożeniu; token potrzebuje uprawnienia Workers KV Storage: Edit)
           kvid() { npx wrangler kv namespace list 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const n=JSON.parse(s.slice(s.indexOf("["))).find(x=>/landsight-reports$/.test(x.title));console.log(n?n.id:"")}catch(e){console.log("")}})'; }
           KV_ID=$(kvid)
-          if [ -z "$KV_ID" ]; then npx wrangler kv namespace create landsight-reports >/dev/null 2>&1 || true; KV_ID=$(kvid); fi
+          if [ -z "$KV_ID" ]; then npx wrangler kv namespace create landsight-reports 2>&1 | grep -iE 'error|✘|success|created' | sed -E 's/[0-9a-f]{32}/***/g' || true; KV_ID=$(kvid); fi
+          if [ -z "$KV_ID" ]; then echo "KV list:"; npx wrangler kv namespace list 2>&1 | sed -E 's/[0-9a-f]{32}/***/g' | head -20; fi
           # identyfikator tylko z listy przestrzeni (nigdy z komunikatów wranglera, w których bywa identyfikator konta)
           if [[ "$KV_ID" =~ ^[0-9a-f]{32}$ ]]; then printf '\n[[kv_namespaces]]\nbinding = "REPORTS"\nid = "%s"\n' "$KV_ID" >> wrangler.toml; echo "KV: przestrzeń landsight-reports podpięta"
           else echo "::warning::Brak przestrzeni KV landsight-reports (token Cloudflare bez uprawnienia Workers KV Storage: Edit?): przycisk udostępniania daje link, który liczy raport od nowa."; fi
