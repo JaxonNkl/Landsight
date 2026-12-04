@@ -10,6 +10,14 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
     const p = await b.newPage({ viewport: { width: w, height: 900 } });
     // zewnętrzne kafelki etykiet podmieniamy na pusty PNG, żeby test nie zależał od sieci
     // obrazy z zewnętrznych serwisów (kafelki ulic, zdjęcie lotnicze) podmieniamy na pusty PNG, żeby test nie zależał od sieci
+    // OpenStreetMap: przykładowa odpowiedź Workera wokół zapytanego punktu (linia 110 kV ~100 m na wschód, sklep, przystanek, Natura 2000)
+    await p.route(/overpass-api\.de|\/api\/osm\?/, r => { const u = new URL(r.request().url()), m = /around:700,([\d.]+),([\d.]+)/.exec(decodeURIComponent((r.request().postData() || "").replace(/\+/g, " ")));
+      const la = m ? +m[1] : +u.searchParams.get("lat"), lo = m ? +m[2] : +u.searchParams.get("lon"), dx = 100 / (111320 * Math.cos(la * Math.PI / 180));
+      r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ t: "2026-12-01T00:00:00Z", osm3s: { timestamp_osm_base: "2026-12-01T00:00:00Z" }, elements: [
+        { type: "way", id: 1, tags: { power: "line", voltage: "110000" }, geometry: [{ lat: la - 0.004, lon: lo + dx }, { lat: la + 0.004, lon: lo + dx }] },
+        { type: "node", id: 2, lat: la + 0.002, lon: lo, tags: { shop: "supermarket", name: "Sklep" } },
+        { type: "node", id: 3, lat: la - 0.001, lon: lo, tags: { highway: "bus_stop", name: "Przystanek" } },
+        { type: "area", id: 4, tags: { boundary: "protected_area", name: "Dolina Testowa", protection_title: "Obszar Natura 2000" } }] }) }); });
     await p.route(/basemaps\.cartocdn\.com|\/api\/(tiles|ortho|kiut)|mapy\.geoportal\.gov\.pl|integracja\.gugik\.gov\.pl/, r => r.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: PNG1 }));
     p.on("pageerror", e => errs.push(`${lang}/${name}: ${e.message}`));
     p.on("console", m => { if (m.type() === "error") errs.push(`${lang}/${name}: ${m.text()}`); });

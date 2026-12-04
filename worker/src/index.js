@@ -17,6 +17,18 @@ const UA = "Landsight/0.5 (open-source portfolio project; github.com/JaxonNkl/La
 const PROXY_HOSTS = new Set(["esa-worldcover.s3.eu-central-1.amazonaws.com", "copernicus-dem-30m.s3.amazonaws.com"]);
 const KIUT_LAYERS = new Set(["przewod_wodociagowy", "przewod_kanalizacyjny", "przewod_gazowy", "przewod_elektroenergetyczny", "przewod_telekomunikacyjny", "przewod_cieplowniczy"]);
 const TERYT = /^\d{6}_\d\.\d{4}(\.[\w/]+)*\.[\w/]+$/;
+// zapytanie Overpass o okolicę punktu: to samo wysyła przeglądarka (site/assets/app.js, osmQuery), Worker jest zapasowy
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
+const osmQuery = (lat, lon) => { const A = `${(+lat).toFixed(4)},${(+lon).toFixed(4)}`; return `[out:json][timeout:25];
+way["power"~"^(line|minor_line|cable)$"](around:700,${A});out tags geom;
+(nwr["amenity"~"^(school|kindergarten|pharmacy|doctors|clinic|hospital|post_office)$"](around:1500,${A});
+ nwr["shop"~"^(supermarket|convenience|bakery|greengrocer|general)$"](around:1500,${A});
+ node["highway"="bus_stop"](around:1000,${A});
+ node["railway"~"^(station|halt|tram_stop)$"](around:1500,${A});
+ nwr["leisure"~"^(park|playground)$"](around:1000,${A}););out tags center 600;
+is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
+(rel["boundary"~"^(protected_area|national_park)$"](around:2000,${A});way["boundary"~"^(protected_area|national_park)$"](around:2000,${A});
+ rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;`; };
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
 
@@ -232,28 +244,23 @@ async function handleApi(req, url, ctx, env) {
   if (p === "/api/osm" && req.method === "GET") {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon"));
     if (!(lat >= 48.9 && lat <= 55 && lon >= 14 && lon <= 24.3)) return json({ error: "bad_request" }, 400);
-    const la = lat.toFixed(4), lo = lon.toFixed(4), A = `${la},${lo}`;
+    const la = lat.toFixed(4), lo = lon.toFixed(4);
     const key = new Request(`${url.origin}/api/osm?v=1&lat=${la}&lon=${lo}`);
     const hit = await caches.default.match(key);
     if (hit) return hit;
-    const q = `[out:json][timeout:25];
-way["power"~"^(line|minor_line|cable)$"](around:700,${A});out tags geom;
-(nwr["amenity"~"^(school|kindergarten|pharmacy|doctors|clinic|hospital|post_office|library)$"](around:1500,${A});
- nwr["shop"~"^(supermarket|convenience|bakery|greengrocer|general)$"](around:1500,${A});
- node["highway"="bus_stop"](around:1000,${A});
- node["railway"~"^(station|halt|tram_stop)$"](around:1500,${A});
- nwr["leisure"~"^(park|playground)$"](around:1000,${A}););out tags center 600;
-is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
-(rel["boundary"~"^(protected_area|national_park)$"](around:2000,${A});way["boundary"~"^(protected_area|national_park)$"](around:2000,${A});
- rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;`;
-    let r;
-    try {
-      r = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", headers: { "user-agent": UA, "content-type": "application/x-www-form-urlencoded" },
-        body: "data=" + encodeURIComponent(q), signal: AbortSignal.timeout(28000) });
-    } catch (e) { return json({ error: "osm_unavailable", reason: String(e).slice(0, 80) }, 502); }
-    if (!r.ok) return json({ error: "osm_unavailable", status: r.status }, 502);
-    const j = await r.json().catch(() => null);
-    if (!j || !Array.isArray(j.elements) || (j.remark && /runtime error|timed out/i.test(j.remark))) return json({ error: "osm_unavailable", reason: j && j.remark }, 502);
+    const q = osmQuery(lat, lon);
+    // główny serwer Overpass bywa niedostępny z sieci Cloudflare: kolejne publiczne instancje, każda z własnym limitem czasu
+    let j = null, why = "";
+    for (const host of OVERPASS) {
+      try {
+        const r = await fetch(host, { method: "POST", headers: { "user-agent": UA, "content-type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(q), signal: AbortSignal.timeout(9000) });
+        if (!r.ok) { why += `${new URL(host).host} ${r.status}; `; continue; }
+        const x = await r.json().catch(() => null);
+        if (x && Array.isArray(x.elements) && !(x.remark && /runtime error|timed out/i.test(x.remark))) { j = x; break; }
+        why += `${new URL(host).host} bad; `;
+      } catch (e) { why += `${new URL(host).host} ${String(e).slice(0, 30)}; `; }
+    }
+    if (!j) return json({ error: "osm_unavailable", reason: why }, 502);
     const res = new Response(JSON.stringify({ t: j.osm3s && j.osm3s.timestamp_osm_base, elements: j.elements }),
       { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=2592000" } });
     ctx.waitUntil(caches.default.put(key, res.clone()));

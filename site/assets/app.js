@@ -268,6 +268,7 @@ const LAYERS = [
   { id: "mpzp", sw: "linear-gradient(135deg,#F4D35E,#E76F51 55%,#7FB069)" },
   { id: "slide", sw: "linear-gradient(135deg,#E63946 0 45%,#FFB703 45%)", more: true },
   { id: "media", sw: "linear-gradient(90deg,#2F6BFF 0 33%,#E63946 33% 66%,#F2B705 66%)" },
+  { id: "osm", sw: "linear-gradient(135deg,#FF4D3D 0 30%,#3B4252 30% 45%,#FFA62B 45% 60%,#3B4252 60%)", more: true },
   { id: "view", sw: "conic-gradient(from 150deg at 50% 100%,#58A6FF 0 60deg,#3B4252 60deg)" },
   { id: "permits", sw: "radial-gradient(circle at 35% 40%,#2F9E6E 0 22%,transparent 24%),radial-gradient(circle at 70% 65%,#E8590C 0 22%,transparent 24%),#3B4252" },
 ];
@@ -304,7 +305,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadView(r); loadSlide(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadView(r); loadSlide(r); loadOsm(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -329,7 +330,7 @@ async function selectLoc(id, force) {
   $("loading").hidden = true; resizeMap(); updateReadout(null);
 }
 function renderLayers(r) {
-  const L = LAYERS.filter(l => API || l.id !== "media"); if (r.event) L.splice(1, 0, EVENT_LAYER);
+  const L = LAYERS.filter(l => API || (l.id !== "media" && l.id !== "osm")); if (r.event) L.splice(1, 0, EVENT_LAYER);
   if (r.isok) L.splice(r.event ? 2 : 1, 0, ISOK_LAYER);
   // główne warstwy zawsze widoczne, specjalistyczne pod "Więcej warstw" (chyba że jedna z nich jest właśnie włączona)
   const showMore = state.moreLayers || L.some(l => l.more && l.id === state.layer);
@@ -370,6 +371,7 @@ function renderLegend(id) {
   else if (id === "permits") { const P = PERMITS[r.id]; h = PM_GROUPS.map(g => cls(g[1], t("pm.g." + g[0]))).join("") + (P && P.items ? `<span class="mono">${esc(t("pm.legendSrc", { d: P.d ? dateFmt(P.d) : "—" }))}</span>` : ""); }
   else if (id === "slide") { const st = SLIDE[r.id]; h = cls("#E63946", t("lg.slideEv")) + cls("#FFB703", t("lg.slideHz")) + (st && st.ok ? `<span class="mono">${esc(t("lg.slideN", { a: st.nEv, b: st.nHz }))}</span>` : st && st.failed ? `<span>${esc(t("vd.slideNa"))}</span>` : ""); }
   else if (id === "view") { const st = VIEW[r.id]; h = st && st.ok && st.main ? cls("#58A6FF", t("lg.vwSector")) + cls("#D6336C", t("lg.vwFull")) + cls("#E8590C", t("lg.vwPart")) + `<span>${esc(t("lg.vwEye", { e: fmt(st.eye, 1) }))}</span>` : `<span>${esc(t(st && st.busy ? "vw.wait" : st && st.ok ? "vw.noneVisible" : st && st.none ? "vw.noneRange" : "vw.wait"))}</span>`; }
+  else if (id === "osm") { const st = OSM[r.id]; h = ["hv", "mv", "lv"].map(k => cls(OSM_COL[k], t("osm.v." + k))).join("") + cls("#58A6FF", t("lg.osmStop")) + cls("#F2F4F8", t("lg.osmPoi")) + (st && st.busy ? `<span>${esc(t("osm.wait"))}</span>` : st && !st.ok ? `<span>${esc(t("osm.error"))}</span>` : ""); }
   else if (id === "media") { const st = MEDIA[r.id]; h = MD_KEYS.map(k => cls(MD_COL[k], t("md.n." + k))).join("") + `<span class="mono">${esc(st && st.busy ? t("md.wait") : st && !st.ok ? t("vd.mdNa") : st && st.empty ? t("lg.mdEmpty") : t("lg.md"))}</span>`; }
   else if (id === "mpzp") { const st = MPT[r.id]; h = `<span>${esc(t(st && st.empty ? "lg.mpzpEmpty" : "lg.mpzp"))}</span>`; }
   else if (id === "event") h = cls("#5BC8F5", t("lg.eventHa", { ha: fmt(r.event.ha) })) + `<span class="mono">${esc(r.event.scene)}</span>`;
@@ -532,6 +534,9 @@ function paintLayer(g, k, r, layer, yi, ox, oy, s) {
     aerBase(g, k, r, ox, oy, s, W);
     dim(g, [0.25, 0.6], ox, oy, W); drawView(g, r, ox, oy, s); return;
   }
+  if (layer === "osm") {                           // linie energetyczne i usługi z OpenStreetMap na przygaszonym zdjęciu lotniczym
+    aerBase(g, k, r, ox, oy, s, W); dim(g, [0.3, 0.7], ox, oy, W); drawOsm(g, r, ox, oy, s); return;
+  }
   if (layer === "media") {                         // sieci uzbrojenia w oknie 200 × 200 m na przygaszonym zdjęciu lotniczym
     aerBase(g, k, r, ox, oy, s, W);
     dim(g, [0.3, 0.75], ox, oy, W); drawParcel(r, ox, oy, s, g); drawMedia(g, r, ox, oy, s, k); return;
@@ -607,7 +612,7 @@ const skel = txt => `<div class="skel" role="status"><p class="muted">${esc(txt)
 const retryBtn = k => ` <button type="button" class="retry" data-retry="${k}">${esc(t("retry"))}</button>`;
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-retry]"); if (!b) return; e.preventDefault();
-  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia] }[b.dataset.retry];
+  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm] }[b.dataset.retry];
   if (!r || !d) return; b.disabled = true; delete d[0][r.id]; d[1](r); renderVerdict(r);
 });
 function renderMpzp(r) {
@@ -1152,6 +1157,132 @@ function drawSlide(g, r, ox, oy, s) {             // granice wektorowo: ostre pr
   path(st.ev); g.fillStyle = "rgba(230,57,70,.45)"; g.fill("evenodd"); g.lineWidth = 2; g.strokeStyle = "rgba(255,120,120,1)"; g.stroke();
   g.restore();
 }
+// ---------- okolica z OpenStreetMap (Overpass przez Workera /api/osm): linie energetyczne, obszary chronione, usługi ----------
+const OSM = {};
+// to samo zapytanie wysyła zapasowo Worker (worker/src/index.js, osmQuery): zmieniając je, zmień w obu miejscach
+const osmQuery = (lat, lon) => { const A = `${(+lat).toFixed(4)},${(+lon).toFixed(4)}`; return `[out:json][timeout:25];
+way["power"~"^(line|minor_line|cable)$"](around:700,${A});out tags geom;
+(nwr["amenity"~"^(school|kindergarten|pharmacy|doctors|clinic|hospital|post_office)$"](around:1500,${A});
+ nwr["shop"~"^(supermarket|convenience|bakery|greengrocer|general)$"](around:1500,${A});
+ node["highway"="bus_stop"](around:1000,${A});
+ node["railway"~"^(station|halt|tram_stop)$"](around:1500,${A});
+ nwr["leisure"~"^(park|playground)$"](around:1000,${A}););out tags center 600;
+is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
+(rel["boundary"~"^(protected_area|national_park)$"](around:2000,${A});way["boundary"~"^(protected_area|national_park)$"](around:2000,${A});
+ rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;`; };
+// pas techniczny linii (połowa szerokości od osi, wartości ostrożne): 110 kV ~20 m, 220 kV ~30 m, 400 kV ~40 m
+const OSM_ZONE = kv => kv >= 380 ? 40 : kv >= 200 ? 30 : 20;
+const OSM_AM = [["stop", t => t.highway === "bus_stop" || t.railway === "tram_stop"], ["rail", t => t.railway === "station" || t.railway === "halt"],
+  ["shop", t => !!t.shop], ["school", t => t.amenity === "school"], ["kinder", t => t.amenity === "kindergarten"],
+  ["health", t => ["doctors", "clinic", "hospital"].includes(t.amenity)], ["pharm", t => t.amenity === "pharmacy"],
+  ["post", t => t.amenity === "post_office"], ["park", t => t.leisure === "park" || t.leisure === "playground"]];
+const OSM_COL = { hv: "#FF4D3D", mv: "#FFA62B", lv: "#FFE066", unk: "#C9D2E3" };
+function osmNature(tg) {                          // rodzaj formy ochrony z tagów OSM
+  const s = [tg.protection_title, tg.designation, tg["protection_title:pl"], tg.name, tg.ref].filter(Boolean).join(" ");
+  if (tg.boundary === "national_park" || tg.protect_class === "2" || /park narodowy/i.test(s)) return "np";
+  if (/natura\s*2000/i.test(s) || /^PL[BH]\d/.test(tg.ref || "") || /PL[BH]\d{6}/.test(s)) return "n2k";
+  if (tg.leisure === "nature_reserve" || /rezerwat/i.test(s)) return "nr";
+  if (/park krajobrazowy/i.test(s)) return "pk";
+  if (/chronionego krajobrazu/i.test(s)) return "ock";
+  if (/użytek ekologiczny|zespół przyrodniczo/i.test(s)) return "ue";
+  return "oth";
+}
+async function loadOsm(r) {
+  if (!API || !window.proj4 || OSM[r.id]) return state.loc === r.id && renderOsm(r);
+  const st = OSM[r.id] = { busy: true }; renderOsm(r); renderVerdict(r);
+  try {
+    const [lon, lat] = pinLonLat(r);
+    // najpierw prosto z Overpass (CORS, limit liczony na adres użytkownika), a gdy nie odpowie: Worker z cache i zapasowymi serwerami
+    let j = null;
+    try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: osmQuery(lat, lon) }), signal: AbortSignal.timeout(15000) });
+      const x = res.ok ? await res.json() : null; if (x && Array.isArray(x.elements) && !(x.remark && /runtime error|timed out/i.test(x.remark))) j = { t: x.osm3s && x.osm3s.timestamp_osm_base, elements: x.elements }; } catch (e) {}
+    if (!j) { const res = await fetch(`api/osm?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`); if (!res.ok) throw new Error("osm " + res.status); j = await res.json(); }
+    const E = j.elements || [];
+    const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, mx = p => [(p.lon - lon) * kx, (p.lat - lat) * ky];
+    const fwd = proj4("EPSG:4326", utmCrs(r)), [b0, , , b3] = r.bounds, grid = p => { const [X, Y] = fwd.forward([p.lon, p.lat]); return [(X - b0) / 10, (b3 - Y) / 10]; };
+    // linie: odległość od punktu do najbliższego odcinka, napięcie z tagu voltage (najwyższe z listy)
+    st.lines = E.filter(e => e.type === "way" && e.tags && e.tags.power && e.geometry).map(e => {
+      const kv = Math.max(0, ...String(e.tags.voltage || "").split(/[;,]/).map(v => Number(v) / 1000).filter(Number.isFinite));
+      const cls = kv >= 100 ? "hv" : kv >= 1 ? "mv" : kv > 0 ? "lv" : e.tags.power === "minor_line" ? "lv" : e.tags.power === "cable" ? "unk" : kv ? "lv" : "unk";
+      const P = e.geometry.map(mx); let d = Infinity;
+      for (let i = 0; i + 1 < P.length; i++) { const [ax, ay] = P[i], [bx, by] = P[i + 1], dx = bx - ax, dy = by - ay, u = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+        d = Math.min(d, Math.hypot(ax + u * dx, ay + u * dy)); }
+      return { kv, cls, d: Math.round(d), cable: e.tags.power === "cable", name: e.tags.name || e.tags.operator || "", g: e.geometry.map(grid) };
+    }).sort((a, b) => a.d - b.d);
+    // obszary chronione: zawierające punkt (is_in → "area") i w promieniu 2 km
+    const nat = tg => ({ kind: osmNature(tg), name: tg.name || tg["name:pl"] || "" });
+    const inside = E.filter(e => e.type === "area" && e.tags).map(e => nat(e.tags));
+    const seen = new Set(inside.map(a => a.name)), near = [];
+    E.filter(e => (e.type === "relation" || e.type === "way") && e.tags && !e.tags.power && (e.tags.boundary === "protected_area" || e.tags.boundary === "national_park" || e.tags.leisure === "nature_reserve"))
+      .forEach(e => { const a = nat(e.tags); if (a.name && seen.has(a.name)) return; seen.add(a.name); near.push(a); });
+    st.inside = inside; st.near = near;
+    // usługi: najbliższy obiekt każdej kategorii i liczba w promieniu 1 km
+    st.am = {};
+    E.filter(e => e.tags && (e.type === "node" ? e.lat != null : e.center)).forEach(e => {
+      const c = OSM_AM.find(([, f]) => f(e.tags)); if (!c || (e.tags.power)) return;
+      const p = e.type === "node" ? e : e.center, [x, y] = mx(p), d = Math.round(Math.hypot(x, y)), k = c[0];
+      const a = st.am[k] || (st.am[k] = { d: Infinity, name: "", n: 0, pts: [] });
+      if (d <= 1000) a.n++; if (d < a.d) { a.d = d; a.name = e.tags.name || ""; } a.pts.push(grid(p));
+    });
+    st.t = j.t; st.ok = true;
+  } catch (e) { st.failed = true; }
+  st.busy = false;
+  if (state.loc === r.id) { renderOsm(r); renderVerdict(r); if (state.layer === "osm") { renderLegend("osm"); draw(); } }
+}
+const osmKv = l => l.kv ? `${fmt0(l.kv)} kV` : t("osm.kvUnk");
+function osmVerdicts(r) {
+  const st = OSM[r.id];
+  if (!st || st.busy) return ["power", "nature", "amen"].map(k => ({ k, st: "wait", txt: t("osm.wait") }));
+  if (!st.ok) return ["power", "nature", "amen"].map(k => ({ k, st: "na", txt: t("osm.error"), retry: "osm" }));
+  const hv = st.lines.find(l => l.cls === "hv" && !l.cable), mv = st.lines.find(l => l.cls === "mv" && !l.cable), out = [];
+  out.push(hv && hv.d <= OSM_ZONE(hv.kv) ? { k: "power", st: "bad", txt: t("vd.pwZone", { kv: osmKv(hv), d: hv.d }), go: "osm" }
+    : hv && hv.d <= 150 ? { k: "power", st: "warn", txt: t("vd.pwNear", { kv: osmKv(hv), d: hv.d }), go: "osm" }
+    : mv && mv.d <= 15 ? { k: "power", st: "warn", txt: t("vd.pwMv", { d: mv.d }), go: "osm" }
+    : { k: "power", st: "good", txt: hv ? t("vd.pwFar", { kv: osmKv(hv), d: hv.d }) : t("vd.pwNone"), go: st.lines.length ? "osm" : undefined });
+  const names = L => [...new Set(L.map(a => t("osm.nt." + a.kind) + (a.name ? ` „${a.name}”` : "")))].slice(0, 3).join(", ");
+  const hard = st.inside.filter(a => a.kind === "np" || a.kind === "nr"), soft = st.inside.filter(a => a.kind !== "np" && a.kind !== "nr");
+  out.push(hard.length ? { k: "nature", st: "bad", txt: t("vd.ntBad", { list: names(hard) }) }
+    : soft.length ? { k: "nature", st: "warn", txt: t("vd.ntWarn", { list: names(soft) }) }
+    : st.near.length ? { k: "nature", st: "good", txt: t("vd.ntNear", { list: names(st.near) }) } : { k: "nature", st: "good", txt: t("vd.ntNone") });
+  const sh = st.am.shop, sp = [st.am.stop, st.am.rail].filter(Boolean).sort((a, b) => a.d - b.d)[0];
+  out.push(sh && sp && sh.d <= 800 && sp.d <= 800 ? { k: "amen", st: "good", txt: t("vd.amOk", { s: fmt0(sh.d), p: fmt0(sp.d) }) }
+    : { k: "amen", st: "warn", txt: t("vd.amFar", { s: sh ? t("osm.dist", { d: fmt0(sh.d) }) : t("osm.none"), p: sp ? t("osm.dist", { d: fmt0(sp.d) }) : t("osm.none") }) });
+  return out;
+}
+function renderOsm(r) {
+  const sec = $("osm"), b = $("osm-b"); if (!sec || !b || state.loc !== r.id) return;
+  sec.hidden = !API; if (!API) return;
+  const st = OSM[r.id];
+  if (!st || st.busy) { b.innerHTML = skel(t("osm.wait")); return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("osm.error"))}${retryBtn("osm")}</p>`; return; }
+  const byCls = ["hv", "mv", "lv"].map(c => st.lines.find(l => l.cls === c)).filter(Boolean);
+  let h = `<div class="osm-grid"><div><h4>${esc(t("osm.hPower"))}</h4>`;
+  h += byCls.length ? `<ul class="osm-list">${byCls.map(l => `<li><span class="osm-sw" style="background:${OSM_COL[l.cls]}"></span><span>${esc(t("osm.v." + l.cls))}${l.kv ? ` · ${esc(osmKv(l))}` : ""}${l.cable ? ` · ${esc(t("osm.cable"))}` : ""}</span><b class="mono">${esc(t("osm.dist", { d: fmt0(l.d) }))}</b></li>`).join("")}</ul>`
+    : `<p class="muted">${esc(t("osm.pwNone"))}</p>`;
+  const hv = st.lines.find(l => l.cls === "hv" && !l.cable);
+  if (hv && hv.d <= OSM_ZONE(hv.kv)) h += `<p class="osm-note bad">${esc(t("osm.pwZone", { kv: osmKv(hv), z: OSM_ZONE(hv.kv) }))}</p>`;
+  h += `</div><div><h4>${esc(t("osm.hNature"))}</h4>`;
+  const nm = a => `${esc(t("osm.nt." + a.kind))}${a.name ? ` <span class="muted">${esc(a.name)}</span>` : ""}`;
+  h += st.inside.length ? `<p class="osm-note warn">${esc(t("osm.ntIn"))}</p><ul class="osm-list">${st.inside.map(a => `<li><span>${nm(a)}</span></li>`).join("")}</ul>` : `<p>${esc(t("osm.ntOut"))}</p>`;
+  if (st.near.length) h += `<p class="muted" style="margin-top:8px">${esc(t("osm.ntNear"))}</p><ul class="osm-list">${st.near.slice(0, 6).map(a => `<li><span>${nm(a)}</span></li>`).join("")}</ul>`;
+  h += `</div><div><h4>${esc(t("osm.hAmen"))}</h4><ul class="osm-list">`;
+  h += OSM_AM.map(([k]) => { const a = st.am[k]; return `<li><span>${esc(t("osm.am." + k))}${a && a.name ? ` <span class="muted">${esc(a.name)}</span>` : ""}</span><b class="mono">${a ? esc(t("osm.dist", { d: fmt0(a.d) })) : `<span class="muted">${esc(t("osm.none"))}</span>`}</b></li>`; }).join("");
+  h += `</ul></div></div><p class="md-src">${esc(t("osm.foot", { d: st.t ? dateFmt(st.t.slice(0, 10)) : "—" }))}</p>`;
+  b.innerHTML = h;
+}
+function drawOsm(g, r, ox, oy, s) {               // linie energetyczne (kolor = napięcie) i usługi jako kropki
+  const st = OSM[r.id]; if (!st || !st.ok) return;
+  g.save(); g.lineJoin = g.lineCap = "round";
+  for (const cls of ["lv", "unk", "mv", "hv"]) for (const l of st.lines.filter(q => q.cls === cls)) {
+    g.beginPath(); l.g.forEach(([x, y], i) => i ? g.lineTo(ox + x * s, oy + y * s) : g.moveTo(ox + x * s, oy + y * s));
+    g.setLineDash(l.cable ? [4, 4] : []); g.lineWidth = cls === "hv" ? 3.2 : cls === "mv" ? 2.2 : 1.4; g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth += 2; g.stroke();
+    g.lineWidth -= 2; g.strokeStyle = OSM_COL[cls]; g.stroke(); }
+  g.setLineDash([]);
+  for (const [k, a] of Object.entries(st.am)) for (const [x, y] of a.pts) {
+    g.beginPath(); g.arc(ox + x * s, oy + y * s, 3.4, 0, Math.PI * 2); g.fillStyle = k === "stop" || k === "rail" ? "#58A6FF" : k === "park" ? "#3FB37F" : "#F2F4F8"; g.fill();
+    g.lineWidth = 1.2; g.strokeStyle = "rgba(0,0,0,.6)"; g.stroke(); }
+  g.restore();
+}
 // ---------- łączna ocena: czy to dobre miejsce do budowy i zamieszkania ----------
 // lista kontrolna z wyników raportu i danych urzędowych; status: good / warn / bad / wait (jeszcze się wczytuje) / na (brak danych)
 // ---------- media przy działce: sieci uzbrojenia terenu z powiatowego GESUT przez KIUT GUGiK ----------
@@ -1264,7 +1395,7 @@ function verdictItems(r) {
       I.push(big && big.dist <= 200 ? { k: "permits", st: "warn", txt: t("vd.pmBig", { what: pmCat(big), d: big.dist }), go: "permits" }
         : { k: "permits", st: "good", txt: P.items.length ? t("vd.pmSome", { n: P.items.length }) : t("vd.pmNone"), go: "permits" });
     } else I.push({ k: "permits", st: "na", txt: t("pm.error"), retry: P.none ? "" : "permits" });
-    I.push(mediaVerdict(r));
+    I.push(mediaVerdict(r), ...osmVerdicts(r));
   }
   const te = cat("terrain"); I.push({ k: "terrain", st: lv(s.terrain), txt: te.why, go: "relief" });
   const L = LST[r.id];
@@ -1302,10 +1433,10 @@ function draw() {
   const r = R[state.loc], gl = GLON(); if (!gl) clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
   $("stage").classList.toggle("zoomed", state.zoom > 1.001); $("stage").classList.toggle("gl", gl); $("stage").classList.toggle("cmp", !!state.cmp);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
-  else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r);
+  else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r); else if (layer === "osm") loadOsm(r);
   const waitAer = (layer === "aerial" || OVL[layer]) && (gl ? !GL.ok[r.id] && !glBad(r) : !aerBest(r) && !(AER.id === r.id && AER.failed));
-  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy);
-  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
+  const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy) || (layer === "osm" && OSM[r.id] && OSM[r.id].busy);
+  $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait", osm: "osm.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; GL.opaque = false; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
@@ -1330,7 +1461,7 @@ function draw() {
   if (!gl || GL.opaque) drawLabels(ox, oy, s);
   const L = layerDef(layer);
   $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
-  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
+  $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
   document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
@@ -1944,12 +2075,14 @@ async function exportPdf() {
     // mapy z rejestrów urzędowych: tylko te, które są już wczytane
     const md = MEDIA[r.id], sl = SLIDE[r.id], mt = MPT[r.id];
     const off = [r.isok && ["isok", 1, t("ly.isok")], API && mt && !mt.busy && !mt.empty && mt.tiles.length && ["mpzp", 1, t("ly.mpzp")], sl && sl.ok && ["slide", 1, t("ly.slide")],
-      md && md.ok && md.img && ["media", 10, `${t("ly.media")} · 200 × 200 m`]].filter(Boolean)
+      md && md.ok && md.img && ["media", 10, `${t("ly.media")} · 200 × 200 m`], API && OSM[r.id] && OSM[r.id].ok && ["osm", 1, t("ly.osm")]].filter(Boolean)
       .map(([l, z, cap]) => [mapImage(r, l, r.years.length - 1, 520, false, z), cap]).filter(([im]) => im);
     if (off.length) {
       heading(t("pdf.official"), tw + 8);
-      off.forEach(([im, cap], i) => { const x = M + i * (tw + 4); doc.addImage(im, "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
-      y += tw + 8;
+      for (let k = 0; k < off.length; k += 4) {       // po 4 miniatury w rzędzie
+        if (k) need(tw + 10);
+        off.slice(k, k + 4).forEach(([im, cap], i) => { const x = M + i * (tw + 4); doc.addImage(im, "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
+        y += tw + 8; }
     }
 
     // wykres NDVI

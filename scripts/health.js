@@ -22,6 +22,8 @@ const CHECKS = [
   // KIUT w Poznaniu: dane w bazie centralnej GUGiK (integracja01), bez serwera powiatu. Serwery części powiatów (np. Krakowa)
   // odrzucają ruch spoza Polski, a test działa z USA (GitHub, serwerownia Cloudflare w USA), więc dałyby fałszywy alarm.
   ["Worker: uzbrojenie KIUT", "media przy działce", "api/kiut?layer=przewod_wodociagowy&bbox=359131,506471,359331,506671&px=800", { type: "image/", min: 1000 }],
+  ["Overpass API (OpenStreetMap)", "linie, przyroda, usługi (prosto z przeglądarki)", "https://overpass-api.de/api/interpreter", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent('[out:json][timeout:10];way["power"="line"](around:300,50.0614,19.9366);out ids 1;'), json: "j => Array.isArray(j.elements)" }],
+  ["Worker: OpenStreetMap (Overpass, zapasowo)", "linie, przyroda, usługi", `api/osm?lat=${P.lat}&lon=${P.lon}`, { json: "j => Array.isArray(j.elements) && j.elements.length > 0", optional: true }],
   ["Worker: GLO-30 (proxy)", "widok na góry", "api/proxy?u=" + encodeURIComponent("https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N50_00_E019_00_DEM/Copernicus_DSM_COG_10_N50_00_E019_00_DEM.tif"), { range: "bytes=0-16383", min: 16000 }],
   ["Worker: WorldCover (proxy)", "pokrycie terenu", "api/proxy?u=" + encodeURIComponent("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N48E018_Map.tif"), { range: "bytes=0-16383", min: 16000 }],
   ["Worker: kafelki z nazwami ulic", "podkład z nazwami", "api/tiles/15/18198/11155.png", { type: "image/png", min: 100, optional: true }],
