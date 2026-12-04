@@ -340,8 +340,6 @@ function renderLayers(r) {
   const showMore = state.moreLayers || L.some(l => l.more && l.id === state.layer);
   $("layers").innerHTML = L.filter(l => !l.more || showMore).map(l => `<button class="lyr${l.event ? " event" : ""}" data-layer="${l.id}" aria-pressed="${state.layer === l.id}">${l.event ? '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 8c1.5-1.4 3-1.4 4.5 0S8.5 9.4 11 8M1 5c1.5-1.4 3-1.4 4.5 0S8.5 6.4 11 5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>' : `<span class="sw" style="background:${l.sw}"></span>`}${esc(t("ly." + l.id))}</button>`).join("") +
     `<button class="lyr lyr-more" data-more="1" aria-expanded="${showMore}">${esc(t(showMore ? "ly.less" : "ly.more"))}</button>`;
-  const yi = $("year"); yi.max = r.years.length - 1; yi.value = state.yi;
-  $("ticks").innerHTML = r.years.map((y, i) => `<span data-i="${i}">’${String(y.year).slice(2)}</span>`).join("");
   setLayer(state.layer);
 }
 function setLayer(id) {
@@ -350,7 +348,10 @@ function setLayer(id) {
   if (!GLON() && id !== "media" && state.zoom > 6) state.zoom = 6;   // większe przybliżenie tylko dla okna sieci
   state.layer = id;
   document.querySelectorAll("#layers .lyr").forEach(b => b.setAttribute("aria-pressed", b.dataset.layer === id));
-  const timed = !!layerDef(id).time, cmpOK = timed || id === "event";
+  const r0 = R[state.loc];
+  if (id !== "aerial" && r0 && AERT[r0.id] && AERT[r0.id].i !== AERT[r0.id].list.length - 1) { AERT[r0.id].i = AERT[r0.id].list.length - 1; glAerYear(r0); }   // inne warstwy leżą na bieżącym zdjęciu
+  const timed = !!layerDef(id).time || !!aerT(r0), cmpOK = !!layerDef(id).time || id === "event";
+  syncSlider();
   $("play").disabled = !timed; $("year").disabled = !timed; $("play").style.opacity = timed ? 1 : .35; $("year").parentElement.style.opacity = timed ? 1 : .35;
   $("cmp").disabled = !cmpOK; $("cmp").parentElement.style.opacity = cmpOK ? 1 : .35;
   if (!cmpOK) { $("cmp").checked = false; state.cmp = false; }
@@ -1622,7 +1623,7 @@ function draw() {
   $("stage").classList.toggle("zoomed", state.zoom > 1.001); $("stage").classList.toggle("gl", gl); $("stage").classList.toggle("cmp", !!state.cmp);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
   else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r); else if (layer === "osm") loadOsm(r);
-  const waitAer = (layer === "aerial" || OVL[layer]) && (gl ? !GL.ok[r.id] && !glBad(r) : !aerBest(r) && !(AER.id === r.id && AER.failed));
+  const waitAer = (layer === "aerial" || OVL[layer]) && (gl ? (!GL.ok[r.id] || GL.aerBusy) && !glBad(r) : !aerBest(r) && !(AER.id === r.id && AER.failed));
   const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy) || (layer === "osm" && OSM[r.id] && OSM[r.id].busy);
   $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait", osm: "osm.wait" }[layer] || "lg.detailWait") : "lg.aerialWait");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; GL.opaque = false; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
@@ -1648,11 +1649,12 @@ function draw() {
   if (gl) glApply();   // nazwy ulic: nad zdjęciem z MapLibre ostre na każdym przybliżeniu, nad obrazem z Sentinel-2 rysowane na nakładce
   if (!gl || GL.opaque) drawLabels(ox, oy, s);
   const L = layerDef(layer);
-  $("ovl-tl").textContent = state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
+  const AT = aerT(r);
+  $("ovl-tl").textContent = AT ? t("lg.aerYear", { y: AT.list[AT.i].y }) : state.cmp && left ? `◀ ${left}` : (L.time ? dateFmt(r.years[state.yi].date) : layer === "event" ? dateFmt(r.event.date) : t("ly." + layer) + (layer === "aerial" && !(gl ? GL.ok[r.id] : aerBest(r)) ? " · " + t("lg.aerialLoading") : ""));
   $("ovl-tr").textContent = state.cmp && right ? `${right} ▶` : layer === "aerial" ? "GUGiK · ~0,25 m/px" : layer === "mpzp" ? "KIMPZP · GUGiK" : layer === "permits" ? "GUNB · ULDK" : layer === "view" ? "LiDAR GUGiK · Copernicus GLO-30" : layer === "slide" ? "PIG-PIB · SOPO" : layer === "media" ? "KIUT GUGiK · GESUT" : layer === "osm" ? "© OpenStreetMap" : layer === "isok" ? "Wody Polskie · ISOK" : layer === "relief" ? (RELHI[r.id] && RELHI[r.id].c ? "LiDAR GUGiK · ~3 m/px" : "LiDAR · 10 m/px") : layer === "heat" && LST[r.id] && LST[r.id].ok ? "Landsat 8/9 · 30 m" : `Sentinel-2 · 10 m/px`;
   const mPerPx = 10 / s; let len = 1000; for (const c of [500, 250, 100]) if (len / mPerPx > size * 0.32) len = c;
   $("sb-i").style.width = (len / mPerPx) + "px"; $("sb-l").textContent = len >= 1000 ? "1 km" : len + " m";
-  document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === state.yi));
+  const ti = sliderI(); document.querySelectorAll("#ticks span").forEach(tk => tk.classList.toggle("on", +tk.dataset.i === ti));
   if (layer === "rgb") renderLegend("rgb");
 }
 function toData(e) { const b = cv.getBoundingClientRect(), sx = e.clientX - b.left, sy = e.clientY - b.top, { s, ox, oy, n } = view(); return { sx, sy, x: (sx - ox) / s, y: (sy - oy) / s, n }; }
@@ -1683,10 +1685,12 @@ function aerialGeom(r) {
   const c = [[x0, y1], [x1, y1], [x0, y0]].map(p => { const [X, Y] = back.forward(p); return [(X - bx0) / 10, (by1 - Y) / 10]; });
   return { bbox: [x0, y0, x1, y1], c };
 }
-function aerialUrl(bbox, px) {
-  if (API) return `api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}&v=2`;   // przez Workera: cache na brzegu Cloudflare
-  return "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
-    `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
+// y = rok: archiwalna ortofotomapa (StandardResolutionTime, stan na koniec roku); bez roku najnowsza
+function aerialUrl(bbox, px, y) {
+  const b = typeof bbox === "string" ? bbox : bbox.map(v => v.toFixed(1)).join(",");
+  if (API) return `api/ortho?bbox=${b}&px=${px}&v=2` + (y ? `&t=${y}` : "");   // przez Workera: cache na brzegu Cloudflare
+  return `https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution${y ? "Time" : ""}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857` +
+    `&BBOX=${b}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg` + (y ? `&TIME=${y}-12-31T00:00:00Z` : "");
 }
 // GUGiK co kilka zapytań oddaje jednolity biały/czarny obraz zamiast zdjęcia: sprawdzamy każdy kafel
 // (pomniejszenie do 16 × 16 px; puste = wszystkie piksele równe i białe/czarne) i ponawiamy do 4 razy
@@ -1701,9 +1705,9 @@ async function aerBlank(blob) {
     return true;
   } catch (e) { return false; }
 }
-async function aerFetch(url, signal) {
+async function aerFetch(url, signal, tries = 4) {
   let last = null;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < tries; i++) {
     if (i) await new Promise(res => setTimeout(res, [0, 400, 1200, 2500][i]));
     if (signal && signal.aborted) throw new DOMException("aborted", "AbortError");
     try {
@@ -1749,6 +1753,65 @@ function drawAerial(r, ox, oy, s, g = ctx, k = dpr) {
   drawAffine(g, k, im, AER.c, ox, oy, s); return true;
 }
 
+// ---------- archiwalne zdjęcia lotnicze GUGiK: suwak lat na warstwie „Zdjęcie lotnicze” (tylko w MapLibre) ----------
+// GUGiK nie podaje listy roczników, więc dla każdego roku pobieramy miniaturę 96 px (500 × 500 m wokół pinezki,
+// ~2,5 kB) i zostawiamy lata, w których obraz się zmienił; ostatni rocznik = bieżąca ortofotomapa (ten sam cache co zawsze)
+const AERT = {}, AERT_Y0 = 2003;
+async function aerSig(blob) {
+  const bm = await createImageBitmap(blob, { resizeWidth: 24, resizeHeight: 24 });
+  const c = Object.assign(document.createElement("canvas"), { width: 24, height: 24 }), g = c.getContext("2d");
+  g.drawImage(bm, 0, 0); bm.close && bm.close();
+  const d = g.getImageData(0, 0, 24, 24).data, o = new Float32Array(576);
+  for (let i = 0; i < 576; i++) o[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+  return o;
+}
+async function loadAerTime(r) {
+  if (AERT[r.id] || !window.proj4) return;
+  const S = AERT[r.id] = { busy: true, list: [], i: 0 };
+  await apiReady;
+  const crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, ll = proj4(crs, "EPSG:4326", [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)]);
+  const m = proj4("EPSG:4326", "EPSG:3857").forward(ll), h = 250 / Math.cos(ll[1] * Math.PI / 180), bb = [m[0] - h, m[1] - h, m[0] + h, m[1] + h];
+  const y1 = new Date().getFullYear(), years = []; for (let y = AERT_Y0; y <= y1; y++) years.push(y);
+  const sig = new Array(years.length).fill(null); let k = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => { while (k < years.length) { const i = k++;
+    try { sig[i] = await aerSig(await aerFetch(aerialUrl(bb, 96, years[i]), null, 2)); } catch (e) {} } }));
+  let prev = null;
+  years.forEach((y, i) => { const g = sig[i]; if (!g) return;
+    let d = 0; if (prev) { for (let j = 0; j < 576; j++) d += Math.abs(g[j] - prev[j]); d /= 576; }
+    if (!prev || d > 4) { S.list.push({ y }); prev = g; } });
+  S.i = Math.max(0, S.list.length - 1); S.busy = false;
+  if (state.loc === r.id && state.layer === "aerial") setLayer("aerial");
+}
+const aerT = r => (GLON() && r && state.layer === "aerial" && AERT[r.id] && AERT[r.id].list.length > 1 ? AERT[r.id] : null);
+// suwak lat: lata zdjęć lotniczych albo lata scen Sentinel-2
+function syncSlider() {
+  const r = R[state.loc], S = aerT(r), yi = $("year");
+  const ys = S ? S.list.map(e => e.y) : r.years.map(e => e.year);
+  yi.max = ys.length - 1; yi.value = S ? S.i : state.yi;
+  const key = ys.join();
+  if ($("ticks").dataset.k !== key) { $("ticks").dataset.k = key; $("ticks").innerHTML = ys.map((y, i) => `<span data-i="${i}">’${String(y).slice(2)}</span>`).join(""); }
+}
+const sliderI = () => { const S = aerT(R[state.loc]); return S ? S.i : state.yi; };
+function setYi(v) {
+  const r = R[state.loc], S = aerT(r); $("year").value = v;
+  if (S) { S.i = v; glAerYear(r); } else state.yi = v;
+  draw();
+}
+function glAerYear(r) {
+  if (!GLON()) return; const S = AERT[r.id], y = S && S.list.length > 1 && S.i < S.list.length - 1 ? S.list[S.i].y : null, u = glOrtoUrl(y);
+  if ((GL.aerUrl || glOrtoUrl()) === u) return; GL.aerUrl = u;
+  // nowe źródła zamiast setTiles: MapLibre trzymałby kafle poprzedniego rocznika i na brzegach mieszał lata
+  const map = GL.map, before = map.getLayer("lbl") ? "lbl" : undefined;
+  for (const id of ["orto", "lo"]) { map.removeLayer(id); map.removeSource(id); }
+  map.addSource("lo", { type: "raster", tiles: [u], tileSize: 256, maxzoom: 13 });
+  map.addSource("orto", { type: "raster", tiles: [u], tileSize: 256, maxzoom: 19 });
+  map.addLayer({ id: "lo", type: "raster", source: "lo", paint: { "raster-fade-duration": 0 } }, before);
+  map.addLayer({ id: "orto", type: "raster", source: "orto", paint: { "raster-fade-duration": 120 } }, before);
+  GL.dimKey = ""; GL.aerBusy = true;
+  const done = () => { if (!GL.aerBusy) return; GL.aerBusy = false; draw(); };
+  map.once("idle", done); setTimeout(done, 6000);   // kafle na brzegach bywają ponawiane kilka sekund: wskaźnik najwyżej 6 s
+}
+
 // ---------- mapa MapLibre GL: ortofotomapa GUGiK jako kafelki WMS, przesuwanie i przybliżanie ----------
 // mapa jest obrócona o zbieżność południków, więc siatka UTM raportu leży na ekranie prosto; warstwy raportu,
 // pinezkę i działkę rysuje nad nią przezroczysta nakładka #cv (te same funkcje co w PDF). Bez WebGL zostaje sam canvas.
@@ -1757,11 +1820,9 @@ const GLON = () => !!(GL && GL.ready && GL.id === state.loc);
 const glPaint = g => g === ctx && GLON();
 const glBad = r => (GL.err[r.id] || 0) >= 6 && !GL.ok[r.id];       // kafelki ortofotomapy nie przychodzą: podkład z Sentinel-2
 const glRoot = () => location.href.replace(/[?#].*$/, "").replace(/[^/]*$/, "");   // adres bezwzględny (kafelki pobiera MapLibre), bez kodowania {…}
-function glOrtoUrl() {
+function glOrtoUrl(y) {
   const px = (window.devicePixelRatio || 1) > 1.3 ? 512 : 256;
-  if (API) return "lso://" + glRoot() + `api/ortho?bbox={bbox-epsg-3857}&px=${px}&v=2`;
-  return "lso://https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
-    `&BBOX={bbox-epsg-3857}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
+  return "lso://" + (API ? glRoot() : "") + aerialUrl("{bbox-epsg-3857}", px, y);
 }
 async function initGL() {
   try { const c = document.createElement("canvas"); if (!(c.getContext("webgl2") || c.getContext("webgl"))) return; } catch (e) { return; }
@@ -1817,6 +1878,8 @@ function glSetLoc(r) {
     toGrid: (lng, lat) => { const [X, Y] = fwd.forward([lng, lat]); return [(X - b0) / kx, (b3 - Y) / ky]; } });
   map.setMinZoom(GL.fit - 0.01); map.setMaxZoom(GL.fit + 4);
   GL.id = r.id; map.jumpTo({ zoom: GL.fit }); state.zoom = 1;
+  if (AERT[r.id]) AERT[r.id].i = Math.max(0, AERT[r.id].list.length - 1);
+  glAerYear(r); loadAerTime(r);
 }
 // przybliżenie f× (1 = cały obszar) ze środkiem w punkcie siatki; bez WebGL ustawia stan dawnego canvasu
 function zoomTo(gx, gy, f, ease) {
@@ -1885,7 +1948,7 @@ function bindMap() {
   $("layers").addEventListener("click", e => {
     if (e.target.closest("[data-more]")) { state.moreLayers = !state.moreLayers; renderLayers(R[state.loc]); return; }
     const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); setLayer(b.dataset.layer); } });
-  $("year").addEventListener("input", e => { stopPlay(); state.yi = +e.target.value; draw(); updateReadout(hover); });
+  $("year").addEventListener("input", e => { stopPlay(); setYi(+e.target.value); updateReadout(hover); });
   $("cmp").addEventListener("change", e => { state.cmp = e.target.checked; state.split = 0.5; draw(); });
   $("play").addEventListener("click", () => playing ? stopPlay() : startPlay());
   const zoomAt = (f, sx = size / 2, sy = size / 2) => {
@@ -1920,9 +1983,9 @@ function bindMap() {
   $("stage").addEventListener("pointerleave", () => { hover = null; pending.d = null; schedule(); });
 }
 const PLAY = '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg>', PAUSE = '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2" y="1.5" width="3" height="9" fill="currentColor"/><rect x="7" y="1.5" width="3" height="9" fill="currentColor"/></svg>';
-function startPlay() { if ($("year").disabled) return; const r = R[state.loc]; if (state.yi >= r.years.length - 1) state.yi = 0; draw();
+function startPlay() { if ($("year").disabled) return; const n = +$("year").max, aer = !!aerT(R[state.loc]); if (sliderI() >= n) setYi(0);
   $("play").innerHTML = PAUSE; $("play").setAttribute("aria-label", t("demo.pause"));
-  playing = setInterval(() => { if (state.yi >= r.years.length - 1) return stopPlay(); state.yi++; $("year").value = state.yi; draw(); }, 900); }
+  playing = setInterval(() => { if (GL && GL.aerBusy) return; const v = sliderI(); if (v >= n) return stopPlay(); setYi(v + 1); }, aer ? 1500 : 900); }   // zdjęcia lotnicze potrzebują chwili na kafelki
 function stopPlay() { if (playing) clearInterval(playing); playing = null; $("play").innerHTML = PLAY; $("play").setAttribute("aria-label", t("demo.play")); }
 function updateReadout(d) {
   const r = R[state.loc], n = r.px; if (!r) return;
