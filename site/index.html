@@ -22,6 +22,15 @@
 
 <main id="v-start" class="view"></main>
 
+<main id="v-porownaj" class="view">
+  <div class="wrap cmp-page">
+    <div class="eyebrow" data-i18n="cmp.eyebrow">Porównanie</div>
+    <h1 data-i18n="cmp.title">Porównaj adresy</h1>
+    <p class="lead muted" data-i18n="cmp.lead">Ta sama lista kontrolna dla kilku miejsc obok siebie.</p>
+    <div id="cmp-b"></div>
+  </div>
+</main>
+
 <main id="v-demo" class="view">
   <div class="wrap demo-top">
     <div class="search" id="search">
@@ -40,6 +49,8 @@
       <div class="d-side">
         <div class="mono" style="font-size:12px;color:var(--ink-3);text-align:right" id="d-meta"></div>
         <div class="d-actions">
+          <button type="button" class="btn btn-ghost share" id="cmpadd" hidden aria-pressed="false" data-i18n="cmp.add">Dodaj do porównania</button>
+          <a class="btn btn-ghost share" id="cmpgo" href="#porownaj" hidden>Porównaj</a>
           <button type="button" class="btn btn-ghost share" id="share" hidden data-i18n="dyn.share">Kopiuj link do raportu</button>
           <button type="button" class="btn btn-primary share" id="pdf" hidden data-i18n="pdf.btn">Zapisz raport</button>
         </div>

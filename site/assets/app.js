@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const LOCS = ["wilanow", "nysa", "krakow", "szczyrk"];
-const VIEWS = ["start", "demo"];
+const VIEWS = ["start", "demo", "porownaj"];
 const CONTENT_VIEWS = ["start"];
 const R = {}, IMG = {}, IMGS = {}, ARR = {}, ARRV = {};
 const $ = id => document.getElementById(id);
@@ -65,6 +65,7 @@ async function setLang(l) {
   if (!DICT[l] || l === LANG) return; LANG = l; ls.set("landsight.lang", l);
   applyStatic(); await loadContent();
   if (mapReady) { renderChips(); bindAskChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); }
+  if ($("v-porownaj").classList.contains("on")) renderCmp();
 }
 document.addEventListener("click", e => {
   const b = e.target.closest(".lang button"); if (b) setLang(b.dataset.lang);
@@ -87,6 +88,7 @@ function route() {
   if (h === "szukaj") { window.scrollTo({ top: 0, behavior: "instant" }); setTimeout(() => { const q = $("hq"); if (q) q.focus(); }, 30); }
   else if (anchor && !anchor.classList.contains("view")) setTimeout(() => anchor.scrollIntoView({ block: "start" }), 30); else window.scrollTo({ top: 0, behavior: "instant" });
   if (view === "demo") { if (!mapReady) initDemo(); else resizeMap(); }
+  if (view === "porownaj") { renderCmp.t0 = 0; renderCmp(); }
 }
 window.addEventListener("hashchange", route);
 
@@ -616,7 +618,7 @@ document.addEventListener("click", e => {
   if (!r || !d) return; b.disabled = true; delete d[0][r.id]; d[1](r); renderVerdict(r);
 });
 function renderMpzp(r) {
-  const el = $("mpzp"); if (!el) return;
+  const el = $("mpzp"); if (!el || state.loc !== r.id) return;
   if (!API) { el.hidden = true; return; }
   el.hidden = false; const d = MPZP[r.id], b = $("mpzp-b");
   if (!d) { b.innerHTML = skel(t("mp.loading")); return; }
@@ -705,7 +707,7 @@ function drawPermits(g, r, ox, oy, s) {
   }
 }
 function renderPermits(r) {
-  const el = $("permits"); if (!el) return;
+  const el = $("permits"); if (!el || state.loc !== r.id) return;
   if (!API) { el.hidden = true; return; }
   el.hidden = false; const P = PERMITS[r.id], b = $("permits-b"); renderVerdict(r);
   if (!P) { b.innerHTML = skel(t("pm.idle")); return; }
@@ -860,7 +862,7 @@ async function loadClimate(r) {                   // klimat z ostatnich 10 pełn
 }
 const degC = (v, d = 1) => `${fmt(v, d)} °C`, sgnC = v => `${v > 0 ? "+" : v < 0 ? "−" : ""}${fmt(Math.abs(v), 1)} °C`;
 function renderTemp(r) {
-  const b = $("tp-b"); if (!b) return; $("temp-row").hidden = false;
+  const b = $("tp-b"); if (!b || state.loc !== r.id) return; $("temp-row").hidden = false;
   const st = LST[r.id];
   if (!st || st.busy) { b.innerHTML = skel(st && st.checked ? t("tp.checking", { a: st.checked }) : t("tp.loading")); return; }
   if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t(st.none ? "tp.none" : "tp.error"))}${st.none ? "" : retryBtn("lst")}</p>`; return; }
@@ -886,7 +888,7 @@ function renderTemp(r) {
   $("tp-map").onclick = e => { e.preventDefault(); setLayer("heat"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
 }
 function renderClimate(r) {
-  const b = $("cl-b"); if (!b) return; $("temp-row").hidden = false;
+  const b = $("cl-b"); if (!b || state.loc !== r.id) return; $("temp-row").hidden = false;
   const C = CLIM[r.id];
   if (!C || C.busy) { b.innerHTML = skel(t("cl.loading")); return; }
   if (C.failed) { b.innerHTML = `<p class="mp-info">${esc(t("cl.error"))}${retryBtn("clim")}</p>`; return; }
@@ -1025,7 +1027,7 @@ function vwPermits(r, st) {                       // sprawy budowlane w kierunku
   return out.sort((a, b) => a.it.dist - b.it.dist);
 }
 function renderView(r) {
-  const el = $("view"); if (!el) return;
+  const el = $("view"); if (!el || state.loc !== r.id) return;
   if (!API || !r.dem) { el.hidden = true; return; }
   el.hidden = false; const b = $("view-b"), st = VIEW[r.id];
   if (!st || st.busy) { b.innerHTML = skel(st && st.tiles ? t("vw.loadingN", { a: st.loaded, b: st.tiles }) : t("vw.loading")); return; }
@@ -1532,7 +1534,7 @@ function drawMedia(g, r, ox, oy, s, k) {
 }
 const mdDist = (st, d) => d === 0 ? t(st.parcel ? "md.at" : "md.atPin") : t(st.parcel ? "md.d" : "md.dPin", { d });
 function renderMedia(r) {
-  const el = $("media"); if (!el) return;
+  const el = $("media"); if (!el || state.loc !== r.id) return;
   if (!API) { el.hidden = true; return; }
   el.hidden = false; const st = MEDIA[r.id], b = $("media-b");
   if (!st || st.busy) { b.innerHTML = skel(t("md.wait")); return; }
@@ -1902,7 +1904,7 @@ function updateReadout(d) {
 // ---------- raport ----------
 function renderReport(r) {
   const v = r.scores.total, C = 2 * Math.PI * 58;
-  $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share");
+  $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share"); cmpButton(r);
   $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr ? fmtAddr(r.addr) : `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
   $("d-parcel").textContent = parcelLine(r.parcel); $("d-parcel").hidden = !r.parcel;
   $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>${esc(t("demo.scenesLine", { n: fmt0(r.metrics.n_scenes), a: r.first, b: r.last }))}`;
@@ -2139,6 +2141,63 @@ async function openDynamic(h) {
   const [la, lo] = h.slice(2).split("-").map(v => +v / 1e4);
   startDynamic(la, lo, pendingLabel.get(h) || "");
 }
+// ---------- porównanie adresów (#porownaj): do 3 raportów (demo albo zapisane w IndexedDB) na tej samej liście kontrolnej ----------
+const CMP_MAX = 3;
+const cmpList = {
+  get() { try { const l = JSON.parse(ls.get("landsight.cmp") || "[]"); return Array.isArray(l) ? l.filter(x => typeof x === "string").slice(0, CMP_MAX) : []; } catch (e) { return []; } },
+  set(l) { ls.set("landsight.cmp", JSON.stringify(l.slice(-CMP_MAX))); },
+  has(id) { return cmpList.get().includes(id); },
+  toggle(id) { const l = cmpList.get(); cmpList.set(l.includes(id) ? l.filter(x => x !== id) : [...l, id]); },
+};
+function cmpButton(r) {                           // przycisk w nagłówku raportu i link do porównania
+  const b = $("cmpadd"), g = $("cmpgo"); if (!b || !g) return;
+  const on = cmpList.has(r.id), n = cmpList.get().length;
+  b.hidden = false; b.setAttribute("aria-pressed", on); b.textContent = t(on ? "cmp.added" : "cmp.add");
+  g.hidden = n < 2; g.textContent = t("cmp.go", { n });
+}
+async function cmpReport(id) {                    // raport demo z pamięci, zapisany na żądanie z IndexedDB
+  if (R[id]) return R[id];
+  if (!/^r-\d+-\d+$/.test(id)) return null;
+  const b = await idb.get(id); if (!b || !b.report) return null;
+  const r = b.report; r.layers = b.layers; applyGov(r); R[r.id] = r; return r;
+}
+let cmpTimer = null;
+async function renderCmp() {
+  const el = $("cmp-b"); if (!el) return;
+  clearTimeout(cmpTimer);
+  const ids = cmpList.get(), reps = (await Promise.all(ids.map(cmpReport)));
+  if (!window.proj4) await loadScript("assets/vendor/proj4-2.15.0.js").catch(() => {});
+  // dane asynchroniczne dla każdego adresu (te same co w raporcie, bez map GESUT powiatów i LST); wyniki zostają w pamięci strony
+  reps.forEach(r => { if (!r) return; loadSlide(r); if (API) { loadMpzp(r); loadPermits(r); loadOsm(r); loadSun(r); loadView(r); } });
+  const ok = reps.filter(Boolean);
+  // propozycje do dodania: demo i ostatnie raporty spoza porównania
+  const sug = [...LOCS, ...recent.get().filter(x => /^r-\d+-\d+$/.test(x.id)).map(x => x.id)].filter((x, i, a) => a.indexOf(x) === i && !ids.includes(x)).slice(0, 8);
+  const nm = id => { const x = recent.get().find(y => y.id === id); return R[id] ? locName(id) : x ? shortLabel(x.name) : id; };
+  let h = "";
+  if (ids.length < CMP_MAX && sug.length) h += `<div class="cmp-add"><span class="muted">${esc(t("cmp.addHere"))}</span>${sug.map(id => `<button type="button" class="chip" data-cmp-add="${esc(id)}">+ ${esc(nm(id))}</button>`).join("")}</div>`;
+  if (!ok.length) { el.innerHTML = h + `<p class="mp-info">${esc(t("cmp.empty"))}</p>`; cmpBind(el); return; }
+  const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, rows = [], items = ok.map(r => verdictItems(r).filter(i => i.k !== "media"));
+  items.forEach(I => I.forEach(i => { if (!rows.includes(i.k)) rows.push(i.k); }));
+  const head = ok.map((r, j) => { const I = items[j], nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length;
+    return `<th scope="col"><a href="#${esc(r.id)}" class="cmp-name">${esc(locName(r.id))}</a><span class="muted">${esc(r.dynamic ? t("dyn.kind") : t(`loc.${r.id}.kind`))}</span>` +
+      `<span class="cmp-sum"><b class="num">${r.scores.total}</b>/100 · <span class="bad">${esc(t("cmp.nBad", { n: nb }))}</span> · <span class="warn">${esc(t("cmp.nWarn", { n: nw }))}</span></span>` +
+      `<button type="button" class="cmp-x" data-cmp-del="${esc(r.id)}" aria-label="${esc(t("cmp.remove", { n: locName(r.id) }))}">×</button></th>`; }).join("");
+  const body = rows.map(k => `<tr><th scope="row">${esc(t("vd.k." + k))}</th>${items.map(I => { const i = I.find(x => x.k === k);
+    return i ? `<td class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><span class="sr">${esc(t("vd.s." + i.st))}: </span>${esc(i.txt)}</td>` : `<td class="na"><span class="muted">—</span></td>`; }).join("")}</tr>`).join("");
+  const miss = ids.filter((id, j) => !reps[j]);
+  h += `<div class="cmp-wrap"><table class="cmp-tab" style="--n:${ok.length}"><colgroup><col class="cmp-c0">${ok.map(() => "<col>").join("")}</colgroup><thead><tr><td></td>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  if (miss.length) h += `<p class="tp-note">${esc(t("cmp.missing", { n: miss.length }))} <button type="button" class="link" data-cmp-clean>${esc(t("cmp.clean"))}</button></p>`;
+  h += `<p class="vd-foot">${esc(t("cmp.foot"))}</p>`;
+  el.innerHTML = h; cmpBind(el);
+  // dopóki coś się wczytuje, odświeżamy co 1,5 s (najwyżej 2 minuty)
+  const wait = items.some(I => I.some(i => i.st === "wait")), t0 = renderCmp.t0 || (renderCmp.t0 = Date.now());
+  if (wait && Date.now() - t0 < 120000 && $("v-porownaj").classList.contains("on")) cmpTimer = setTimeout(renderCmp, 1500); else renderCmp.t0 = 0;
+}
+function cmpBind(el) {
+  el.querySelectorAll("[data-cmp-add]").forEach(b => b.onclick = () => { cmpList.toggle(b.dataset.cmpAdd); renderCmp.t0 = 0; renderCmp(); });
+  el.querySelectorAll("[data-cmp-del]").forEach(b => b.onclick = () => { cmpList.toggle(b.dataset.cmpDel); renderCmp(); });
+  const c = el.querySelector("[data-cmp-clean]"); if (c) c.onclick = () => { Promise.all(cmpList.get().map(cmpReport)).then(rs => { cmpList.set(cmpList.get().filter((x, j) => rs[j])); renderCmp(); }); };
+}
 // ---------- eksport raportu do PDF (jsPDF + font Inter z polskimi znakami, ładowane dopiero po kliknięciu) ----------
 const loadScript = src => new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
 async function fontB64(url) {
@@ -2332,6 +2391,7 @@ function bindDynamic() {
   bindPdf();
   $("dyn-retry").addEventListener("click", () => lastReq && startDynamic(lastReq.lat, lastReq.lon, lastReq.label));
   $("dyn-close").addEventListener("click", () => { dynToken++; if (engine) { engine.terminate(); engine = null; } hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
+  $("cmpadd").addEventListener("click", () => { cmpList.toggle(state.loc); cmpButton(R[state.loc]); });
   $("share").addEventListener("click", async () => {
     const url = location.href;
     try { await navigator.clipboard.writeText(url); $("share").textContent = t("dyn.copied"); }

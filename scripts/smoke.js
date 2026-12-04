@@ -11,6 +11,12 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
     // zewnętrzne kafelki etykiet podmieniamy na pusty PNG, żeby test nie zależał od sieci
     // obrazy z zewnętrznych serwisów (kafelki ulic, zdjęcie lotnicze) podmieniamy na pusty PNG, żeby test nie zależał od sieci
     // OpenStreetMap: przykładowa odpowiedź Workera wokół zapytanego punktu (linia 110 kV ~100 m na wschód, sklep, przystanek, Natura 2000)
+    // klimat: syntetyczne 10 lat dziennych temperatur (Open-Meteo ma limit na adres IP, a test uruchamiany wielokrotnie go wyczerpuje;
+    // prawdziwą usługę sprawdza codziennie scripts/health.js)
+    await p.route(/archive-api\.open-meteo\.com/, r => { const u = new URL(r.request().url()), y0 = +u.searchParams.get("start_date").slice(0, 4), y1 = +u.searchParams.get("end_date").slice(0, 4), time = [], mean = [], mx = [], mn = [];
+      for (let d = Date.UTC(y0, 0, 1); d <= Date.UTC(y1, 11, 31); d += 864e5) { const doy = (d - Date.UTC(new Date(d).getUTCFullYear(), 0, 1)) / 864e5, a = 8.5 - 11 * Math.cos(2 * Math.PI * (doy - 15) / 365);
+        time.push(new Date(d).toISOString().slice(0, 10)); mean.push(+a.toFixed(1)); mx.push(+(a + 5).toFixed(1)); mn.push(+(a - 5).toFixed(1)); }
+      r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ elevation: 100, daily: { time, temperature_2m_mean: mean, temperature_2m_max: mx, temperature_2m_min: mn } }) }); });
     // nasłonecznienie: płaski teren 100 m z budynkiem 15 m na południe od punktu (20–40 m), w formacie odpowiedzi WCS GUGiK
     await p.route(/\/api\/nmpt\?/, r => { const u = new URL(r.request().url()), x = +u.searchParams.get("x"), y = +u.searchParams.get("y"), rows = [];
       for (let i = 0; i < 200; i++) { const row = []; for (let j = 0; j < 200; j++) row.push(i >= 110 && i < 120 && j >= 92 && j < 108 ? 115 : 100); rows.push(" " + row.join(" ")); }
