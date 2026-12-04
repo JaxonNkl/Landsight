@@ -142,17 +142,22 @@ async function stacSearch(a, api) {
     query: { "eo:cloud_cover": { lt: 60 } },
     fields: { include: ["id", "properties.eo:cloud_cover", "properties.s2:nodata_pixel_percentage"], exclude: ["assets", "links", "geometry", "bbox"] },
   };
+  // osobne zapytanie dla każdego roku, wszystkie naraz (zamiast kolejnych stron jednego dużego zapytania)
+  const one = async (url, b0) => {
+    const items = []; let b = b0;
+    for (let page = 0; page < 4 && b; page++) {
+      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+      if (!r.ok) throw new Error("stac " + r.status);
+      const j = await r.json();
+      items.push(...(j.features || []));
+      const next = (j.links || []).find(l => l.rel === "next");
+      b = next && next.body ? { ...b0, ...next.body } : null;
+    }
+    return items;
+  };
   for (const url of [STAC, api + "stac"]) {
     try {
-      const items = []; let req = { url, body };
-      for (let page = 0; page < 8 && req; page++) {
-        const r = await fetch(req.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(req.body) });
-        if (!r.ok) throw new Error("stac " + r.status);
-        const j = await r.json();
-        items.push(...(j.features || []));
-        const next = (j.links || []).find(l => l.rel === "next");
-        req = next && next.body ? { url, body: { ...body, ...next.body } } : null;
-      }
+      const items = (await Promise.all(YEARS.map(y => one(url, { ...body, datetime: `${y}-04-01T00:00:00Z/${y}-09-30T23:59:59Z` })))).flat();
       return items.map(f => ({ id: f.id, cloud: f.properties["eo:cloud_cover"], nodata: f.properties["s2:nodata_pixel_percentage"] ?? 0 }));
     } catch (e) { /* spróbuj następnego źródła */ }
   }
@@ -257,6 +262,33 @@ async function compute({ lat, lon, label, api }) {
   const px = Math.min(N - 1, Math.max(0, Math.floor(pxF))), py = Math.min(N - 1, Math.max(0, Math.floor(pyF)));
   const b250 = disk(px, py, 250), b500 = disk(px, py, 500), b1k = disk(px, py, 1000);
 
+  // 5. warstwy globalne (WorldCover i DEM przez pośrednika, bo ich buckety nie mają CORS): nie zależą od scen Sentinel-2,
+  // więc ruszają od razu, równolegle z katalogiem i chmurami (LiDAR z GUGiK potrafi iść kilka sekund)
+  const [lo0, la0, lo1, la1] = aoiLonLat(a, 0.02);
+  const cells = (step, f) => { const out = new Set(); for (const la of [la0, la1]) for (const lo of [lo0, lo1]) out.add(f(Math.floor(la / step) * step, Math.floor(lo / step) * step)); return [...out]; };
+  const pad2 = n => String(n).padStart(2, "0"), pad3 = n => String(n).padStart(3, "0");
+  const proxy = u => api + "proxy?u=" + encodeURIComponent(u);
+  const wcUrls = cells(3, (la, lo) => proxy(`https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N${pad2(la)}E${pad3(lo)}_Map.tif`));
+  const demUrls = cells(1, (la, lo) => { const t = `Copernicus_DSM_COG_10_N${pad2(la)}_00_E${pad3(lo)}_00_DEM`; return proxy(`https://copernicus-dem-30m.s3.amazonaws.com/${t}/${t}.tif`); });
+  const gswUrls = [...new Set([lo0, lo1].flatMap(lo => [la0, la1].map(la => `https://storage.googleapis.com/global-surface-water/downloads2021/occurrence/occurrence_${Math.floor(lo / 10) * 10}E_${Math.ceil(la / 10) * 10}Nv1_4_2021.tif`)))];
+  const mosaic = async (urls, opts) => { let acc = null; for (const u of urls) { try { const [v] = await readToGrid(u, a, opts); if (!acc) acc = v; else for (let k = 0; k < NN; k++) if (acc[k] === opts.fill) acc[k] = v[k]; } catch (e) { /* brak kafla */ } } return acc || new Float32Array(NN).fill(opts.fill); };
+  // model terenu: LiDAR GUGiK (NMT, grunt bez budynków i drzew) przez Workera; zapasowo Copernicus GLO-30 (model pokrycia)
+  let demSource = "LiDAR GUGiK (NMT)";
+  const lidar = async () => {
+    const pts = [[a.x0, a.y0], [a.x1, a.y0], [a.x0, a.y1], [a.x1, a.y1]].map(p => proj4(a.crs, PL1992, p));
+    const e0 = Math.floor(Math.min(...pts.map(p => p[0])) - 40), e1 = Math.ceil(Math.max(...pts.map(p => p[0])) + 40);
+    const n0 = Math.floor(Math.min(...pts.map(p => p[1])) - 40), n1 = Math.ceil(Math.max(...pts.map(p => p[1])) + 40);
+    const res = await fetch(`${api}nmt?bbox=${e0},${n0},${e1},${n1}&px=420`);
+    if (!res.ok) throw new Error("nmt " + res.status);
+    const tiff = await GeoTIFF.fromArrayBuffer(await res.arrayBuffer());
+    const [v] = await readToGrid(tiff, a, { method: "bilinear", fill: -32767 });
+    let bad = 0; for (let k = 0; k < NN; k++) if (!(v[k] > -100 && v[k] < 3000)) { v[k] = -32767; bad++; }
+    if (bad > NN * 0.05) throw new Error("nmt coverage");
+    return v;
+  };
+  const demP = lidar().catch(() => { demSource = "Copernicus DEM GLO-30"; return mosaic(demUrls, { method: "bilinear", fill: -32767 }); });
+  const wcP = mosaic(wcUrls, { method: "nearest", fill: 0 }), gswP = mosaic(gswUrls, { method: "nearest", fill: 255 });
+
   // 1. katalog scen
   say("list", 0.02);
   let cat = await stacSearch(a, api);
@@ -281,7 +313,7 @@ async function compute({ lat, lon, label, api }) {
   };
   let checked = 0;
   const totalChecks = YEARS.length * 3;
-  const chosen = await pool(YEARS, 3, async y => {
+  const chosen = await pool(YEARS, YEARS.length, async y => {
     const cands = scenes.filter(s => s.date.startsWith(String(y)) && ["06", "07", "08"].includes(s.date.slice(4, 6))).sort((p, q) => p.cloud - q.cloud).slice(0, MAX_CHECKS_PER_YEAR);
     const ok = [];
     for (const s of cands) {
@@ -297,7 +329,7 @@ async function compute({ lat, lon, label, api }) {
 
   // 3. NDVI (przegląd 20 m) dla wybranych scen
   let done = 0;
-  const ndvis = await pool(clear, 4, async s => {
+  const ndvis = await pool(clear, 6, async s => {
     const [[red], [nir]] = await Promise.all([readToGrid(band(s.prefix, "B04"), a, { level: 1 }), readToGrid(band(s.prefix, "B08"), a, { level: 1 })]);
     const v = new Float32Array(NN); for (let k = 0; k < NN; k++) v[k] = Math.max(-1, Math.min(1, (nir[k] - red[k]) / Math.max(nir[k] + red[k], 1)));
     done++; say("ndvi", 0.3 + 0.4 * done / clear.length); return v;
@@ -324,33 +356,7 @@ async function compute({ lat, lon, label, api }) {
   });
   rgbYears.sort((p, q) => p.year - q.year);
 
-  // 5. warstwy globalne (WorldCover i DEM przez pośrednika, bo ich buckety nie mają CORS)
-  const [lo0, la0, lo1, la1] = aoiLonLat(a, 0.02);
-  const cells = (step, f) => { const out = new Set(); for (const la of [la0, la1]) for (const lo of [lo0, lo1]) out.add(f(Math.floor(la / step) * step, Math.floor(lo / step) * step)); return [...out]; };
-  const pad2 = n => String(n).padStart(2, "0"), pad3 = n => String(n).padStart(3, "0");
-  const proxy = u => api + "proxy?u=" + encodeURIComponent(u);
-  const wcUrls = cells(3, (la, lo) => proxy(`https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N${pad2(la)}E${pad3(lo)}_Map.tif`));
-  const demUrls = cells(1, (la, lo) => { const t = `Copernicus_DSM_COG_10_N${pad2(la)}_00_E${pad3(lo)}_00_DEM`; return proxy(`https://copernicus-dem-30m.s3.amazonaws.com/${t}/${t}.tif`); });
-  const gswUrls = [...new Set([lo0, lo1].flatMap(lo => [la0, la1].map(la => `https://storage.googleapis.com/global-surface-water/downloads2021/occurrence/occurrence_${Math.floor(lo / 10) * 10}E_${Math.ceil(la / 10) * 10}Nv1_4_2021.tif`)))];
-  const mosaic = async (urls, opts) => { let acc = null; for (const u of urls) { try { const [v] = await readToGrid(u, a, opts); if (!acc) acc = v; else for (let k = 0; k < NN; k++) if (acc[k] === opts.fill) acc[k] = v[k]; } catch (e) { /* brak kafla */ } } return acc || new Float32Array(NN).fill(opts.fill); };
-  // model terenu: LiDAR GUGiK (NMT, grunt bez budynków i drzew) przez Workera; zapasowo Copernicus GLO-30 (model pokrycia)
-  let demSource = "LiDAR GUGiK (NMT)";
-  const lidar = async () => {
-    const pts = [[a.x0, a.y0], [a.x1, a.y0], [a.x0, a.y1], [a.x1, a.y1]].map(p => proj4(a.crs, PL1992, p));
-    const e0 = Math.floor(Math.min(...pts.map(p => p[0])) - 40), e1 = Math.ceil(Math.max(...pts.map(p => p[0])) + 40);
-    const n0 = Math.floor(Math.min(...pts.map(p => p[1])) - 40), n1 = Math.ceil(Math.max(...pts.map(p => p[1])) + 40);
-    const res = await fetch(`${api}nmt?bbox=${e0},${n0},${e1},${n1}&px=420`);
-    if (!res.ok) throw new Error("nmt " + res.status);
-    const tiff = await GeoTIFF.fromArrayBuffer(await res.arrayBuffer());
-    const [v] = await readToGrid(tiff, a, { method: "bilinear", fill: -32767 });
-    let bad = 0; for (let k = 0; k < NN; k++) if (!(v[k] > -100 && v[k] < 3000)) { v[k] = -32767; bad++; }
-    if (bad > NN * 0.05) throw new Error("nmt coverage");
-    return v;
-  };
-  const demP = lidar().catch(() => { demSource = "Copernicus DEM GLO-30"; return mosaic(demUrls, { method: "bilinear", fill: -32767 }); });
-  const [wc, demRaw, gswRaw] = await Promise.all([
-    mosaic(wcUrls, { method: "nearest", fill: 0 }), demP, mosaic(gswUrls, { method: "nearest", fill: 255 }),
-  ]);
+  const [wc, demRaw, gswRaw] = await Promise.all([wcP, demP, gswP]);
   say("layers", 0.88);
   const okDem = []; for (let k = 0; k < NN; k++) if (demRaw[k] > -1000) okDem.push(demRaw[k]);
   okDem.sort((p, q) => p - q); const demMed = okDem.length ? okDem[okDem.length >> 1] : 0;
