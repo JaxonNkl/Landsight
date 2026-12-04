@@ -385,6 +385,7 @@ table.t td.r{text-align:right}
 .lbl-attr{font-size:10.5px;color:#6F7A8F;padding:6px 6px 0;text-align:right}
 
 .d-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:720px){.d-side{align-items:stretch;width:100%}.d-side #d-meta{text-align:left!important}.d-actions{justify-content:stretch}.d-actions .btn{flex:1}}
 
 /* druk / PDF raportu */
 @media print{
@@ -551,3 +552,21 @@ table.t td.r{text-align:right}
 @media (max-width:560px){.md-list li{grid-template-columns:12px 1fr;}.md-list li span{grid-column:2}}
 .retry{margin-left:8px;font:inherit;font-size:13px;font-weight:600;color:var(--accent);background:var(--accent-2);border:0;border-radius:999px;padding:3px 10px;cursor:pointer;vertical-align:baseline}
 .retry:hover{filter:brightness(.96)}.retry:disabled{opacity:.5;cursor:progress}
+
+/* „W skrócie”: plakietki listy kontrolnej pod tytułem raportu */
+.glance{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.gx a{display:inline-flex;align-items:center;gap:6px;padding:4px 11px 4px 5px;border-radius:999px;font-size:13px;font-weight:500;text-decoration:none;color:var(--ink-2);background:var(--surface);border:1px solid var(--line);transition:border-color .15s,transform .15s}
+.gx a:hover{border-color:var(--line-2);transform:translateY(-1px)}
+.gx-ic{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;background:var(--sunk);color:var(--ink-3)}
+.gx.good .gx-ic{background:var(--good-bg);color:var(--good)}
+.gx.warn .gx-ic{background:var(--warn-bg);color:var(--warn)}.gx.warn a{border-color:var(--warn-bg)}
+.gx.bad .gx-ic{background:var(--bad-bg);color:var(--bad)}.gx.bad a{border-color:var(--bad-bg);color:var(--ink)}
+.gx.wait .gx-ic{animation:gx-pulse 1.2s ease-in-out infinite}
+@keyframes gx-pulse{50%{opacity:.35}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* wczytywanie paneli */
+.skel p{margin-bottom:14px}
+.skel i{display:block;height:10px;border-radius:5px;margin-top:10px;background:linear-gradient(90deg,var(--sunk) 0%,var(--line) 50%,var(--sunk) 100%);background-size:200% 100%;animation:skel 1.4s ease-in-out infinite}
+.skel i:nth-of-type(2){width:82%}.skel i:nth-of-type(3){width:58%}
+@keyframes skel{from{background-position:100% 0}to{background-position:-100% 0}}
+@media (prefers-reduced-motion:reduce){.skel i,.gx.wait .gx-ic{animation:none}}
