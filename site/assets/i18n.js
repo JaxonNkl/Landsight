@@ -48,7 +48,7 @@ window.LS_I18N = {
     "ro.point": "Punkt", "ro.cursor": "Kursor", "ro.elev": "Wysokość", "ro.cover": "Pokrycie", "ro.water": "Woda 1984–2021", "ro.heat": "Upał", "ro.asl": "m n.p.m.", "ro.time": "% czasu",
 
     "ly.aerial": "Zdjęcie lotnicze", "ly.more": "Więcej warstw +", "ly.less": "Mniej warstw −", "ly.rgb": "Satelita", "ly.ndvi": "Roślinność", "ly.change": "Zmiany", "ly.landcover": "Pokrycie terenu", "ly.flood": "Strefa zalewowa", "ly.water": "Historia wód", "ly.heat": "Temperatura", "ly.relief": "Rzeźba terenu", "ly.event": "Powódź 09.2024",
-    "ln.aerial": "Ortofotomapa GUGiK: najnowsze zdjęcie lotnicze z państwowego zasobu (ok. 25 cm na piksel). Do śledzenia zmian w latach 2018–2025 służą warstwy satelitarne.",
+    "ln.aerial": "Ortofotomapa GUGiK: zdjęcia lotnicze z państwowego zasobu (ok. 25 cm na piksel). Suwak pod mapą przełącza archiwalne zdjęcia z kolejnych nalotów (zwykle co 2–3 lata), więc widać każdy nowy dom i drogę.", "lg.aerYear": "Zdjęcie lotnicze · {y}",
     "ln.rgb": "Sentinel-2, kolory naturalne (pasma B04, B03, B02). Każdy rok to najczystsza scena z lata, najbliższa 15 lipca.",
     "ln.ndvi": "NDVI: mediana ze wszystkich bezchmurnych scen z czerwca–sierpnia danego roku. Ciemna zieleń to gęsta, zdrowa roślinność.",
     "ln.change": "Czerwone: roślinność zniknęła (budowa, droga, wycinka). Turkusowe: przybyło zieleni. Porównanie z rokiem bazowym, numery to największe płaty.",
@@ -165,7 +165,7 @@ window.LS_I18N = {
     "ro.point": "Point", "ro.cursor": "Cursor", "ro.elev": "Elevation", "ro.cover": "Land cover", "ro.water": "Water 1984–2021", "ro.heat": "Heat", "ro.asl": "m a.s.l.", "ro.time": "% of time",
 
     "ly.aerial": "Aerial photo", "ly.more": "More layers +", "ly.less": "Fewer layers −", "ly.rgb": "Satellite", "ly.ndvi": "Vegetation", "ly.change": "Change", "ly.landcover": "Land cover", "ly.flood": "Flood zone", "ly.water": "Water history", "ly.heat": "Temperature", "ly.relief": "Relief", "ly.event": "Flood 09.2024",
-    "ln.aerial": "GUGiK orthophoto: the latest aerial photo from the Polish national archive (about 25 cm per pixel). Use the satellite layers to track changes from 2018 to 2025.",
+    "ln.aerial": "GUGiK orthophoto: aerial photos from the Polish national archive (about 25 cm per pixel). The slider below the map switches between archived photos from successive flights (usually every 2–3 years), so every new house and road is visible.", "lg.aerYear": "Aerial photo · {y}",
     "ln.rgb": "Sentinel-2, natural colour (bands B04, B03, B02). Each year shows the clearest summer scene closest to 15 July.",
     "ln.ndvi": "NDVI: the median of all cloud-free scenes from June–August of each year. Dark green means dense, healthy vegetation.",
     "ln.change": "Red: vegetation has gone (construction, roads, clearing). Teal: greenery has grown. Compared with the base year; the numbers mark the largest patches.",

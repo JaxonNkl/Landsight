@@ -8,7 +8,7 @@
 //   GET  /api/mpzp?lat=&lon=     plan miejscowy w punkcie (zbiorcza usługa KIMPZP GUGiK), cache 7 dni
 //   GET  /api/proxy?u=<url>      odczyt fragmentów (Range) z archiwów bez CORS: ESA WorldCover, Copernicus DEM
 //   POST /api/stac               zapasowy dostęp do katalogu scen Earth Search (gdy przeglądarka nie dojdzie wprost)
-//   GET  /api/ortho?bbox=&px=    ortofotomapa GUGiK z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
+//   GET  /api/ortho?bbox=&px=[&t=rok]  ortofotomapa GUGiK (t: archiwalna, stan na koniec roku) z cache na brzegu (przeglądarka bez API pobiera ją wprost z GUGiK)
 //   GET  /api/nmt?bbox=&px=      model terenu LiDAR (GUGiK NMT, EPSG:2180, GeoTIFF float32) z cache na brzegu
 //   POST /api/share              udostępnienie raportu (gzip) w KV na 90 dni → {id}; GET /api/share/<id> zwraca go
 //   GET  /api/nmpt?x=&y=         model pokrycia terenu (GUGiK NMPT, budynki i drzewa) 400 × 400 m co 2 m, ESRI ASCII, do nasłonecznienia
@@ -211,22 +211,23 @@ async function handleApi(req, url, ctx, env) {
   // ortofotomapa GUGiK: ten sam obraz dla tego samego raportu, więc cache na brzegu Cloudflare skraca ~8 s do ~0,2 s
   if (p === "/api/ortho" && req.method === "GET") {
     const bbox = (url.searchParams.get("bbox") || "").split(",").map(Number), px = Number(url.searchParams.get("px"));
-    if (bbox.length !== 4 || bbox.some(v => !Number.isFinite(v)) || ![256, 512, 1024, 2048, 4096].includes(px) || bbox[2] - bbox[0] > 20000 || bbox[3] - bbox[1] > 20000) return json({ error: "bad_request" }, 400);
-    const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857" +
-      `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
-    const key = new Request(`${url.origin}/api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}&v=2`);
+    const yr = url.searchParams.get("t") || "";   // archiwalna ortofotomapa: stan na koniec roku (usługa StandardResolutionTime)
+    if (bbox.length !== 4 || bbox.some(v => !Number.isFinite(v)) || ![96, 256, 512, 1024, 2048, 4096].includes(px) || bbox[2] - bbox[0] > 20000 || bbox[3] - bbox[1] > 20000 || (yr && !/^(199[5-9]|20[0-4]\d)$/.test(yr))) return json({ error: "bad_request" }, 400);
+    const u = `https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution${yr ? "Time" : ""}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Raster&STYLES=&CRS=EPSG:3857` +
+      `&BBOX=${bbox.map(v => v.toFixed(1)).join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg` + (yr ? `&TIME=${yr}-12-31T00:00:00Z` : "");
+    const key = new Request(`${url.origin}/api/ortho?bbox=${bbox.map(v => v.toFixed(1)).join(",")}&px=${px}&v=2` + (yr ? `&t=${yr}` : ""));
     const hit = await caches.default.match(key);
     if (hit) return hit;
-    // GUGiK co kilka zapytań oddaje jednolity biały/czarny obraz (~0,03 B/px zamiast ~0,17): ponawiamy, a pustego nie zapisujemy
+    // GUGiK co kilka zapytań oddaje jednolity biały/czarny obraz (~0,03 B/px zamiast ~0,17; przy 96 px nagłówek JPEG to ~0,8 kB): ponawiamy, a pustego nie zapisujemy
     let buf = null;
     for (let i = 0; i < 4; i++) {
       const r = await fetch(u, { headers: { "user-agent": UA } }).catch(() => null);
       if (!r || !r.ok || !(r.headers.get("content-type") || "").startsWith("image/")) continue;
       buf = await r.arrayBuffer();
-      if (buf.byteLength > px * px * 0.06) break;
+      if (buf.byteLength > px * px * 0.06 + 800) break;
     }
     if (!buf) return json({ error: "ortho_unavailable" }, 502);
-    const ok = buf.byteLength > px * px * 0.06;
+    const ok = buf.byteLength > px * px * 0.06 + 800;
     const res = new Response(buf, { headers: { "content-type": "image/jpeg", "cache-control": ok ? "public, max-age=2592000" : "no-store" } });
     if (ok) ctx.waitUntil(caches.default.put(key, res.clone()));
     return res;
