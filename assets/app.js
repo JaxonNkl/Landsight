@@ -1480,11 +1480,11 @@ function osmNature(tg) {                          // rodzaj formy ochrony z tag�
 let osmMeta = null;
 const OSM_R = { "highway=bus_stop": 1000, "leisure=park": 1000, "leisure=playground": 1000 };
 async function osmTile(lat, lon) {
-  const meta = osmMeta || (osmMeta = fetch("osm/meta.json?v=2").then(r => r.ok ? r.json() : null).catch(() => null));
+  const meta = osmMeta || (osmMeta = fetch("osm/meta.json?v=3").then(r => r.ok ? r.json() : null).catch(() => null));
   const m = await meta; if (!m || !m.dy || !Array.isArray(m.c) || !(m.v >= 2)) return null;   // v2: ze źródłami hałasu
   const key = `${Math.floor(lat / m.dy)}_${Math.floor(lon / m.dx)}`;
   if (!(m.set || (m.set = new Set(m.c))).has(key)) return { t: m.t, elements: [] };
-  const res = await fetch(`osm/${key}.json?v=2`);   // ?v=: kafle są w pamięci przeglądarek przez dobę, nowy format nie może trafić na stary kafel if (!res.ok) return null;
+  const res = await fetch(`osm/${key}.json?v=3`);   // ?v=: kafle są w pamięci przeglądarek przez dobę, nowy format nie może trafić na stary kafel if (!res.ok) return null;
   const d = await res.json(), E = [];
   const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, dist = ([x, y]) => Math.hypot((x - lon) * kx, (y - lat) * ky);
   (d.L || []).forEach(([voltage, power, name, g]) => E.push({ type: "way", tags: { power, voltage, name }, geometry: g.map(([x, y]) => ({ lat: y, lon: x })) }));
@@ -1515,7 +1515,7 @@ async function loadOsm(r) {
     let j = await osmTile(lat, lon).catch(() => null);
     if (!j) try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: osmQuery(lat, lon) }), signal: AbortSignal.timeout(15000) });
       const x = res.ok ? await res.json() : null; if (x && Array.isArray(x.elements) && !(x.remark && /runtime error|timed out/i.test(x.remark))) j = { t: x.osm3s && x.osm3s.timestamp_osm_base, elements: x.elements }; } catch (e) {}
-    if (!j) { const res = await fetch(`api/osm?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&v=2`); if (!res.ok) throw new Error("osm " + res.status); j = await res.json(); }
+    if (!j) { const res = await fetch(`api/osm?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&v=3`); if (!res.ok) throw new Error("osm " + res.status); j = await res.json(); }
     const E = j.elements || [];
     const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, mx = p => [(p.lon - lon) * kx, (p.lat - lat) * ky];
     const fwd = proj4("EPSG:4326", utmCrs(r)), [b0, , , b3] = r.bounds, grid = p => { const [X, Y] = fwd.forward([p.lon, p.lat]); return [(X - b0) / 10, (b3 - Y) / 10]; };
@@ -1545,7 +1545,7 @@ async function loadOsm(r) {
     });
     // źródła hałasu: drogi główne, kolej i tramwaje do 500 m, pasy startowe ≥ 1800 m (bez trawiastych) do 5 km
     st.noise = [];
-    E.filter(e => e.type === "way" && e.geometry && e.tags && !e.tags.power && (NZ_L10[e.tags.highway] || NZ_L10[e.tags.railway] || e.tags.aeroway === "runway")).forEach(e => {
+    E.filter(e => e.type === "way" && e.geometry && e.tags && !e.tags.power && !(e.tags.tunnel && e.tags.tunnel !== "no") && e.tags.covered !== "yes" && (NZ_L10[e.tags.highway] || NZ_L10[e.tags.railway] || e.tags.aeroway === "runway")).forEach(e => {
       const kind = e.tags.aeroway === "runway" ? "runway" : NZ_L10[e.tags.highway] ? e.tags.highway : e.tags.railway, P = e.geometry.map(mx);
       if (kind === "runway") { let len = 0; for (let i = 0; i + 1 < P.length; i++) len += Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]);
         if (len < 1800 || /grass|dirt|ground|sand/.test(e.tags.surface || "")) return; }
@@ -1597,17 +1597,18 @@ function renderNoise(r) {
 const NZC = { c: null };
 function drawNoise(g, r, ox, oy, s) {             // izolinie 55 i 65 dB wokół źródeł (szacunek), pasy startowe
   const st = OSM[r.id]; if (!st || !st.ok) return;
+  const px = ox + r.pin[0] * r.px * s, py = oy + r.pin[1] * r.px * s, clip = q => { q.beginPath(); q.arc(px, py, 50 * s, 0, Math.PI * 2); q.clip(); };   // dane tylko do 500 m
   const W = g.canvas.width, H = g.canvas.height, c = NZC.c || (NZC.c = document.createElement("canvas")); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
   const x = c.getContext("2d"), path = q => { x.beginPath(); q.g.forEach(([a, b], i) => i ? x.lineTo(ox + a * s, oy + b * s) : x.moveTo(ox + a * s, oy + b * s)); };
   const k = g.getTransform().a; x.setTransform(k, 0, 0, k, 0, 0); x.lineJoin = x.lineCap = "round";
   for (const [L, col, al] of [[55, "#FFA62B", 0.42], [65, "#E63946", 0.5]]) {
     x.clearRect(0, 0, W, H);
     for (const q of st.noise) if (q.kind !== "runway") { const d = nzDist(q.kind, L); if (d < 5) continue; path(q); x.lineWidth = 2 * d / 10 * s; x.strokeStyle = col; x.stroke(); }
-    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = al; g.drawImage(c, 0, 0); g.restore();
+    g.save(); clip(g); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = al; g.drawImage(c, 0, 0); g.restore();
   }
   g.save(); g.lineJoin = g.lineCap = "round";
-  for (const q of st.noise) { g.beginPath(); q.g.forEach(([a, b], i) => i ? g.lineTo(ox + a * s, oy + b * s) : g.moveTo(ox + a * s, oy + b * s));
-    g.lineWidth = q.kind === "runway" ? 6 : 2; g.strokeStyle = q.kind === "runway" ? "#C77DFF" : q.kind === "rail" || q.kind === "tram" ? "#2B2D42" : "#FFFFFF"; g.setLineDash(q.kind === "rail" ? [6, 4] : []); g.stroke(); }
+  for (const q of st.noise) { if (q.kind !== "runway") { g.save(); clip(g); } g.beginPath(); q.g.forEach(([a, b], i) => i ? g.lineTo(ox + a * s, oy + b * s) : g.moveTo(ox + a * s, oy + b * s));
+    g.lineWidth = q.kind === "runway" ? 6 : 2; g.strokeStyle = q.kind === "runway" ? "#C77DFF" : q.kind === "rail" || q.kind === "tram" ? "#2B2D42" : "#FFFFFF"; g.setLineDash(q.kind === "rail" ? [6, 4] : []); g.stroke(); if (q.kind !== "runway") g.restore(); }
   g.restore();
 }
 const osmKv = l => l.kv ? `${fmt0(l.kv)} kV` : t("osm.kvUnk");
