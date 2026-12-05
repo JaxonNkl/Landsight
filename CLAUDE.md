@@ -47,6 +47,7 @@ Architektura beta (0 zł): raporty liczy **przeglądarka użytkownika** (`site/a
 - Sprawdzenie tłumaczeń: `python3 scripts/check_i18n.py`
 - Build Pages: `./scripts/build_pages.sh` → `_site/` (app.js, i18n.js i styles.css kopiowane do `assets/v/<hash>/` i tam podpinane w index.html; `_headers`: rok dla `assets/v/` i `vendor/`, doba dla `data/`); podgląd: `cd _site && python3 -m http.server 8000`
 - Test dymny (Playwright): `node scripts/smoke.js http://localhost:8000/` (podmienia kafelki CARTO, Overpass, NMPT i Open-Meteo na fikstury; obejmuje widok mobilny)
+- Test e2e silnika w przeglądarce: `node scripts/engine_e2e.js http://localhost:8787/ 52.2297,21.0122 [lat,lon …]` (na `wrangler dev` albo produkcji; czas, MB, wybrane sceny i oceny). Silnik wybiera na dany dzień kafel Sentinel-2 obejmujący całe 4×4 km (`tileCovers`): kafle zachodzą na siebie tylko od wschodu i południa, więc przy zachodniej/północnej krawędzi kwadratu MGRS (np. Rondo Dmowskiego) „własny” kafel pokrywa tylko część obszaru.
 - Test źródeł danych: `node scripts/health.js https://landsight.pl/ [raport.md]` (28 usług, zapytania z wnętrza strony, więc też CORS); workflow `health.yml` codziennie 6:23 UTC zakłada/zamyka zgłoszenie z etykietą `zrodla-danych`. Nowe źródło danych = nowy wpis w `CHECKS`.
 - Wdrożenie: push na `main` uruchamia `pages.yml` (GitHub Pages) i `deploy.yml` (Cloudflare Worker; sekrety CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID).
 - Backend lokalnie: `cd backend && pip install -r requirements.txt && uvicorn api:app --port 7860`
