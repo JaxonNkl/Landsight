@@ -840,6 +840,14 @@ async function loadReliefHi(r) {
 // ---------- temperatura: powierzchnia latem (Landsat 8/9 Collection 2 L2 z Microsoft Planetary Computer, CORS)
 // i powietrze (archiwum ERA5-Land z Open-Meteo, CORS); liczone w przeglądarce, bez pośrednika
 const PC = "https://planetarycomputer.microsoft.com/api/", LST = {}, CLIM = {}, LST_MAX = 6, LST_CHECK = 12;
+// token SAS do COG-ów Landsat (konto landsateuwest, kontener landsat-c2): dwa adresy usługi dają ten sam rodzaj tokenu,
+// a wersja „po kolekcji” potrafi przez kilka godzin zwracać 502 „Backend returned 400”, więc próbujemy obu
+async function pcToken() {
+  for (const path of ["sas/v1/token/landsateuwest/landsat-c2", "sas/v1/token/landsat-c2-l2"]) {
+    try { const j = await (await fetch(PC + path)).json(); if (j && j.token) return j; } catch (e) { /* następny adres */ }
+  }
+  throw new Error("pc token");
+}
 const utmCrs = r => { const c = "EPSG:" + r.epsg; if (!proj4.defs(c)) proj4.defs(c, `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`); return c; };
 async function lsGrid(url, r, nearest) {          // pasmo sceny Landsat → siatka raportu n×n (afinicznie: na 4 km błąd < 1 m), NaN poza danymi
   const im = await (await GeoTIFF.fromUrl(url, { allowFullFile: false })).getImage(), gk = im.getGeoKeys() || {}, e = gk.ProjectedCSTypeGeoKey;
@@ -879,7 +887,7 @@ async function loadLst(r) {
       query: { "eo:cloud_cover": { lt: 50 }, platform: { in: ["landsat-8", "landsat-9"] } }, sortby: [{ field: "properties.eo:cloud_cover", direction: "asc" }],
       fields: { include: ["id", "properties.datetime", "assets.qa_pixel.href", "assets.lwir11.href"], exclude: ["links", "geometry", "bbox", "stac_extensions", "stac_version", "type", "collection"] } };   // tylko potrzebne pola: ~80 kB zamiast ~3,3 MB
     const [sr, tk] = await Promise.all([fetch(PC + "stac/v1/search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(x => x.json()),
-      fetch(PC + "sas/v1/token/landsat-c2-l2").then(x => x.json())]);
+      pcToken()]);
     const seen = new Set(), cand = (sr.features || []).filter(f => /-0[678]-/.test(f.properties.datetime.slice(4, 8)))
       .filter(f => { const d = f.properties.datetime.slice(0, 10); if (seen.has(d)) return false; seen.add(d); return true; }).slice(0, LST_CHECK);
     const sign = u => u + (u.includes("?") ? "&" : "?") + tk.token, n = r.px, NN = n * n, ok = []; st.pending = 0;
