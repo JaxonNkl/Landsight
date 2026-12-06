@@ -73,6 +73,13 @@ jobs:
           # identyfikator tylko z listy przestrzeni (nigdy z komunikatów wranglera, w których bywa identyfikator konta)
           if [[ "$KV_ID" =~ ^[0-9a-f]{32}$ ]]; then printf '\n[[kv_namespaces]]\nbinding = "REPORTS"\nid = "%s"\n' "$KV_ID" >> wrangler.toml; echo "KV: przestrzeń landsight-reports podpięta"
           else echo "::warning::Brak przestrzeni KV landsight-reports (token Cloudflare bez uprawnienia Workers KV Storage: Edit?): przycisk udostępniania daje link, który liczy raport od nowa."; fi
+          # trwały cache wolnych źródeł (GUGiK, powiaty, gminy): kubeł R2 „landsight-cache” z regułą usuwania po 35 dniach.
+          # Wymaga włączonego R2 na koncie (w panelu Cloudflare, z metodą płatności; darmowy limit 10 GB i 1 mln zapisów
+          # miesięcznie) i uprawnienia tokenu Workers R2 Storage: Edit. Bez R2 Worker używa KV z dobowym limitem zapisów.
+          if npx wrangler r2 bucket info landsight-cache >/dev/null 2>&1 || npx wrangler r2 bucket create landsight-cache >/dev/null 2>&1; then
+            npx wrangler r2 bucket lifecycle list landsight-cache 2>/dev/null | grep -q expire-35d || npx wrangler r2 bucket lifecycle add landsight-cache expire-35d --expire-days 35 --force >/dev/null 2>&1 || echo "::warning::Nie udało się dodać reguły usuwania po 35 dniach w kuble R2 landsight-cache."
+            printf '\n[[r2_buckets]]\nbinding = "CACHE"\nbucket_name = "landsight-cache"\n' >> wrangler.toml; echo "R2: kubeł landsight-cache podpięty"
+          else echo "::notice::Brak R2 (nie włączone na koncie albo token bez uprawnienia Workers R2 Storage: Edit): trwały cache w KV z limitem zapisów."; fi
           if [ -n "$CUSTOM_DOMAIN" ]; then
             sed -i "s|^workers_dev = true|workers_dev = true\nroutes = [{ pattern = \"$CUSTOM_DOMAIN\", custom_domain = true }, { pattern = \"www.$CUSTOM_DOMAIN\", custom_domain = true }]|" wrangler.toml
           fi

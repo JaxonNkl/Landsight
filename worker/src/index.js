@@ -143,38 +143,74 @@ async function mpzp(lat, lon) {
   return { status, plan: plan && plan.name ? plan : null, zones: zones.slice(0, 4), source: "KIMPZP GUGiK" };
 }
 
-// ---------------------------------------------------------------- trwały cache wolnych źródeł (GUGiK NMT/NMPT)
+// ---------------------------------------------------------------- trwały cache wolnych i zawodnych źródeł
 // Cache brzegu (caches.default) jest osobny w każdej serwerowni Cloudflare i bywa czyszczony, a GUGiK liczy nowy wycinek
-// NMPT nawet ponad 90 s. Drugą warstwą jest KV (globalne, ta sama przestrzeń co udostępnione raporty, klucze „c:…”).
-// Darmowy plan KV ma 1000 zapisów na dobę dla całego konta (też dla udostępnień), więc zapisy cache mają własny dobowy
-// limit (licznik w cache brzegu, w przybliżeniu na serwerownię); po jego przekroczeniu zostaje sam cache brzegu.
-const KV_CACHE_DAILY = 500, KV_MAX = 20 * 1024 * 1024;
-const kvKey = key => "c:" + new URL(key.url).pathname.slice(5) + new URL(key.url).search;   // „/api/nmt?…” → „c:nmt?…”
+// NMPT nawet ponad 90 s, serwery powiatów (KIUT) i gmin (KIMPZP) często nie odpowiadają. Druga, globalna warstwa:
+// - R2 (wiązanie CACHE, kubeł „landsight-cache” z regułą usuwania po 35 dniach), gdy konto ma włączone R2: darmowy limit
+//   1 mln zapisów i 10 GB miesięcznie, więc trzymamy wszystko (NMT, NMPT, KIUT, plan miejscowy);
+// - inaczej KV (wiązanie REPORTS, klucze „c:…”): darmowy plan ma 1000 zapisów na dobę dla całego konta (też dla
+//   udostępnień), więc tylko NMT i NMPT i najwyżej 500 zapisów cache na dobę (licznik w cache brzegu, na serwerownię).
+// Wpis ma czas zapisu (t): świeży zwracamy od razu, starszy tylko wtedy, gdy źródło nie odpowie („ostatnia dobra kopia”).
+const KV_CACHE_DAILY = 500, DUR_MAX = 20 * 1024 * 1024;
+const durKey = key => new URL(key.url).pathname.slice(5) + new URL(key.url).search;   // „/api/nmt?…” → „nmt?…”
 const KEEP = ["content-type", "cache-control", "x-kiut-host", "access-control-expose-headers"];
+async function durGet(key, env, kv) {
+  try {
+    if (env.CACHE) {
+      const o = await env.CACHE.get(durKey(key)); if (!o) return null;
+      const m = o.customMetadata || {};
+      return { buf: await o.arrayBuffer(), h: m.h ? JSON.parse(m.h) : {}, t: +m.t || 0 };
+    }
+    if (kv && env.REPORTS) {
+      const v = await env.REPORTS.getWithMetadata("c:" + durKey(key), { type: "arrayBuffer" }); if (!v || !v.value) return null;
+      const m = v.metadata || {};
+      return { buf: v.value, h: m.h || {}, t: +m.t || 0 };
+    }
+  } catch (e) { /* chwilowy błąd magazynu: jak brak wpisu */ }
+  return null;
+}
+async function durPut(key, buf, headers, env, kv, ttl) {
+  if (buf.byteLength > DUR_MAX) return;
+  const h = {}; for (const k of KEEP) { const v = headers.get(k); if (v) h[k] = v; }
+  try {
+    if (env.CACHE) { await env.CACHE.put(durKey(key), buf, { customMetadata: { h: JSON.stringify(h), t: String(Date.now()) } }); return; }
+    if (!kv || !env.REPORTS) return;
+    const day = new Date().toISOString().slice(0, 10), ck = new Request(`https://cache.landsight/kvw?d=${day}`);
+    const seen = await caches.default.match(ck), n = seen ? +(await seen.text()) || 0 : 0;
+    if (n >= KV_CACHE_DAILY) return;
+    await env.REPORTS.put("c:" + durKey(key), buf, { expirationTtl: ttl, metadata: { h, t: Date.now() } });
+    await caches.default.put(ck, new Response(String(n + 1), { headers: { "cache-control": "public, max-age=90000" } }));
+  } catch (e) { /* limit zapisów albo chwilowy błąd: zostaje cache brzegu */ }
+}
+// odczyt bez sprawdzania wieku (NMT i NMPT się nie starzeją w ciągu 30 dni)
 async function cacheGet(key, env, ctx) {
   const hit = await caches.default.match(key);
   if (hit) return hit;
-  if (!env.REPORTS) return null;
-  let v = null; try { v = await env.REPORTS.getWithMetadata(kvKey(key), { type: "arrayBuffer" }); } catch (e) { v = null; }
-  if (!v || !v.value) return null;
-  const res = new Response(v.value, { headers: (v.metadata && v.metadata.h) || {} });
+  const d = await durGet(key, env, true);
+  if (!d) return null;
+  const res = new Response(d.buf, { headers: d.h });
   ctx.waitUntil(caches.default.put(key, res.clone()));
   return res;
 }
-function cachePut(key, buf, headers, env, ctx, ttl) {
+function cachePut(key, buf, headers, env, ctx, ttl, kv = true) {
   ctx.waitUntil(caches.default.put(key, new Response(buf, { headers })));
-  if (env.REPORTS) ctx.waitUntil(kvPut(key, buf, headers, env, ttl));
+  ctx.waitUntil(durPut(key, buf, headers, env, kv, ttl));
 }
-async function kvPut(key, buf, headers, env, ttl) {
-  if (buf.byteLength > KV_MAX) return;
-  const day = new Date().toISOString().slice(0, 10), ck = new Request(`https://cache.landsight/kvw?d=${day}`);
-  const seen = await caches.default.match(ck), n = seen ? +(await seen.text()) || 0 : 0;
-  if (n >= KV_CACHE_DAILY) return;
-  const h = {}; for (const k of KEEP) { const v = headers.get(k); if (v) h[k] = v; }
-  try {
-    await env.REPORTS.put(kvKey(key), buf, { expirationTtl: ttl, metadata: { h } });
-    await caches.default.put(ck, new Response(String(n + 1), { headers: { "cache-control": "public, max-age=90000" } }));
-  } catch (e) { /* limit zapisów konta albo chwilowy błąd KV: zostaje cache brzegu */ }
+// źródła, które się zmieniają (sieci GESUT, plany miejscowe): świeże przez o.fresh s, ostatnia dobra kopia do o.keep s.
+// produce() → { buf, headers } albo { error: Response }; bez dobrej kopii zwracamy błąd źródła.
+async function cached(key, env, ctx, o, produce) {
+  const hit = await caches.default.match(key);
+  if (hit) return hit;
+  const d = await durGet(key, env, o.kv);
+  if (d && Date.now() - (d.t || 0) < o.fresh * 1000) { const res = new Response(d.buf, { headers: d.h }); ctx.waitUntil(caches.default.put(key, res.clone())); return res; }
+  const p = await produce();
+  if (p.buf) { cachePut(key, p.buf, p.headers, env, ctx, o.keep, o.kv); return new Response(p.buf, { headers: p.headers }); }
+  if (d && Date.now() - (d.t || 0) < o.keep * 1000) {
+    const h = new Headers(d.h); h.set("cache-control", "no-store"); h.set("x-stale", String(Math.round((Date.now() - d.t) / 86400000)));
+    h.set("access-control-expose-headers", [h.get("access-control-expose-headers"), "x-stale"].filter(Boolean).join(", "));
+    return new Response(d.buf, { headers: h });
+  }
+  return p.error;
 }
 
 async function handleApi(req, url, ctx, env) {
@@ -197,13 +233,13 @@ async function handleApi(req, url, ctx, env) {
   if (p === "/api/mpzp" && req.method === "GET") {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon"));
     if (!(lat > 48.9 && lat < 55 && lon > 14 && lon < 24.2)) return json({ error: "bad_request" }, 400);
-    const key = new Request(`https://cache.landsight/mpzp?v=1&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`);
-    const hit = await caches.default.match(key);
-    if (hit) return hit;
-    const out = await mpzp(lat, lon);
-    const res = json(out, 200, { "cache-control": out.status === "unavailable" ? "no-store" : "public, max-age=604800" });
-    if (out.status !== "unavailable") ctx.waitUntil(caches.default.put(key, res.clone()));
-    return res;
+    const key = new Request(`https://cache.landsight/api/mpzp?v=1&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`);
+    // serwery gmin często nie odpowiadają: świeże 7 dni, potem ostatnia dobra odpowiedź do 35 dni, gdy gmina milczy (tylko z R2)
+    return cached(key, env, ctx, { fresh: 7 * 86400, keep: 35 * 86400, kv: false }, async () => {
+      const out = await mpzp(lat, lon);
+      if (out.status === "unavailable") return { error: json(out, 200, { "cache-control": "no-store" }) };
+      return { buf: new TextEncoder().encode(JSON.stringify(out)).buffer, headers: new Headers({ "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=604800" }) };
+    });
   }
 
   if (p === "/api/reverse" && req.method === "GET") {
@@ -323,7 +359,7 @@ async function handleApi(req, url, ctx, env) {
           await w.write(enc.encode(body));
           const hd = new Headers({ "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=2592000" });
           await caches.default.put(key, new Response(body, { headers: hd }));
-          if (env.REPORTS) await kvPut(key, new TextEncoder().encode(body), hd, env, 30 * 86400);
+          await durPut(key, new TextEncoder().encode(body).buffer, hd, env, true, 30 * 86400);
         } else await w.write(enc.encode(`nmpt_unavailable ${why}\n`));
         await w.close();
       } catch (e) { /* klient się rozłączył; pełna odpowiedź i tak jest już w cache */ }
@@ -367,8 +403,8 @@ async function handleApi(req, url, ctx, env) {
       bb[2] - bb[0] > 500 || bb[3] - bb[1] > 500 || bb[0] < 140000 || bb[2] > 900000 || bb[1] < 120000 || bb[3] > 800000) return json({ error: "bad_request" }, 400);
     const r4 = bb.map(v => Math.round(v));
     const key = new Request(`${url.origin}/api/kiut?v=1&layer=${layer}&bbox=${r4.join(",")}&px=${px}`);
-    const hit = await caches.default.match(key);
-    if (hit) return hit;
+    // sieci zmieniają się rzadko: świeże 7 dni, a gdy serwer powiatu nie odpowiada, ostatnia dobra kopia do 35 dni (tylko z R2)
+    return cached(key, env, ctx, { fresh: 7 * 86400, keep: 35 * 86400, kv: false }, async () => {
     const u = "https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaUzbrojeniaTerenu?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap" +
       `&LAYERS=${layer}&STYLES=&SRS=EPSG:2180&BBOX=${r4.join(",")}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/png&TRANSPARENT=TRUE`;
     // przekierowania po kolei, żeby znać serwer powiatu (do komunikatu i diagnostyki)
@@ -384,15 +420,14 @@ async function handleApi(req, url, ctx, env) {
         at = new URL(loc, at).toString(); host = new URL(at).hostname;
         if (!at.startsWith("https://") && !at.startsWith("http://")) break;
       }
-    } catch (e) { return json({ error: "kiut_unavailable", host, reason: e.name === "TimeoutError" ? "timeout" : "fetch" }, 502, { "cache-control": "no-store" }); }
+    } catch (e) { return { error: json({ error: "kiut_unavailable", host, reason: e.name === "TimeoutError" ? "timeout" : "fetch" }, 502, { "cache-control": "no-store" }) }; }
     const ct = r.headers.get("content-type") || "";
     if (!r.ok || !ct.startsWith("image/")) {
       const txt = ct.startsWith("image/") ? "" : (await r.text()).replace(/\s+/g, " ").slice(0, 200);
-      return json({ error: "kiut_unavailable", host, status: r.status, reason: txt }, 502, { "cache-control": "no-store" });
+      return { error: json({ error: "kiut_unavailable", host, status: r.status, reason: txt }, 502, { "cache-control": "no-store" }) };
     }
-    const res = new Response(r.body, { headers: { "content-type": ct, "cache-control": "public, max-age=604800", "x-kiut-host": host, "access-control-expose-headers": "x-kiut-host" } });
-    ctx.waitUntil(caches.default.put(key, res.clone()));
-    return res;
+    return { buf: await r.arrayBuffer(), headers: new Headers({ "content-type": ct, "cache-control": "public, max-age=604800", "x-kiut-host": host, "access-control-expose-headers": "x-kiut-host" }) };
+    });
   }
 
   if (p === "/api/stac" && req.method === "POST") {

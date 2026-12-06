@@ -65,7 +65,7 @@ Wersja na Cloudflare liczy raport dla każdego adresu lub numeru działki w Pols
 
 **Niezawodność źródeł.** Raport korzysta z kilkunastu publicznych usług. Niektóre bywają wolne (GUGiK liczy model budynków i drzew dla nowego miejsca od 15 s do ponad 90 s) albo niedostępne (serwery powiatów, gmin, Overpass).
 
-- Wolne wyniki Worker zapisuje w cache brzegu i w KV na 30 dni, więc liczą się raz.
+- Wolne i zawodne wyniki (modele terenu GUGiK, mapy uzbrojenia powiatów, plany miejscowe) Worker zapisuje w cache brzegu i w R2 (bez R2: KV, tylko modele terenu). Model terenu liczy się raz na 30 dni, a gdy powiat albo gmina nie odpowiada, raport dostaje ostatnią dobrą kopię (do 35 dni).
 - Model terenu do widoku 3D zamawiamy z wyprzedzeniem.
 - Czego nie udało się sprawdzić, raport i PDF pokazują jako „brak danych” albo „nie sprawdzono”.
 - Codzienny test 28 źródeł (`scripts/health.js`, workflow `health.yml`) zakłada zgłoszenie, gdy coś przestaje działać.
