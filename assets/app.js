@@ -311,7 +311,8 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
+  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
+  if (API) setTimeout(() => { if (state.loc === id) (T3MOD = T3MOD || import("./terrain3d.js")).then(m => m.warmTerrain(r), () => { T3MOD = null; }); }, 4000);   // LiDAR do widoku 3D z wyprzedzeniem, gdy reszta raportu już się wczytuje   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
@@ -2790,6 +2791,8 @@ async function exportPdf() {
     for (let i = 0; i < 60 && !aerBest(r) && !(AER.id === r.id && AER.failed); i++) await new Promise(f => setTimeout(f, 250)); }
   loadLst(r); if (API) { loadMpzpMap(r); if (r.isok) loadIsokHi(r); }
   for (let i = 0; i < 80 && [MPT[r.id], ISOKHI[r.id], MEDIA[r.id], LST[r.id]].some(q => q && q.busy); i++) await new Promise(f => setTimeout(f, 250));
+  // lista kontrolna: do ~20 s na źródła, które jeszcze odpowiadają (NMPT GUGiK potrafi liczyć ponad minutę); co nie zdąży, w PDF jako „nie sprawdzono”
+  for (let i = 0; i < 80 && verdictItems(r).some(x => x.st === "wait"); i++) await new Promise(f => setTimeout(f, 250));
   try {
     await loadScript("assets/vendor/jspdf-3.0.1.js");
     const [reg, bold] = await Promise.all([fontB64("assets/vendor/fonts/Inter-Regular.ttf"), fontB64("assets/vendor/fonts/Inter-Bold.ttf")]);
@@ -2820,7 +2823,7 @@ async function exportPdf() {
       const cnt = {}; pmx.items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
       para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
     const lsx = LST[r.id], clx = CLIM[r.id];
-    const vdx = verdictItems(r).filter(i => i.st !== "wait");
+    const vdx = verdictItems(r).map(i => i.st === "wait" ? { ...i, st: "na", txt: t("pdf.notChecked") } : i);
     if (vdx.length) { y += 1; para(t("pdf.verdict"), M, W, 9, C.ink, "bold"); y += 0.6;
       vdx.forEach(i => {   // kropka w kolorze statusu, pogrubiona nazwa i status, potem opis
         const col = i.st === "bad" ? C.bad : i.st === "warn" ? C.warn : i.st === "good" ? C.good : C.ink3, head = `${t("vd.k." + i.k)} · ${t("vd.s." + i.st)}: `;

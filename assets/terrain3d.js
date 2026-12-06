@@ -76,11 +76,11 @@ function makeAoi(r, scope) {
   return { w: x1 - x0, h: y1 - y0, pl, bb, x0, y1, ru, rv, scope };
 }
 
+const nmtPx = a => a.scope === "plot" ? Math.min(1300, Math.max(100, Math.round(a.bb[2] - a.bb[0]))) : 1024;
 // LiDAR GUGiK przez Workera: obszar 1024 px na ~4,1 km (≈ 4 m), zbliżenie ~1 px na 1 m (natywna siatka NMT), wartości float32
 async function elevLidar(a) {
   if (!window.GeoTIFF) await loadScript("assets/vendor/geotiff-2.1.3.js");
-  const px = a.scope === "plot" ? Math.min(1300, Math.max(100, Math.round(a.bb[2] - a.bb[0]))) : 1024;
-  const res = await fetch(`api/nmt?bbox=${a.bb.join(",")}&px=${px}`);
+  const res = await fetch(`api/nmt?bbox=${a.bb.join(",")}&px=${nmtPx(a)}`);
   if (!res.ok) throw new Error("nmt " + res.status);
   const img = await (await GeoTIFF.fromArrayBuffer(await res.arrayBuffer())).getImage();
   const [raw] = await img.readRasters(), w = img.getWidth(), h = img.getHeight(), [bx0, by0, bx1, by1] = img.getBoundingBox();
@@ -671,6 +671,18 @@ async function start(host, r, o, S, off) {
     S.lidar = "ok"; applyDetail(); srcNote(); host.dataset.lidar = "1";
   }, e => { if (!S.dead) { console.warn("LiDAR:", e.message); S.lidar = "fail"; S.src = "report"; srcNote(); } });
   window.LS_T3D = S;   // do testów
+}
+
+// ---------------------------------------------------------------- zamówienie z wyprzedzeniem
+// Worker pobiera LiDAR obu zakresów widoku 3D (okolica i zbliżenie działki) do cache, zanim ktoś kliknie „3D”:
+// nowy obszar GUGiK liczy ~5–15 s. Te same bbox i px co w elevLidar, więc klucze cache się zgadzają. Tylko z API.
+export function warmTerrain(r) {
+  if (!window.proj4 || !r || !r.bounds || !r.epsg) return;
+  if (!proj4.defs(PL1992)) proj4.defs(PL1992, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
+  for (const scope of ["area", "plot"]) {
+    const a = makeAoi(r, scope);
+    fetch(`api/nmt?bbox=${a.bb.join(",")}&px=${nmtPx(a)}&warm=1`).catch(() => {});
+  }
 }
 
 // ---------------------------------------------------------------- osobna strona teren3d.html?id=<demo>
