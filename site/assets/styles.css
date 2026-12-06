@@ -680,7 +680,7 @@ button.link{border:0;background:none;padding:0;color:var(--accent);font:inherit;
 .air-bar b{position:absolute;top:-3px;width:2px;height:11px;background:var(--ink)}
 .air-cap{font-size:12.5px;color:var(--ink-3);margin:4px 0 2px}
 
-/* ---- teren 3D (teren3d.html, prototyp) ---- */
+/* ---- teren 3D (teren3d.html i widok „3D” mapy raportu: #t3d.t3-embed) ---- */
 .t3-page{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--frame);color:var(--frame-ink)}
 .t3-page::before{background:var(--frame)}
 .t3-bar{display:flex;align-items:center;gap:14px;padding:10px max(16px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--frame-line);flex:none}
@@ -694,8 +694,10 @@ button.link{border:0;background:none;padding:0;color:var(--accent);font:inherit;
 #t3-cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
 .t3-status{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);background:var(--surface);color:var(--ink);padding:10px 14px;border-radius:var(--r);box-shadow:var(--shadow);max-width:80%;text-align:center}
 .t3-status.err{color:var(--bad)}
+.t3-hint{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(7,10,16,.78);color:var(--frame-ink);padding:10px 16px;border-radius:var(--r);font-size:14px;pointer-events:none;text-align:center}
 .t3-hover{position:absolute;left:12px;bottom:34px;font-size:13px;text-shadow:0 1px 3px var(--frame);pointer-events:none}
-.t3-help{position:absolute;left:12px;bottom:10px;font-size:12px;opacity:.6;pointer-events:none}
+.t3-help{position:absolute;left:12px;bottom:10px;right:12px;font-size:12px;color:var(--frame-ink);opacity:.6;pointer-events:none}
+.t3-hover{color:var(--frame-ink)}
 .t3-panel{background:var(--surface);color:var(--ink);border-left:1px solid var(--line);padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:16px}
 .t3-row{display:flex;flex-direction:column;gap:6px}
 .t3-lbl{display:flex;justify-content:space-between;gap:8px;font-weight:600;font-size:13.5px}
@@ -714,3 +716,22 @@ button.link{border:0;background:none;padding:0;color:var(--accent);font:inherit;
   .t3-panel{border-left:0;border-top:1px solid var(--line);max-height:44dvh;gap:12px}
   .t3-badge,.t3-help,.t3-title{display:none}
 }
+/* w raporcie: kwadrat jak mapa 2D, ustawienia pod spodem w dwóch kolumnach; jeden palec przewija stronę */
+.map.is3d>:not(.map-toolbar):not(#t3d){display:none!important}
+#t3d{display:none}
+.map.is3d #t3d{display:block}
+.t3-embed .t3-stage{position:relative;aspect-ratio:1/1;max-width:100%;border-radius:6px;overflow:hidden;background:var(--frame);color:var(--frame-ink)}
+.t3-embed #t3-cv{touch-action:pan-y}
+.t3-embed .t3-panel{border:0;padding:14px 6px 6px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px;overflow:visible;background:transparent;color:var(--frame-ink)}
+.t3-embed .t3-lbl output{color:var(--frame-ink);opacity:.7}
+.t3-embed .t3-note{color:var(--frame-ink);opacity:.6}
+.t3-embed .t3-seg{border-color:var(--frame-line);background:#0F141E}
+.t3-embed .t3-seg button{background:transparent;color:#A9B3C6}
+.t3-embed .t3-seg button+button{border-left-color:var(--frame-line)}
+.t3-embed .t3-seg button[aria-pressed=true]{background:#E6EBF4;color:#0A0E15}
+.t3-embed .t3-btn{color:var(--frame-ink);border-color:var(--frame-line)}
+.t3-embed .t3-wide{grid-column:1/-1}
+.t3-embed .t3-note{margin-top:0}
+.t3-embed .t3-status{top:50%}
+@media (max-width:560px){.t3-embed .t3-panel{grid-template-columns:1fr}}
+.lyr.lyr-3d{font-weight:600;letter-spacing:.02em}

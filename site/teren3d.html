@@ -16,42 +16,10 @@
   <span class="t3-badge eyebrow" data-i18n="t3d.badge">Prototyp</span>
   <label class="t3-loc"><span class="sr" data-i18n="t3d.loc">Lokalizacja</span><select id="t3-loc"></select></label>
 </header>
-<main class="t3-main">
-  <div class="t3-stage">
-    <canvas id="t3-cv" data-i18n-attr="aria-label:t3d.canvas"></canvas>
-    <p id="t3-status" class="t3-status" role="status"></p>
-    <p id="t3-hover" class="t3-hover mono" aria-live="off"></p>
-    <p class="t3-help" data-i18n="t3d.help">Przeciągnij: obrót · prawy przycisk / dwa palce: przesuwanie · kółko / szczypanie: przybliżenie</p>
-  </div>
-  <aside class="t3-panel" data-i18n-attr="aria-label:t3d.controls">
-    <div class="t3-row">
-      <span class="t3-lbl" data-i18n="t3d.surface">Powierzchnia</span>
-      <div class="t3-seg" role="group">
-        <button type="button" id="t3-mode-0" data-i18n="t3d.mode0">Zdjęcie lotnicze</button>
-        <button type="button" id="t3-mode-1" data-i18n="t3d.mode1">Satelita</button>
-        <button type="button" id="t3-mode-2" data-i18n="t3d.mode2">Wysokości</button>
-      </div>
-    </div>
-    <label class="t3-row"><span class="t3-lbl"><span data-i18n="t3d.detail">Szczegółowość</span><output id="t3-detail-v" class="mono"></output></span>
-      <input id="t3-detail" type="range" min="0" max="100" step="1"></label>
-    <label class="t3-row"><span class="t3-lbl"><span data-i18n="t3d.exag">Skala wysokości</span><output id="t3-exag-v" class="mono"></output></span>
-      <input id="t3-exag" type="range" min="1" max="10" step="0.5"></label>
-    <label class="t3-row"><span class="t3-lbl"><span data-i18n="t3d.spacing">Odstęp warstwic</span><output id="t3-spacing-v" class="mono"></output></span>
-      <input id="t3-spacing" type="range" min="0" max="5" step="1"></label>
-    <label class="t3-row"><span class="t3-lbl"><span data-i18n="t3d.level">Poziom wody</span><output id="t3-level-v" class="mono"></output></span>
-      <input id="t3-level" type="range"></label>
-    <p class="t3-note" data-i18n="t3d.levelNote">Ilustracja: woda rozlewa się od rzek i najniższego brzegu obszaru, zagłębienia bez połączenia zostają suche. To nie jest mapa zagrożenia powodziowego (tę pokazuje raport z map ISOK).</p>
-    <div class="t3-row t3-toggles">
-      <label><input id="t3-pulse" type="checkbox"> <span data-i18n="t3d.pulse">Pulsujące warstwice</span></label>
-      <label><input id="t3-rotate" type="checkbox"> <span data-i18n="t3d.rotate">Obrót</span></label>
-      <button type="button" id="t3-reset" class="btn btn-ghost t3-btn" data-i18n="t3d.reset">Resetuj widok</button>
-    </div>
-    <p id="t3-src" class="t3-note"></p>
-  </aside>
-</main>
+<main class="t3-main" id="t3-host"></main>
 <script src="assets/config.js"></script>
 <script src="assets/vendor/proj4-2.15.0.js"></script>
 <script src="assets/i18n.js"></script>
-<script type="module" src="assets/terrain3d.js"></script>
+<script type="module">import { page } from "./assets/terrain3d.js"; page();</script>
 </body>
 </html>

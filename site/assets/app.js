@@ -64,7 +64,7 @@ async function loadContent() {
 async function setLang(l) {
   if (!DICT[l] || l === LANG) return; LANG = l; ls.set("landsight.lang", l);
   applyStatic(); await loadContent();
-  if (mapReady) { renderChips(); bindAskChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); }
+  if (mapReady) { renderChips(); bindAskChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); if (state.t3) set3d(true); }
   if ($("v-porownaj").classList.contains("on")) renderCmp();
 }
 document.addEventListener("click", e => {
@@ -305,7 +305,7 @@ function resizeMap() {
 }
 async function selectLoc(id, force) {
   if (!R[id]) return; if (!force && state.loc === id && mapReady && comp.id === id) return;
-  if (state.loc !== id) state.layer = "aerial";   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego
+  if (state.loc !== id) { state.layer = "aerial"; if (state.t3) set3d(false); }   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego (i mapy 2D)
   state.loc = id; if (!isDyn(id)) ls.set("landsight.loc", id); const r = R[id];
   if (!mapReady) return;
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
@@ -335,6 +335,22 @@ async function selectLoc(id, force) {
   loadLabels(r);
   $("loading").hidden = true; resizeMap(); updateReadout(null);
 }
+// widok terenu 3D (terrain3d.js z three.js, wczytywane dopiero przy pierwszym włączeniu) zamiast mapy 2D w tej samej sekcji;
+// wybór warstwy 2D albo innego adresu go zamyka; przy zmianie języka budowany od nowa
+let T3 = null, T3MOD = null;
+async function set3d(on) {
+  state.t3 = on; const r = R[state.loc];
+  $("layers").closest(".map").classList.toggle("is3d", on);
+  document.querySelectorAll("#layers [data-t3d]").forEach(b => b.setAttribute("aria-pressed", on));
+  if (T3 && (!on || T3.id !== state.loc || T3.lang !== LANG)) { T3.ctl.destroy(); T3 = null; }
+  if (!on) { resizeMap(); return; }
+  if (T3 || !r) return;
+  let mod;
+  try { T3MOD = T3MOD || import("./terrain3d.js"); mod = await T3MOD; }
+  catch (e) { console.error(e); T3MOD = null; set3d(false); return; }
+  if (!state.t3 || state.loc !== r.id || T3) return;
+  T3 = { id: r.id, lang: LANG, ctl: mod.mount($("t3d"), r, { t, fmt: (v, d = 0) => fmt(v, d), asset, api: API, embed: true }) };
+}
 // warstwy: kilka głównych jako zakładki, reszta w menu „Więcej warstw” pogrupowana tematycznie
 const LY_MAIN = ["aerial", "rgb", "event", "isok", "mpzp"];
 const LY_GROUPS = [["risk", ["flood", "water", "slide", "noise", "heat"]], ["near", ["permits", "media", "osm", "view", "sun", "change"]], ["land", ["relief", "landcover", "ndvi"]]];
@@ -348,7 +364,8 @@ function renderLayers(r) {
   $("layers").innerHTML = `<div class="lyr-seg">` + main.map(l => `<button class="lyr${l.event ? " event" : ""}" data-layer="${l.id}" aria-pressed="${state.layer === l.id}">${lySw(l)}${esc(t("ly." + l.id))}</button>`).join("") + `</div>` +
     `<div class="lyr-dd"><button class="lyr lyr-menu" data-more="1" aria-haspopup="true" aria-expanded="${!!state.moreLayers}"></button>` +
     `<div class="lyr-pop" role="menu"${state.moreLayers ? "" : " hidden"}>` + groups.map(([g, a]) => `<div class="lyr-g"><p>${esc(t("lyg." + g))}</p>` +
-      a.map(l => `<button class="lyr-i" role="menuitemradio" data-layer="${l.id}" aria-pressed="${state.layer === l.id}" aria-checked="${state.layer === l.id}">${lySw(l)}<span>${esc(t("ly." + l.id))}</span></button>`).join("") + `</div>`).join("") + `</div></div>`;
+      a.map(l => `<button class="lyr-i" role="menuitemradio" data-layer="${l.id}" aria-pressed="${state.layer === l.id}" aria-checked="${state.layer === l.id}">${lySw(l)}<span>${esc(t("ly." + l.id))}</span></button>`).join("") + `</div>`).join("") + `</div></div>` +
+    `<button class="lyr lyr-3d" data-t3d="1" aria-pressed="${!!state.t3}" title="${esc(t("ly.3dLabel"))}" aria-label="${esc(t("ly.3dLabel"))}">${esc(t("ly.3d"))}</button>`;
   setLayer(state.layer);
 }
 // przycisk menu pokazuje nazwę wybranej warstwy z menu (albo „Więcej warstw”)
@@ -2302,7 +2319,8 @@ function bindMap() {
   $("lbl").addEventListener("change", e => { LBL.on = e.target.checked; ls.set("landsight.labels", LBL.on ? "1" : "0"); $("lbl-attr").hidden = !LBL.on; draw(); });
   $("layers").addEventListener("click", e => {
     if (e.target.closest("[data-more]")) { state.moreLayers = !state.moreLayers; syncLayerMenu(); if (state.moreLayers) document.querySelector("#layers .lyr-i")?.focus({ preventScroll: true }); return; }
-    const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); state.moreLayers = false; setLayer(b.dataset.layer); } });
+    if (e.target.closest("[data-t3d]")) { state.moreLayers = false; syncLayerMenu(); stopPlay(); set3d(!state.t3); return; }
+    const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); state.moreLayers = false; if (state.t3) set3d(false); setLayer(b.dataset.layer); } });
   const closeMenu = f => { if (!state.moreLayers) return; state.moreLayers = false; syncLayerMenu(); if (f) document.querySelector("#layers .lyr-menu")?.focus(); };
   document.addEventListener("pointerdown", e => { if (!e.target.closest(".lyr-dd")) closeMenu(); });
   $("layers").addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(true); });

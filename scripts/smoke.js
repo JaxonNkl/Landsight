@@ -41,6 +41,14 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
     await p.goto(`${base}?lang=${lang}${hash}`); await p.waitForTimeout(1800);
     if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errs.push(`${lang}/${name}: poziomy scroll`);
     if (out) await p.screenshot({ path: `${out}/${lang}-${name}.png`, fullPage: true });
+    if (name === "demo" || name === "mobile") {      // widok 3D w raporcie: włącza się, nie rozpycha strony, wybór warstwy 2D go zamyka
+      await p.click("#layers [data-t3d]");
+      await p.waitForSelector("#t3d[data-ready]", { timeout: 60000 }).catch(() => errs.push(`${lang}/${name}: widok 3D w raporcie się nie wczytał`));
+      if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errs.push(`${lang}/${name}-3d: poziomy scroll`);
+      if (out) await p.screenshot({ path: `${out}/${lang}-${name}-3d.png`, fullPage: true });
+      await p.click('#layers .lyr-seg [data-layer="rgb"]'); await p.waitForTimeout(300);
+      if (await p.evaluate(() => document.querySelector(".map").classList.contains("is3d") || !!document.getElementById("t3d").childElementCount)) errs.push(`${lang}/${name}: widok 3D nie zamknął się po wyborze warstwy`);
+    }
     await p.close();
   }
   // teren 3D (teren3d.html): bez API model z raportu; zdjęcie lotnicze podmienione, suwaki i tryby przełączane

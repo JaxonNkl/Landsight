@@ -19,8 +19,9 @@ printf 'window.LS_CONFIG = { api: %s, print: true };\n' "$API" > _site/assets/co
 } > _site/index.html
 # pliki strony pod adresem z hashem treści (assets/v/<hash>/), więc przeglądarka trzyma je rok bez sprawdzania;
 # biblioteki w vendor/ mają wersję w nazwie, dane demo zmieniają się rzadko (_headers czyta Cloudflare Workers i Pages)
-H=$(cat site/assets/app.js site/assets/i18n.js site/assets/styles.css | sha256sum | cut -c1-10)
-mkdir -p "_site/assets/v/$H" && cp site/assets/app.js site/assets/i18n.js site/assets/styles.css "_site/assets/v/$H/"
+# terrain3d.js obok app.js, bo app.js wczytuje go przez import("./terrain3d.js")
+H=$(cat site/assets/app.js site/assets/i18n.js site/assets/styles.css site/assets/terrain3d.js | sha256sum | cut -c1-10)
+mkdir -p "_site/assets/v/$H" && cp site/assets/app.js site/assets/i18n.js site/assets/styles.css site/assets/terrain3d.js "_site/assets/v/$H/"
 sed -i "s#\"assets/app.js\"#\"assets/v/$H/app.js\"#; s#\"assets/i18n.js\"#\"assets/v/$H/i18n.js\"#; s#\"assets/styles.css\"#\"assets/v/$H/styles.css\"#" _site/index.html
 grep -q "assets/v/$H/app.js" _site/index.html || { echo "build: brak odnośnika do assets/v/$H/app.js" >&2; exit 1; }
 cat > _site/_headers <<'EOF'
