@@ -253,8 +253,11 @@ async function handleApi(req, url, ctx, env) {
   }
 
   // numeryczny model pokrycia terenu (GUGiK NMPT: budynki i drzewa) do nasłonecznienia: okno 400 × 400 m co 2 m wokół punktu
-  // w EPSG:2180. Wartości wysokości daje tylko format tekstowy ESRI ASCII (TIFF z tej usługi to 8-bitowy obraz), bez CORS;
-  // przekazujemy go bez parsowania (bez kosztu CPU), Cloudflare kompresuje tekst w drodze do przeglądarki, cache 30 dni
+  // w EPSG:2180. Wartości wysokości daje tylko format tekstowy ESRI ASCII (TIFF z tej usługi to 8-bitowy obraz), bez CORS.
+  // GUGiK liczy wycinek od ~15 s do ponad 90 s (centrum Krakowa, 2026-12; mniejsze wycinki nie są wyraźnie szybsze), więc
+  // odpowiedź zaczyna się od razu i co 10 s dostaje pusty wiersz (połączenie nie wygasa po drodze), a dane idą na końcu.
+  // Parser (sunParse) zaczyna od „ncols”, więc puste wiersze mu nie przeszkadzają; błąd = treść bez „ncols”.
+  // Do cache (30 dni) trafia tylko pełna odpowiedź zakończona znacznikiem końca części multipart.
   if (p === "/api/nmpt" && req.method === "GET") {
     const x = Math.round(Number(url.searchParams.get("x")) / 2) * 2, y = Math.round(Number(url.searchParams.get("y")) / 2) * 2;
     if (!(x > 140000 && x < 900000 && y > 120000 && y < 800000)) return json({ error: "bad_request" }, 400);
@@ -263,18 +266,27 @@ async function handleApi(req, url, ctx, env) {
     if (hit) return hit;
     const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMPT/GRID1/WCS/DigitalSurfaceModel?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage" +
       `&COVERAGEID=DSM_PL-EVRF2007-NH&FORMAT=image/x-aaigrid&SUBSET=x(${x - 200},${x + 200})&SUBSET=y(${y - 200},${y + 200})&SCALESIZE=x(200),y(200)`;
-    let r = null;
-    // GUGiK liczy wycinek 13–30 s; limit 45 s na całość
-    const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 45000);
-    try { r = await fetch(u, { headers: { "user-agent": UA }, signal: ac.signal }); } catch (e) { r = null; }
-    if (!r || !r.ok || !(r.headers.get("content-type") || "").includes("multipart")) { clearTimeout(tm); return json({ error: "nmpt_unavailable" }, 502); }
-    // całość do pamięci (~0,8 MB): do cache trafia tylko pełna odpowiedź zakończona znacznikiem końca części multipart
-    let body = null; try { body = await r.arrayBuffer(); } catch (e) { body = null; }
-    clearTimeout(tm);
-    if (!body || !new TextDecoder().decode(new Uint8Array(body, Math.max(0, body.byteLength - 64))).includes("--wcs--")) return json({ error: "nmpt_unavailable", reason: "truncated" }, 502);
-    const res = new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=2592000" } });
-    ctx.waitUntil(caches.default.put(key, res.clone()));
-    return res;
+    const { readable, writable } = new TransformStream(), w = writable.getWriter(), enc = new TextEncoder();
+    const work = (async () => {
+      const ka = setInterval(() => { w.write(enc.encode("\n")).catch(() => {}); }, 10000);
+      const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 140000);
+      let body = null, why = "";
+      try {
+        const r = await fetch(u, { headers: { "user-agent": UA }, signal: ac.signal });
+        if (!r.ok || !(r.headers.get("content-type") || "").includes("multipart")) why = "status " + r.status;
+        else { body = await r.text(); if (!body.trimEnd().endsWith("--wcs--")) { body = null; why = "truncated"; } }
+      } catch (e) { why = e.name === "AbortError" ? "timeout" : "fetch"; }
+      clearTimeout(tm); clearInterval(ka);
+      try {
+        if (body) {
+          await w.write(enc.encode(body));
+          await caches.default.put(key, new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=2592000" } }));
+        } else await w.write(enc.encode(`nmpt_unavailable ${why}\n`));
+        await w.close();
+      } catch (e) { /* klient się rozłączył; pełna odpowiedź i tak jest już w cache */ }
+    })();
+    ctx.waitUntil(work);
+    return new Response(readable, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
   }
 
   // uzbrojenie terenu (KIUT GUGiK): GetMap jednej sieci w EPSG:2180 przy pinezce. KIUT przekierowuje do serwera powiatu,
