@@ -13,7 +13,8 @@
 let THREE, OrbitControls;
 const M = 512;                       // komórek siatki na bok (513 × 513 wierzchołków)
 const V = M + 1, VV = V * V;
-const SPACINGS = [1, 2, 5, 10, 25, 50];
+const SPACINGS = [0.25, 0.5, 1, 2, 5, 10, 25, 50];
+const PLOT = 512;                    // bok zbliżenia działki w metrach: 512 komórek po 1 m (LiDAR GUGiK ma siatkę 1 m)
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const PL1992 = "EPSG:2180";
 const DEMOS = ["wilanow", "nysa", "krakow", "szczyrk"];
@@ -21,7 +22,6 @@ const $ = id => document.getElementById(id);   // jeden widok 3D naraz, więc id
 // tłumaczenia, liczby i adresy warstw podaje strona (app.js ma własne t/fmt i warstwy raportów z IndexedDB)
 let t = k => k, fmt = v => String(v), asset = (r, n) => `data/${r.id}/${n}`;
 
-const status = (msg, err) => { const s = $("t3-status"); if (!s) return; s.textContent = msg || ""; s.hidden = !msg; s.classList.toggle("err", !!err); };
 
 // ---------------------------------------------------------------- dane
 async function loadImage(src) {
@@ -59,20 +59,28 @@ function loadScript(src) {
 }
 
 // geometria obszaru: narożniki w UTM i w EPSG:2180, współrzędne 2180 dowolnego punktu siatki (u, v ∈ [0, 1], v = 0 u góry)
-function makeAoi(r) {
+// scope "area": cały raport 4 × 4 km; "plot": okno PLOT × PLOT m wokół pinezki (zbliżenie działki). ru/rv: ułamek obszaru → ułamek raportu
+function makeAoi(r, scope) {
   const utm = `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`;
-  const [x0, y0, x1, y1] = r.bounds;
+  const [B0, B1, B2, B3] = r.bounds;
+  let [x0, y0, x1, y1] = r.bounds;
+  if (scope === "plot") {
+    const px = B0 + (r.pin ? r.pin[0] : 0.5) * (B2 - B0), py = B3 - (r.pin ? r.pin[1] : 0.5) * (B3 - B1);
+    [x0, y0, x1, y1] = [px - PLOT / 2, py - PLOT / 2, px + PLOT / 2, py + PLOT / 2];
+  }
+  const ru = u => (x0 + u * (x1 - x0) - B0) / (B2 - B0), rv = v => (B3 - (y1 - v * (y1 - y0))) / (B3 - B1);
   const tl = proj4(utm, PL1992, [x0, y1]), tr = proj4(utm, PL1992, [x1, y1]), bl = proj4(utm, PL1992, [x0, y0]), br = proj4(utm, PL1992, [x1, y0]);
   const pl = (u, v) => [0, 1].map(k => (tl[k] * (1 - u) + tr[k] * u) * (1 - v) + (bl[k] * (1 - u) + br[k] * u) * v);
   const xs = [tl, tr, bl, br].map(p => p[0]), ys = [tl, tr, bl, br].map(p => p[1]);
   const bb = [Math.floor(Math.min(...xs)) - 40, Math.floor(Math.min(...ys)) - 40, Math.ceil(Math.max(...xs)) + 40, Math.ceil(Math.max(...ys)) + 40];
-  return { w: x1 - x0, h: y1 - y0, pl, bb };
+  return { w: x1 - x0, h: y1 - y0, pl, bb, x0, y1, ru, rv, scope };
 }
 
-// LiDAR GUGiK przez Workera: 1024 px na ~4,1 km (≈ 4 m), wartości float32
+// LiDAR GUGiK przez Workera: obszar 1024 px na ~4,1 km (≈ 4 m), zbliżenie ~1 px na 1 m (natywna siatka NMT), wartości float32
 async function elevLidar(a) {
   if (!window.GeoTIFF) await loadScript("assets/vendor/geotiff-2.1.3.js");
-  const res = await fetch(`api/nmt?bbox=${a.bb.join(",")}&px=1024`);
+  const px = a.scope === "plot" ? Math.min(1300, Math.max(100, Math.round(a.bb[2] - a.bb[0]))) : 1024;
+  const res = await fetch(`api/nmt?bbox=${a.bb.join(",")}&px=${px}`);
   if (!res.ok) throw new Error("nmt " + res.status);
   const img = await (await GeoTIFF.fromArrayBuffer(await res.arrayBuffer())).getImage();
   const [raw] = await img.readRasters(), w = img.getWidth(), h = img.getHeight(), [bx0, by0, bx1, by1] = img.getBoundingBox();
@@ -87,7 +95,7 @@ async function elevLidar(a) {
   return { E, src: "lidar", floor: 0 };
 }
 // model z raportu: 256 poziomów szarości między dem.min a dem.max (siatka 400 × 400, 10 m)
-async function elevReport(r) {
+async function elevReport(r, a) {
   const img = await loadImage(asset(r, "dem.png")), n = img.naturalWidth, px = pixels(img);
   const g = new Float32Array(n * n); for (let k = 0; k < n * n; k++) g[k] = r.dem.min + px[k * 4] / 255 * (r.dem.max - r.dem.min);
   // braki danych LiDAR (0 m) rozmyte przy przeliczaniu na siatkę raportu zostawiły w dem.png pojedyncze „studnie” na różnych
@@ -97,14 +105,17 @@ async function elevReport(r) {
   for (let k = 0; k < n * n; k++) if (g[k] < cut) g[k] = NaN;
   fillHoles(g, n, n);
   const E = new Float32Array(VV);
-  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) E[j * V + i] = bilinear(g, n, n, i / M * n - 0.5, j / M * n - 0.5);
+  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) E[j * V + i] = bilinear(g, n, n, a.ru(i / M) * n - 0.5, a.rv(j / M) * n - 0.5);
   return { E, src: "report", floor: 1.6 };     // najmniejsze wygładzenie (komórki), które chowa tarasy 8-bitowego zapisu
 }
 // maska wód z raportu (JRC/WorldCover): źródła wody do wypełnienia
-async function waterMask(r) {
+async function waterMask(r, a) {
   try {
     const img = await loadImage(asset(r, "water.png")), n = img.naturalWidth, px = pixels(img), m = new Uint8Array(VV);
-    for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) m[j * V + i] = px[(Math.min(n - 1, Math.floor(j / V * n)) * n + Math.min(n - 1, Math.floor(i / V * n))) * 4] > 0 ? 1 : 0;
+    for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
+      const x = Math.floor(a.ru(i / M) * n), y = Math.floor(a.rv(j / M) * n);
+      m[j * V + i] = x >= 0 && y >= 0 && x < n && y < n && px[(y * n + x) * 4] > 0 ? 1 : 0;
+    }
     return m;
   } catch (e) { return new Uint8Array(VV); }
 }
@@ -175,7 +186,7 @@ const contourGlsl = /* glsl */`
     return vec4(mix(uLine, uPulse, clamp(p + glow, 0.0, 1.0)), clamp(a * (0.42 + 0.4 * major + 0.9 * p + glow), 0.0, 1.0));
   }`;
 const terrainFrag = /* glsl */`
-  uniform sampler2D uPhoto, uSat, uMask; uniform float uMode; uniform vec2 uHave; uniform vec3 uH[6];
+  uniform sampler2D uPhoto, uSat, uMask, uParcel; uniform float uMode; uniform vec2 uHave; uniform vec3 uH[6]; uniform vec4 uSatXf;
   varying float vElev, vElevC; varying vec3 vN; varying vec2 vUv; varying vec2 vUvPl;
   ${contourGlsl}
   vec3 hypso(float x) {
@@ -190,11 +201,12 @@ const terrainFrag = /* glsl */`
     // zdjęcie lotnicze GUGiK przychodzi po kilku sekundach: do tego czasu satelita z raportu, a bez niej kolory wysokości
     float m = uMode < 0.5 && uHave.x < 0.5 ? (uHave.y > 0.5 ? 1.0 : 2.0) : (uMode > 0.5 && uMode < 1.5 && uHave.y < 0.5 ? 2.0 : uMode);
     if (m < 0.5) base = texture2D(uPhoto, vUvPl).rgb * mix(1.0, shade, 0.55);
-    else if (m < 1.5) base = texture2D(uSat, vUv).rgb * mix(1.0, shade, 0.55);
+    else if (m < 1.5) base = texture2D(uSat, uSatXf.xy + vUv * uSatXf.zw).rgb * mix(1.0, shade, 0.55);
     else base = hypso((vElev - uMin) / max(uMax - uMin, 1.0)) * shade;
     base *= mix(1.0, 0.72, step(0.5, texture2D(uMask, vec2(vUv.x, 1.0 - vUv.y)).r));   // tylko woda połączona
     vec4 c = contours(vElevC);
-    gl_FragColor = vec4(mix(base, c.rgb, c.a), 1.0);
+    vec4 pc = texture2D(uParcel, vUv);           // obrys działki z ewidencji (ULDK), narysowany na płótnie siatki
+    gl_FragColor = vec4(mix(mix(base, c.rgb, c.a), pc.rgb, pc.a), 1.0);
     #include <colorspace_fragment>
   }`;
 // ścianki bloku: warstwy jak w przekroju geologicznym, z tymi samymi warstwicami
@@ -220,8 +232,24 @@ const waterFrag = /* glsl */`
     #include <colorspace_fragment>
   }`;
 
+// obrys działki (ULDK, pierścień w pikselach raportu) na płótnie 1024 px rozpiętym na siatce obszaru; bez działki puste płótno
+function parcelTexture(r, a) {
+  const n = 1024, cv = document.createElement("canvas"); cv.width = cv.height = n;
+  const ring = r.parcel && r.parcel.ring;
+  if (ring && ring.length > 2) {
+    const g = cv.getContext("2d"), [B0, B1, B2, B3] = r.bounds, N = r.px || 400;
+    const P = ring.map(([x, y]) => [(B0 + x * (B2 - B0) / N - a.x0) / a.w * n, (a.y1 - (B3 - y * (B3 - B1) / N)) / a.h * n]);
+    g.beginPath(); P.forEach(([x, y], k) => (k ? g.lineTo : g.moveTo).call(g, x, y)); g.closePath();
+    const lw = Math.max(3, n / a.w * 1.2);          // ~1,2 m w zbliżeniu, 3 px na całym obszarze
+    g.fillStyle = "rgba(255,214,10,.14)"; g.fill();
+    g.lineJoin = "round"; g.lineWidth = lw * 2.2; g.strokeStyle = "rgba(0,0,0,.5)"; g.stroke();
+    g.lineWidth = lw; g.strokeStyle = "#FFD60A"; g.stroke();     // ten sam kolor co obrys działki na mapie 2D (drawParcel)
+  }
+  const tx = new THREE.CanvasTexture(cv); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 4; return tx;
+}
+
 // ---------------------------------------------------------------- znaczniki widoku
-function markup(embed) {
+function markup(embed, api) {
   return `<div class="t3-stage">
     <canvas id="t3-cv" data-i18n-attr="aria-label:t3d.canvas"></canvas>
     <p id="t3-status" class="t3-status" role="status"></p>
@@ -230,6 +258,10 @@ function markup(embed) {
     <p class="t3-help" data-i18n="${embed ? "t3d.helpEmbed" : "t3d.help"}"></p>
   </div>
   <div class="t3-panel" role="group" data-i18n-attr="aria-label:t3d.controls">
+    ${api ? `<div class="t3-row t3-wide">
+      <span class="t3-lbl" data-i18n="t3d.scope"></span>
+      <div class="t3-seg" role="group">${["area", "plot"].map(k => `<button type="button" id="t3-scope-${k}" data-i18n="t3d.scope.${k}"></button>`).join("")}</div>
+    </div>` : ""}
     <div class="t3-row t3-wide">
       <span class="t3-lbl" data-i18n="t3d.surface"></span>
       <div class="t3-seg" role="group">${[0, 1, 2].map(k => `<button type="button" id="t3-mode-${k}" data-i18n="t3d.mode${k}"></button>`).join("")}</div>
@@ -240,6 +272,7 @@ function markup(embed) {
     <div class="t3-row t3-toggles t3-wide">
       <label><input id="t3-pulse" type="checkbox"> <span data-i18n="t3d.pulse"></span></label>
       <label><input id="t3-rotate" type="checkbox"> <span data-i18n="t3d.rotate"></span></label>
+      <button type="button" id="t3-fly" class="btn btn-ghost t3-btn" aria-pressed="false" data-i18n="t3d.fly"></button>
       <button type="button" id="t3-reset" class="btn btn-ghost t3-btn" data-i18n="t3d.reset"></button>
     </div>
     <p id="t3-src" class="t3-note t3-wide"></p>
@@ -255,19 +288,46 @@ function translate(root) {
 // gesty „kooperacyjne” jak mapa 2D: kółko przybliża z Ctrl, jeden palec przewija stronę, dwa obracają i przybliżają)
 export function mount(host, r, o = {}) {
   if (o.t) t = o.t; if (o.fmt) fmt = o.fmt; if (o.asset) asset = o.asset;
-  host.innerHTML = markup(!!o.embed); host.classList.toggle("t3-embed", !!o.embed); delete host.dataset.ready;
-  translate(host);
-  const S = { dead: false, visible: true }, off = [];
-  const ctl = { S, destroy() {
+  host.classList.toggle("t3-embed", !!o.embed);
+  let off = [];
+  const teardown = () => {
+    const S = ctl.S; if (!S) return;
     S.dead = true; clearTimeout(S.idle); clearTimeout(S.hintT);
     for (const f of off) try { f(); } catch (e) { /* już zwolnione */ }
-    host.innerHTML = ""; delete host.dataset.ready;
-  } };
-  ctl.ready = start(host, r, o, S, off).catch(e => { if (!S.dead) { console.error(e); status(t("t3d.error"), true); } });
+    off = [];
+  };
+  // przełączenie okolica ↔ działka buduje scenę od nowa (inna siatka, inne źródła), ustawienia powierzchni i pulsu zostają
+  const run = (scope, keep) => {
+    teardown();
+    host.innerHTML = markup(!!o.embed, !!o.api); delete host.dataset.ready; delete host.dataset.lidar;
+    translate(host);
+    const S = ctl.S = { dead: false, visible: true, scope, keep: keep || {}, photo: "wait", lidar: o.api ? "wait" : "none" };
+    S.rescope = sc => { if (sc !== S.scope) run(sc, { mode: S.mode, pulse: S.pulseOn, rotate: S.rotateOn }); };
+    ctl.ready = start(host, r, o, S, off).catch(e => {
+      if (S.dead) return; console.error(e);
+      const st = host.querySelector(".t3-status"); if (st) { st.textContent = t("t3d.error"); st.hidden = false; st.classList.add("err"); }
+    });
+  };
+  const ctl = {
+    S: null, ready: null,
+    destroy() { teardown(); host.innerHTML = ""; delete host.dataset.ready; delete host.dataset.lidar; },
+    // obraz do PDF: czeka (do opt.wait ms) na zdjęcie lotnicze i LiDAR, rysuje klatkę w podanym rozmiarze bez pulsu
+    async snapshot(w, h, opt = {}) {
+      await ctl.ready;
+      const end = performance.now() + (opt.wait || 0);
+      while (ctl.S && !ctl.S.dead && (ctl.S.photo === "wait" || ctl.S.lidar === "wait") && performance.now() < end) await new Promise(f => setTimeout(f, 200));
+      await ctl.ready;           // gdyby w międzyczasie przełączono zakres
+      const S = ctl.S; return S && !S.dead && S.snap ? S.snap(w, h, !!opt.reset) : null;
+    },
+  };
+  run(o.scope === "plot" && o.api ? "plot" : "area");
   return ctl;
 }
 
 async function start(host, r, o, S, off) {
+  // identyfikatory w obrębie własnego kontenera: przy PDF może naraz istnieć niewidoczny drugi widok
+  const $ = id => host.querySelector("#" + id);
+  const status = (msg, err) => { const s = $("t3-status"); if (!s) return; s.textContent = msg || ""; s.hidden = !msg; s.classList.toggle("err", !!err); };
   const canvas = $("t3-cv");
   // osobne płótno do sprawdzenia: kontekst na właściwym tworzy three.js (z antyaliasingiem)
   if (!document.createElement("canvas").getContext("webgl2")) { status(t("t3d.noWebgl"), true); return; }
@@ -275,10 +335,10 @@ async function start(host, r, o, S, off) {
   if (!THREE) { THREE = await import(new URL("assets/vendor/three-0.187.0.min.js", document.baseURI).href); OrbitControls = THREE.OrbitControls; }
   if (!proj4.defs(PL1992)) proj4.defs(PL1992, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
   if (S.dead) return;
-  const a = makeAoi(r);
+  const a = makeAoi(r, S.scope), plot = S.scope === "plot";
   // najpierw model z raportu (od razu), LiDAR z Workera dochodzi w tle: nowy obszar GUGiK liczy ~10 s (potem cache 30 dni)
-  const el = await elevReport(r);
-  const seeds = await waterMask(r);
+  const el = await elevReport(r, a);
+  const seeds = await waterMask(r, a);
   if (S.dead) return;
   S.r = r; S.a = a; S.E = el.E; S.src = el.src; S.floor = el.floor; S.seeds = seeds;
   let mn = Infinity, mx = -Infinity; for (const v of S.E) { if (v < mn) mn = v; if (v > mx) mx = v; }
@@ -292,7 +352,7 @@ async function start(host, r, o, S, off) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(new THREE.Color((getComputedStyle(document.documentElement).getPropertyValue("--frame") || "#070A10").trim()));
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, 1, 5, 60000);
+  const camera = new THREE.PerspectiveCamera(38, 1, a.w * 0.0012, a.w * 15);
   let controls = null;
   if (o.embed) {     // przed OrbitControls, więc ten nasłuch rozstrzyga pierwszy
     const wheel = e => {
@@ -304,10 +364,11 @@ async function start(host, r, o, S, off) {
   controls = new OrbitControls(camera, canvas);
   if (o.embed) controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
   off.push(() => controls.dispose());
-  Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, maxPolarAngle: Math.PI * 0.47, minDistance: 250, maxDistance: a.w * 3.2, screenSpacePanning: false, autoRotateSpeed: 0.55, zoomToCursor: true });
+  Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, maxPolarAngle: Math.PI * 0.47, minDistance: a.w * 0.06, maxDistance: a.w * 3.2, screenSpacePanning: false, autoRotateSpeed: 0.55, zoomToCursor: true });
   S.renderer = renderer; S.scene = scene; S.camera = camera; S.controls = controls;
 
   // geometria terenu (x na wschód, z na południe, y w górę; 1 jednostka = 1 m)
+  // uv: ułamki siatki (maska wody, obrys działki); satelita z raportu przez uSatXf (w zbliżeniu to wycinek raportu)
   const pos = new Float32Array(VV * 3), uv = new Float32Array(VV * 2), uvPl = new Float32Array(VV * 2), nrm = new Float32Array(VV * 3);
   for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
     const k = j * V + i; pos[k * 3] = (i / M - 0.5) * a.w; pos[k * 3 + 2] = (j / M - 0.5) * a.h;
@@ -332,13 +393,14 @@ async function start(host, r, o, S, off) {
     uMin: { value: mn }, uMax: { value: mx }, uLevel: { value: -1e4 }, uLine: { value: new THREE.Color(1, 1, 1) }, uPulse: { value: new THREE.Color("#8C9EFF") },   // --accent ciemnego motywu (ramka 3D jest zawsze ciemna)
   };
   const tmat = new THREE.ShaderMaterial({
-    uniforms: { ...common, uPhoto: { value: blank }, uSat: { value: blank }, uMask: { value: null }, uMode: { value: 0 }, uHave: { value: new THREE.Vector2(0, 0) }, uH: { value: HYPSO.map(c => new THREE.Color(c)) } },
+    uniforms: { ...common, uPhoto: { value: blank }, uSat: { value: blank }, uMask: { value: null }, uParcel: { value: parcelTexture(r, a) },
+      uSatXf: { value: new THREE.Vector4(a.ru(0), 1 - a.rv(1), a.ru(1) - a.ru(0), a.rv(1) - a.rv(0)) }, uMode: { value: 0 }, uHave: { value: new THREE.Vector2(0, 0) }, uH: { value: HYPSO.map(c => new THREE.Color(c)) } },
     vertexShader: terrainVert, fragmentShader: terrainFrag,
   });
   S.terrain = new THREE.Mesh(geo, tmat);
 
   // ścianki bloku (4 boki od powierzchni do podstawy)
-  const depth = Math.max(20, relief * 0.12);
+  const depth = Math.max(a.w * 0.005, relief * 0.12);
   const wpos = [], wn = [], widx = [];
   const sides = [[i => [i, 0], [0, 0, -1]], [i => [M, i], [1, 0, 0]], [i => [M - i, M], [0, 0, 1]], [i => [0, M - i], [-1, 0, 0]]];
   S.wallTop = [];
@@ -374,7 +436,8 @@ async function start(host, r, o, S, off) {
   const stem = new THREE.Mesh(new THREE.CylinderGeometry(a.w * 0.0018, a.w * 0.0018, 1, 8), pinMat); stem.position.y = 0.5;
   const head = new THREE.Mesh(new THREE.SphereGeometry(a.w * 0.0075, 20, 14), pinMat);
   S.pin.add(stem, head); S.pinStem = stem; S.pinHead = head; scene.add(S.pin);
-  S.pinIJ = [r.pin ? r.pin[0] * M : M / 2, r.pin ? r.pin[1] * M : M / 2];
+  S.pinIJ = [M / 2, M / 2];
+  if (r.pin && !plot) S.pinIJ = [r.pin[0] * M, r.pin[1] * M];     // w zbliżeniu pinezka jest w środku okna
 
   // tekstury: zdjęcie lotnicze GUGiK (2180, CORS), zapasowo satelita z raportu
   const texLoader = new THREE.TextureLoader(); texLoader.setCrossOrigin("anonymous");
@@ -384,11 +447,11 @@ async function start(host, r, o, S, off) {
   const ortho = `https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Raster&STYLES=&SRS=EPSG:2180&BBOX=${a.bb.join(",")}&WIDTH=2048&HEIGHT=2048&FORMAT=image/jpeg`;
   // GUGiK co kilka zapytań oddaje jednolity biały/czarny obraz: sprawdzamy i ponawiamy raz
   const blankImg = img => { const d = pixels(img, 16, 16); let lo = 255, hi = 0; for (let k = 0; k < d.length; k += 4) { const v = d[k] + d[k + 1] + d[k + 2]; lo = Math.min(lo, v); hi = Math.max(hi, v); } return hi - lo < 12; };
-  const photoFail = () => { if (S.dead) return; if (S.mode === 0) setMode(1); $("t3-mode-0").disabled = true; };
+  const photoFail = () => { if (S.dead) return; S.photo = "fail"; if (S.mode === 0) setMode(1); $("t3-mode-0").disabled = true; };
   const loadPhoto = tries => texLoader.load(ortho + (tries ? "&r=" + tries : ""), tx => {
     if (S.dead) return tx.dispose();
     if (blankImg(tx.image)) { tx.dispose(); return tries < 1 ? loadPhoto(tries + 1) : photoFail(); }
-    tmat.uniforms.uPhoto.value = prep(tx); tmat.uniforms.uHave.value.x = 1; S.dirty = true;
+    tmat.uniforms.uPhoto.value = prep(tx); tmat.uniforms.uHave.value.x = 1; S.photo = "ok"; S.dirty = true;
   }, undefined, photoFail);
   loadPhoto(0);
 
@@ -396,20 +459,24 @@ async function start(host, r, o, S, off) {
   const detail = $("t3-detail"), exag = $("t3-exag"), spacing = $("t3-spacing"), level = $("t3-level"), pulse = $("t3-pulse"), rot = $("t3-rotate");
   // domyślne: pełna szczegółowość, przesadzenie tak, by rzeźba miała ~200 m na 4 km, ~25 warstwic na całej wysokości
   detail.value = 100;
-  exag.value = Math.min(10, Math.max(1, Math.round(200 / Math.max(relief, 20) * 2) / 2));
-  const si = SPACINGS.findIndex(s => s >= relief / 25);
+  exag.value = Math.min(10, Math.max(1, Math.round(a.w * 0.05 / Math.max(relief, a.w * 0.005) * 2) / 2));   // obszar 4 km: ~200 m rzeźby
+  const si = SPACINGS.findIndex(s => s >= relief / (plot ? 15 : 25));   // w zbliżeniu rzadziej: płaskie miasto daje szum co 25 cm
   spacing.value = si < 0 ? SPACINGS.length - 1 : si;
   level.min = (mn - 0.5).toFixed(1); level.max = mx.toFixed(1); level.step = Math.max(0.1, relief / 600).toFixed(1); level.value = level.min;
-  pulse.checked = !REDUCED;
+  pulse.checked = S.keep.pulse ?? !REDUCED;
 
   const setMode = m => {
+    if (m === 0 && S.photo === "fail") m = 1;
     S.mode = m; tmat.uniforms.uMode.value = m;
     common.uLine.value.set(m === 2 ? "#1E2533" : "#FFFFFF");   // na kolorach wysokości ciemne linie (także zastępczo, zanim dojdą zdjęcia: białe też widać)
     for (let k = 0; k < 3; k++) $(`t3-mode-${k}`).setAttribute("aria-pressed", String(k === m));
     S.dirty = true;
   };
   for (let k = 0; k < 3; k++) $(`t3-mode-${k}`).onclick = () => setMode(k);
-  setMode(0);
+  setMode(S.keep.mode ?? 0);
+  if (o.api) {
+    for (const k of ["area", "plot"]) { const b = $(`t3-scope-${k}`); b.setAttribute("aria-pressed", String(k === S.scope)); b.onclick = () => S.rescope(k); }
+  }
 
   const applyDetail = () => {
     const d = +detail.value, sigma = Math.max(S.floor, (100 - d) / 100 * 14);
@@ -437,7 +504,8 @@ async function start(host, r, o, S, off) {
   };
   const applySpacing = () => {
     const s = SPACINGS[+spacing.value]; common.uSpacing.value = s;
-    $("t3-spacing-v").textContent = t("t3d.spacingV", { s: fmt(s), m: fmt(s * 5) });
+    const dg = v => v % 1 ? (v * 2 % 1 ? 2 : 1) : 0;
+    $("t3-spacing-v").textContent = t("t3d.spacingV", { s: fmt(s, dg(s)), m: fmt(s * 5, dg(s * 5)) });
     S.dirty = true;
   };
   let levelQueued = false;
@@ -463,23 +531,28 @@ async function start(host, r, o, S, off) {
     S.pinElev = h; S.dirty = true;
   };
   detail.oninput = applyDetail; exag.oninput = applyExag; spacing.oninput = applySpacing; level.oninput = applyLevel;
-  pulse.onchange = () => { common.uPulseOn.value = pulse.checked ? 1 : 0; S.dirty = true; };
-  common.uPulseOn.value = pulse.checked ? 1 : 0;
+  pulse.onchange = () => { S.pulseOn = pulse.checked; common.uPulseOn.value = pulse.checked ? 1 : 0; S.dirty = true; };
+  S.pulseOn = pulse.checked; common.uPulseOn.value = pulse.checked ? 1 : 0;
 
   // kamera: z południowego zachodu, ~35° nad horyzontem; obrót sam, gdy nikt nie dotyka (bez przy ograniczonym ruchu)
-  const resetView = () => {
+  const homePose = (k = 1) => {
     // odległość tak, by cały blok mieścił się w kadrze także na wąskim ekranie
     const tn = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     // w kwadracie (mapa raportu) i na wąskim ekranie kamera wyżej, żeby płaski blok nie zostawiał pustego nieba i tła
     const el = Math.min(0.95, Math.max(0.6, 0.6 + (1.3 - camera.aspect) * 0.6));
-    const d = Math.max(a.w * 0.6 / tn, a.w * 0.76 / (tn * camera.aspect)), az = -0.75, ty = (S.pinElev - S.base) * +exag.value * 0.4;
-    controls.target.set(0, ty, 0);
-    camera.position.set(Math.sin(az) * Math.cos(el) * d, ty + Math.sin(el) * d, Math.cos(az) * Math.cos(el) * d);
+    const d = k * Math.max(a.w * 0.6 / tn, a.w * 0.76 / (tn * camera.aspect));
+    return { el, d, az: -0.75, ty: (S.pinElev - S.base) * +exag.value * 0.4 };
+  };
+  const orbitPos = (tg, az, el, d) => new THREE.Vector3(tg.x + Math.sin(az) * Math.cos(el) * d, tg.y + Math.sin(el) * d, tg.z + Math.cos(az) * Math.cos(el) * d);
+  const resetView = (k = 1) => {
+    flyStop();
+    const P = homePose(k);
+    controls.target.set(0, P.ty, 0); camera.position.copy(orbitPos(controls.target, P.az, P.el, P.d));
     controls.update(); S.dirty = true;
   };
-  $("t3-reset").onclick = resetView;
-  rot.checked = !REDUCED; controls.autoRotate = rot.checked;
-  rot.onchange = () => { controls.autoRotate = rot.checked; };
+  $("t3-reset").onclick = () => resetView();
+  rot.checked = S.keep.rotate ?? !REDUCED; controls.autoRotate = rot.checked; S.rotateOn = rot.checked;
+  rot.onchange = () => { S.rotateOn = rot.checked; controls.autoRotate = rot.checked && !F; };
   controls.addEventListener("start", () => { controls.autoRotate = false; clearTimeout(S.idle); });
   controls.addEventListener("end", () => { clearTimeout(S.idle); if (rot.checked) S.idle = setTimeout(() => { controls.autoRotate = rot.checked; }, 8000); });
   controls.addEventListener("change", () => {
@@ -487,6 +560,60 @@ async function start(host, r, o, S, off) {
     tg.x = Math.min(hw, Math.max(-hw, tg.x)); tg.z = Math.min(hh, Math.max(-hh, tg.z));
     S.dirty = true;
   });
+  // wysokość terenu (m n.p.m.) w punkcie sceny x, z; poza obszarem null
+  const hAt = (x, z) => { const i = (x / a.w + 0.5) * M, j = (z / a.h + 0.5) * M; return i < 0 || j < 0 || i > M || j > M ? null : bilinear(S.H, V, V, i, j); };
+
+  // przelot: pełne okrążenie z widoku ogólnego, zniżenie nad działkę i powrót (~26 s); każdy dotyk lub kółko go przerywa
+  const flyBtn = $("t3-fly");
+  let F = null;
+  const ss = (e0, e1, x) => { x = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return x * x * (3 - 2 * x); };
+  function flyStop() {
+    if (!F) return; F = null; S.flying = false;
+    controls.enabled = true; controls.update();
+    flyBtn.setAttribute("aria-pressed", "false"); flyBtn.textContent = t("t3d.fly");
+    clearTimeout(S.idle); if (rot.checked) S.idle = setTimeout(() => { controls.autoRotate = rot.checked; }, 8000);
+  }
+  const flyStart = () => {
+    controls.autoRotate = false; clearTimeout(S.idle);
+    F = { t: 0, dur: 26, fromP: camera.position.clone(), fromT: controls.target.clone(), home: homePose() };
+    S.flying = true; controls.enabled = false;
+    flyBtn.setAttribute("aria-pressed", "true"); flyBtn.textContent = t("t3d.flyStop");
+  };
+  flyBtn.onclick = () => (F ? flyStop() : flyStart());
+  for (const ev of ["pointerdown", "wheel"]) canvas.addEventListener(ev, () => { if (F) flyStop(); }, { capture: true, passive: true });
+  host.addEventListener("keydown", e => { if (e.key === "Escape" && F) flyStop(); });
+  off.push(() => { F = null; });
+  const flyStep = dt => {
+    F.t += dt; const p = Math.min(1, F.t / F.dur), H = F.home;
+    const near = ss(0.05, 0.4, p) * (1 - ss(0.72, 0.97, p));       // 0 = widok ogólny, 1 = nad działką
+    const pin = S.pin.position, tg = new THREE.Vector3(pin.x * near, H.ty + (pin.y - H.ty) * near, pin.z * near);
+    const pos = orbitPos(tg, H.az + 2 * Math.PI * ss(0, 1, p), H.el + (0.38 - H.el) * near, H.d * (1 - 0.72 * near));
+    const g = hAt(pos.x, pos.z), floor = ((g == null ? S.min : g) - S.base) * +exag.value + a.w * 0.03;
+    if (pos.y < floor) pos.y = floor;                                 // kamera nie wchodzi pod teren
+    const w = ss(0, 0.08, p);                                          // płynne wejście z bieżącego widoku
+    camera.position.copy(F.fromP).lerp(pos, w); controls.target.copy(F.fromT).lerp(tg, w); camera.lookAt(controls.target);
+    if (p >= 1) flyStop();
+  };
+
+  // obraz do PDF: klatka w zadanym rozmiarze, bez pulsu (fala w losowej fazie wyglądałaby jak błąd), potem powrót do płótna
+  S.snap = (w, h, reset) => {
+    const pr = renderer.getPixelRatio(), cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (!reset && cw && ch) h = Math.round(w * ch / cw);      // widok ustawiony przez użytkownika: ten sam kadr co na ekranie
+    renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    if (reset) resetView(0.74);          // w PDF kadr ciaśniej: bez sterowania nikt go nie przybliży
+    const pu = common.uPulseOn.value; common.uPulseOn.value = 0;
+    renderer.render(scene, camera);
+    const url = canvas.toDataURL("image/jpeg", 0.88);
+    common.uPulseOn.value = pu; renderer.setPixelRatio(pr);
+    if (cw && ch) { renderer.setSize(cw, ch, false); camera.aspect = cw / ch; camera.updateProjectionMatrix(); }
+    S.dirty = true;
+    const sp = SPACINGS[+spacing.value];
+    return { url, w, h, cap: t("t3d.cap", {
+      area: plot ? `${PLOT} × ${PLOT} m` : "4 × 4 km",
+      src: S.src === "lidar" ? t("t3d.capLidar", { m: fmt(a.w / M, 0) }) : t("t3d.capReport"),
+      img: t(`t3d.mode${S.mode}`).toLowerCase(), e: fmt(+exag.value, +exag.value % 1 ? 1 : 0), s: fmt(sp, sp % 1 ? 2 : 0),
+    }) };
+  };
 
   // wysokość pod kursorem: marsz promienia nad siatką wysokości (w układzie grupy, bez przesadzenia)
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -500,7 +627,6 @@ async function start(host, r, o, S, off) {
     ray.setFromCamera(ndc, camera);
     const o = ray.ray.origin.clone(), d = ray.ray.direction.clone(), ex = +exag.value;
     o.y = o.y / ex + S.base; d.y /= ex; d.normalize();
-    const hAt = (x, z) => { const i = (x / a.w + 0.5) * M, j = (z / a.h + 0.5) * M; return i < 0 || j < 0 || i > M || j > M ? null : bilinear(S.H, V, V, i, j); };
     const step = a.w / M; let hit = null;
     for (let s = 0; s < 6000; s++) {
       const x = o.x + d.x * s * step, y = o.y + d.y * s * step, z = o.z + d.z * s * step, h = hAt(x, z);
@@ -524,13 +650,13 @@ async function start(host, r, o, S, off) {
     if (!S.visible) return;
     const animating = common.uPulseOn.value > 0 || (S.water.visible && !REDUCED);
     if (animating) { common.uTime.value += dt; S.dirty = true; }
-    if (controls.update(dt)) S.dirty = true;
+    if (F) { flyStep(dt); S.dirty = true; } else if (controls.update(dt)) S.dirty = true;
     if (hoverQueued) { hover(hoverQueued); hoverQueued = null; }
     if (S.dirty) { renderer.render(scene, camera); S.dirty = false; }
   });
 
   // podpisy źródeł i legenda
-  const srcNote = () => { $("t3-src").textContent = S.src === "lidar" ? t("t3d.srcLidar") : o.api ? t("t3d.srcLoading") : t("t3d.srcReport"); };
+  const srcNote = () => { $("t3-src").textContent = t(S.src === "lidar" ? (plot ? "t3d.srcLidarPlot" : "t3d.srcLidar") : S.lidar === "wait" ? (plot ? "t3d.srcLoadingPlot" : "t3d.srcLoading") : plot ? "t3d.srcPlotFail" : "t3d.srcReport"); };
   srcNote();
   applyDetail(); applyExag(); applySpacing(); resize(); resetView();
   status("");
@@ -542,8 +668,8 @@ async function start(host, r, o, S, off) {
     let lo = Infinity, hi = -Infinity; for (const v of S.E) { if (v < lo) lo = v; if (v > hi) hi = v; }
     S.min = lo; S.max = hi; common.uMin.value = lo; common.uMax.value = hi;   // podstawa bloku i domyślne suwaki zostają
     level.min = (lo - 0.5).toFixed(1); level.max = hi.toFixed(1); if (!waterOn) level.value = level.min;
-    applyDetail(); srcNote(); host.dataset.lidar = "1";
-  }, () => { if (!S.dead) { S.src = "report"; $("t3-src").textContent = t("t3d.srcReport"); } });
+    S.lidar = "ok"; applyDetail(); srcNote(); host.dataset.lidar = "1";
+  }, e => { if (!S.dead) { console.warn("LiDAR:", e.message); S.lidar = "fail"; S.src = "report"; srcNote(); } });
   window.LS_T3D = S;   // do testów
 }
 

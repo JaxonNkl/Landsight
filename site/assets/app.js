@@ -349,7 +349,23 @@ async function set3d(on) {
   try { T3MOD = T3MOD || import("./terrain3d.js"); mod = await T3MOD; }
   catch (e) { console.error(e); T3MOD = null; set3d(false); return; }
   if (!state.t3 || state.loc !== r.id || T3) return;
-  T3 = { id: r.id, lang: LANG, ctl: mod.mount($("t3d"), r, { t, fmt: (v, d = 0) => fmt(v, d), asset, api: API, embed: true }) };
+  T3 = { id: r.id, lang: LANG, ctl: mod.mount($("t3d"), r, t3Opts()) };
+}
+const t3Opts = () => ({ t, fmt: (v, d = 0) => fmt(v, d), asset, api: API, embed: true });
+// obraz 3D do PDF: z otwartego widoku (tak, jak go ustawiono), a bez niego z niewidocznego widoku w kadrze domyślnym;
+// czeka do ~12 s na zdjęcie lotnicze i LiDAR, bez WebGL2 albo po błędzie PDF powstaje bez tej sekcji
+async function t3Snapshot(r) {
+  if (!document.createElement("canvas").getContext("webgl2")) return null;
+  if (T3 && T3.id === r.id) return T3.ctl.snapshot(1600, 1000, { wait: 12000 });
+  T3MOD = T3MOD || import("./terrain3d.js");
+  const mod = await T3MOD;
+  if (T3) return null;                     // w międzyczasie otwarto widok innego adresu: jeden widok 3D naraz
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-12000px;top:0;width:900px;pointer-events:none"; host.setAttribute("aria-hidden", "true");
+  document.body.append(host);
+  const ctl = mod.mount(host, r, t3Opts());
+  try { return await ctl.snapshot(1600, 1000, { wait: 12000, reset: true }); }
+  finally { ctl.destroy(); host.remove(); }
 }
 // warstwy: kilka głównych jako zakładki, reszta w menu „Więcej warstw” pogrupowana tematycznie
 const LY_MAIN = ["aerial", "rgb", "event", "isok", "mpzp"];
@@ -2761,6 +2777,7 @@ function mapImage(r, layer, yi, px, labels = false, zoom = 1) {   // obraz warst
 async function exportPdf() {
   const btn = $("pdf"), r = R[state.loc]; if (!r || comp.id !== r.id) return;
   btn.disabled = true; btn.textContent = t("pdf.busy");
+  const t3p = t3Snapshot(r).catch(e => { console.warn("3D:", e); return null; });   // równolegle z resztą oczekiwania
   if (!aerBest(r)) { loadAerial(r, 1024);   // z MapLibre zdjęcie lotnicze jako jeden obraz wczytujemy dopiero do PDF
     for (let i = 0; i < 60 && !aerBest(r) && !(AER.id === r.id && AER.failed); i++) await new Promise(f => setTimeout(f, 250)); }
   loadLst(r); if (API) { loadMpzpMap(r); if (r.isok) loadIsokHi(r); }
@@ -2863,6 +2880,14 @@ async function exportPdf() {
         if (k) need(tw + 10);
         off.slice(k, k + 4).forEach(([im, cap], i) => { const x = M + i * (tw + 4); doc.addImage(im, "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
         y += tw + 8; }
+    }
+    // teren w 3D
+    const t3i = await t3p;
+    if (t3i && t3i.url) {
+      const ih = Math.min(125, W * t3i.h / t3i.w), iw = ih * t3i.w / t3i.h;     // kwadratowy kadr z raportu nie zajmuje całej strony
+      heading(t("pdf.t3d"), ih + 8);
+      doc.addImage(t3i.url, "JPEG", M + (W - iw) / 2, y, iw, ih); y += ih + 1;
+      para(t3i.cap, M, W, 7.5, C.ink2); y += 3;
     }
 
     // wykres NDVI

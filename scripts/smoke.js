@@ -68,6 +68,14 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
       return { level: document.getElementById("t3-level-v").textContent, detail: document.getElementById("t3-detail-v").textContent, water: window.LS_T3D.water.visible };
     });
     if (!res.water || !/%/.test(res.level)) errs.push(`${lang}/${name}: poziom wody nie zalał obszaru (${res.level})`);
+    // przelot: kamera rusza sama, drugi klik zatrzymuje
+    const fly = await p.evaluate(async () => {
+      const S = window.LS_T3D, c0 = S.camera.position.clone(); document.getElementById("t3-fly").click();
+      await new Promise(r => setTimeout(r, 1500));
+      const moved = S.camera.position.distanceTo(c0), on = S.flying; document.getElementById("t3-fly").click();
+      return { moved, on, off: !S.flying };
+    });
+    if (!fly.on || !fly.off || !(fly.moved > 1)) errs.push(`${lang}/${name}: przelot nie działa (${JSON.stringify(fly)})`);
     if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errs.push(`${lang}/${name}: poziomy scroll`);
     if (out) await p.screenshot({ path: `${out}/${lang}-${name}.png` });
     await p.close();
