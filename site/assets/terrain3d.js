@@ -1,0 +1,503 @@
+/* Landsight: teren 3D (prototyp, etap 1). Strona teren3d.html?id=<demo>.
+ *
+ * Model terenu: LiDAR GUGiK (NMT) przez Workera /api/nmt (wartości float32, ~4 m), bez API: dem.png z raportu
+ * (8 bitów między min a max, więc wygładzony, żeby nie było tarasów). Zdjęcie lotnicze GUGiK i NMT są w EPSG:2180,
+ * siatka raportu w UTM: każdy wierzchołek dostaje współrzędne 2180 z dwuliniowej interpolacji narożników obszaru
+ * (na 4 km odchyłka poniżej centymetra), więc ani zdjęcia, ani modelu nie trzeba przeliczać.
+ * Wysokość w geometrii jest prawdziwa (m nad poziomem morza minus podstawa), przesadzenie pionowe to skala grupy,
+ * więc warstwice w shaderze liczą się z prawdziwych wysokości.
+ */
+/* global proj4, GeoTIFF */
+import * as THREE from "./vendor/three-0.187.0.min.js";
+const { OrbitControls } = THREE;
+
+// ---------------------------------------------------------------- język (jak w app.js: ?lang= → localStorage → przeglądarka)
+const DICT = window.LS_I18N;
+const LANG = (() => {
+  const q = new URLSearchParams(location.search).get("lang"); if (q && DICT[q]) { try { localStorage.setItem("landsight.lang", q); } catch (e) { /* tryb prywatny */ } return q; }
+  try { const s = localStorage.getItem("landsight.lang"); if (s && DICT[s]) return s; } catch (e) { /* tryb prywatny */ }
+  return (navigator.language || "pl").toLowerCase().startsWith("pl") ? "pl" : "en";
+})();
+function t(key, vars) {
+  const v = DICT[LANG][key] ?? DICT.pl[key] ?? key;
+  return typeof v === "function" ? v(vars || {}) : String(v).replace(/\{(\w+)\}/g, (_, k) => vars && vars[k] != null ? vars[k] : "");
+}
+const LOCALE = t("meta.locale");
+const fmt = (v, d = 0) => v.toLocaleString(LOCALE, { minimumFractionDigits: d, maximumFractionDigits: d });
+document.documentElement.lang = LANG;
+for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+for (const el of document.querySelectorAll("[data-i18n-attr]")) for (const pair of el.dataset.i18nAttr.split(";")) { const [a, k] = pair.split(":"); el.setAttribute(a, t(k)); }
+
+const $ = id => document.getElementById(id);
+const CFG = window.LS_CONFIG || {};
+const DEMOS = ["wilanow", "nysa", "krakow", "szczyrk"];
+const M = 512;                       // komórek siatki na bok (513 × 513 wierzchołków)
+const V = M + 1, VV = V * V;
+const SPACINGS = [1, 2, 5, 10, 25, 50];
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const PL1992 = "EPSG:2180";
+proj4.defs(PL1992, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
+
+const status = (msg, err) => { const s = $("t3-status"); s.textContent = msg || ""; s.hidden = !msg; s.classList.toggle("err", !!err); };
+
+// ---------------------------------------------------------------- dane
+async function loadImage(src) {
+  const img = new Image(); img.crossOrigin = "anonymous"; img.src = src; await img.decode(); return img;
+}
+function pixels(img, w = img.naturalWidth, h = img.naturalHeight) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h);
+  return g.getImageData(0, 0, w, h).data;
+}
+// próbkowanie dwuliniowe rastra (wiersz 0 = góra) we współrzędnych pikseli
+function bilinear(arr, w, h, fx, fy) {
+  fx = Math.min(w - 1, Math.max(0, fx)); fy = Math.min(h - 1, Math.max(0, fy));
+  const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1), ax = fx - x0, ay = fy - y0;
+  return (arr[y0 * w + x0] * (1 - ax) + arr[y0 * w + x1] * ax) * (1 - ay) + (arr[y1 * w + x0] * (1 - ax) + arr[y1 * w + x1] * ax) * ay;
+}
+// dziury w rastrze (NaN) wypełniane średnią sąsiadów, warstwa po warstwie od brzegu dziury; zwraca udział dziur
+function fillHoles(a, w, h) {
+  let holes = []; for (let k = 0; k < w * h; k++) if (Number.isNaN(a[k])) holes.push(k);
+  const share = holes.length / (w * h);
+  for (let pass = 0; holes.length && pass < 400; pass++) {
+    const set = [], rest = [];
+    for (const k of holes) {
+      const x = k % w, y = (k - x) / w; let s = 0, n = 0;
+      for (const q of [x > 0 ? k - 1 : -1, x < w - 1 ? k + 1 : -1, y > 0 ? k - w : -1, y < h - 1 ? k + w : -1]) if (q >= 0 && !Number.isNaN(a[q])) { s += a[q]; n++; }
+      if (n) set.push([k, s / n]); else rest.push(k);
+    }
+    for (const [k, v] of set) a[k] = v;
+    holes = rest;
+  }
+  return share;
+}
+function loadScript(src) {
+  return new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
+}
+
+// geometria obszaru: narożniki w UTM i w EPSG:2180, współrzędne 2180 dowolnego punktu siatki (u, v ∈ [0, 1], v = 0 u góry)
+function makeAoi(r) {
+  const utm = `+proj=utm +zone=${r.epsg % 100} +datum=WGS84 +units=m +no_defs`;
+  const [x0, y0, x1, y1] = r.bounds;
+  const tl = proj4(utm, PL1992, [x0, y1]), tr = proj4(utm, PL1992, [x1, y1]), bl = proj4(utm, PL1992, [x0, y0]), br = proj4(utm, PL1992, [x1, y0]);
+  const pl = (u, v) => [0, 1].map(k => (tl[k] * (1 - u) + tr[k] * u) * (1 - v) + (bl[k] * (1 - u) + br[k] * u) * v);
+  const xs = [tl, tr, bl, br].map(p => p[0]), ys = [tl, tr, bl, br].map(p => p[1]);
+  const bb = [Math.floor(Math.min(...xs)) - 40, Math.floor(Math.min(...ys)) - 40, Math.ceil(Math.max(...xs)) + 40, Math.ceil(Math.max(...ys)) + 40];
+  return { w: x1 - x0, h: y1 - y0, pl, bb };
+}
+
+// LiDAR GUGiK przez Workera: 1024 px na ~4,1 km (≈ 4 m), wartości float32
+async function elevLidar(a) {
+  if (!window.GeoTIFF) await loadScript("assets/vendor/geotiff-2.1.3.js");
+  const res = await fetch(`api/nmt?bbox=${a.bb.join(",")}&px=1024`);
+  if (!res.ok) throw new Error("nmt " + res.status);
+  const img = await (await GeoTIFF.fromArrayBuffer(await res.arrayBuffer())).getImage();
+  const [raw] = await img.readRasters(), w = img.getWidth(), h = img.getHeight(), [bx0, by0, bx1, by1] = img.getBoundingBox();
+  // GUGiK oznacza braki danych (np. lustro wody bez odbić lasera) wartością 0 bez znacznika nodata
+  const ras = new Float32Array(w * h); for (let k = 0; k < w * h; k++) { const v = raw[k]; ras[k] = v !== 0 && v > -100 && v < 3000 ? v : NaN; }
+  if (fillHoles(ras, w, h) > 0.05) throw new Error("nmt coverage");
+  const E = new Float32Array(VV);
+  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
+    const [x, y] = a.pl(i / M, j / M);
+    E[j * V + i] = bilinear(ras, w, h, (x - bx0) / (bx1 - bx0) * w - 0.5, (by1 - y) / (by1 - by0) * h - 0.5);
+  }
+  return { E, src: "lidar", floor: 0 };
+}
+// model z raportu: 256 poziomów szarości między dem.min a dem.max (siatka 400 × 400, 10 m)
+async function elevReport(r) {
+  const img = await loadImage(`data/${r.id}/dem.png`), n = img.naturalWidth, px = pixels(img);
+  const g = new Float32Array(n * n); for (let k = 0; k < n * n; k++) g[k] = r.dem.min + px[k * 4] / 255 * (r.dem.max - r.dem.min);
+  // braki danych LiDAR (0 m) rozmyte przy przeliczaniu na siatkę raportu zostawiły w dem.png pojedyncze „studnie” na różnych
+  // wysokościach i ściągnęły dem.min w dół: wszystko poniżej 0,5. percentyla o więcej niż 10% rozpiętości to dziury, nie teren
+  const sorted = Float32Array.from(g).sort(), lo = sorted[Math.floor(n * n * 0.005)], hi = sorted[Math.floor(n * n * 0.995)];
+  const cut = lo - 0.1 * (hi - lo);
+  for (let k = 0; k < n * n; k++) if (g[k] < cut) g[k] = NaN;
+  fillHoles(g, n, n);
+  const E = new Float32Array(VV);
+  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) E[j * V + i] = bilinear(g, n, n, i / M * n - 0.5, j / M * n - 0.5);
+  return { E, src: "report", floor: 1.6 };     // najmniejsze wygładzenie (komórki), które chowa tarasy 8-bitowego zapisu
+}
+// maska wód z raportu (JRC/WorldCover): źródła wody do wypełnienia
+async function waterMask(r) {
+  try {
+    const img = await loadImage(`data/${r.id}/water.png`), n = img.naturalWidth, px = pixels(img), m = new Uint8Array(VV);
+    for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) m[j * V + i] = px[(Math.min(n - 1, Math.floor(j / V * n)) * n + Math.min(n - 1, Math.floor(i / V * n))) * 4] > 0 ? 1 : 0;
+    return m;
+  } catch (e) { return new Uint8Array(VV); }
+}
+
+// ---------------------------------------------------------------- obliczenia na siatce
+function boxBlur(src, r) {           // jedno przejście filtra pudełkowego (osobno wiersze i kolumny), brzegi powielone
+  if (r < 1) return src.slice();
+  const tmp = new Float32Array(VV), out = new Float32Array(VV), n = 2 * r + 1;
+  for (let j = 0; j < V; j++) {
+    let s = 0; for (let k = -r; k <= r; k++) s += src[j * V + Math.min(V - 1, Math.max(0, k))];
+    for (let i = 0; i < V; i++) { tmp[j * V + i] = s / n; s += src[j * V + Math.min(V - 1, i + r + 1)] - src[j * V + Math.max(0, i - r)]; }
+  }
+  for (let i = 0; i < V; i++) {
+    let s = 0; for (let k = -r; k <= r; k++) s += tmp[Math.min(V - 1, Math.max(0, k)) * V + i];
+    for (let j = 0; j < V; j++) { out[j * V + i] = s / n; s += tmp[Math.min(V - 1, j + r + 1) * V + i] - tmp[Math.max(0, j - r) * V + i]; }
+  }
+  return out;
+}
+function smooth(E, sigma) {          // trzy przejścia filtra pudełkowego ≈ rozmycie Gaussa
+  const r = Math.max(1, Math.round(Math.sqrt(sigma * sigma + 0.25) - 0.5));   // 3 przejścia promienia r: wariancja r(r + 1)
+  let o = E; for (let p = 0; p < 3; p++) o = boxBlur(o, r); return o;
+}
+// woda „połączona”: rozlewa się od rzek i jezior z raportu oraz od najniższego punktu brzegu obszaru (woda wpływa z zewnątrz),
+// tylko po komórkach poniżej poziomu; zagłębienia bez połączenia zostają suche (w odróżnieniu od płaskiej „wanny”)
+function floodFill(H, level, seedsMask, mask) {
+  mask.fill(0);
+  const q = new Int32Array(VV); let qh = 0, qt = 0;
+  const push = k => { if (!mask[k] && H[k] <= level) { mask[k] = 255; q[qt++] = k; } };
+  for (let k = 0; k < VV; k++) if (seedsMask[k]) push(k);
+  let edge = -1;
+  for (let i = 0; i < V; i++) for (const k of [i, (V - 1) * V + i, i * V, i * V + V - 1]) if (edge < 0 || H[k] < H[edge]) edge = k;
+  push(edge);
+  while (qh < qt) {
+    const k = q[qh++], i = k % V, j = (k - i) / V;
+    if (i > 0) push(k - 1); if (i < V - 1) push(k + 1); if (j > 0) push(k - V); if (j < V - 1) push(k + V);
+  }
+  return qt / VV;
+}
+
+// ---------------------------------------------------------------- shadery
+const HYPSO = ["#3E6B4F", "#6E8F55", "#A8A66A", "#C7A979", "#B9927A", "#E8E3DA"].map(c => new THREE.Color(c));
+const terrainVert = /* glsl */`
+  attribute vec2 uvPl; attribute float elevC;
+  uniform float uBase, uExag;
+  varying float vElev, vElevC; varying vec3 vN; varying vec2 vUv; varying vec2 vUvPl;
+  void main() {
+    vElev = position.y + uBase; vElevC = elevC + uBase;
+    vN = normalize(vec3(normal.x, normal.y / uExag, normal.z));     // normalna po przeskalowaniu osi pionowej
+    vUv = uv; vUvPl = uvPl;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+// warstwice: odległość do najbliższej linii w pikselach (fwidth), co piąta pogrubiona; puls to fala jasności idąca od
+// najniższego do najwyższego punktu; teren pod wodą lekko przyciemniony (sama woda to osobna płaszczyzna)
+const contourGlsl = /* glsl */`
+  uniform float uSpacing, uPulseOn, uTime, uMin, uMax, uLevel;
+  uniform vec3 uLine, uPulse;
+  vec4 contours(float elev) {
+    float f = elev / uSpacing, df = max(fwidth(f), 1e-5);
+    float k = floor(f + 0.5), major = step(abs(k - 5.0 * floor(k / 5.0 + 0.5)), 0.5);
+    float d = abs(fract(f + 0.5) - 0.5) / df;
+    float w = mix(0.3, 0.85, major);
+    float a = 1.0 - smoothstep(w, w + 1.0, d);
+    a *= mix(1.0 - smoothstep(0.18, 0.4, df), 1.0, major * (1.0 - smoothstep(0.6, 1.2, df)));   // gęste linie znikają zamiast mory
+    float relief = max(uMax - uMin, 1.0);
+    float front = uMin - 0.1 * relief + fract(uTime / 7.0) * 1.2 * relief;
+    float p = uPulseOn * exp(-pow((elev - front) / (0.045 * relief), 2.0));
+    float glow = uPulseOn * 0.5 * exp(-pow((elev - front) / (0.12 * relief), 2.0)) * step(elev, front);
+    return vec4(mix(uLine, uPulse, clamp(p + glow, 0.0, 1.0)), clamp(a * (0.42 + 0.4 * major + 0.9 * p + glow), 0.0, 1.0));
+  }`;
+const terrainFrag = /* glsl */`
+  uniform sampler2D uPhoto, uSat, uMask; uniform float uMode; uniform vec3 uH[6];
+  varying float vElev, vElevC; varying vec3 vN; varying vec2 vUv; varying vec2 vUvPl;
+  ${contourGlsl}
+  vec3 hypso(float x) {
+    x = clamp(x, 0.0, 1.0) * 5.0; float i = floor(x), f = x - i; vec3 c = uH[0];
+    for (int k = 0; k < 5; k++) if (float(k) == i) c = mix(uH[k], uH[k + 1], f);
+    return x >= 5.0 ? uH[5] : c;
+  }
+  void main() {
+    vec3 n = normalize(vN), L = normalize(vec3(-0.8, 1.1, -0.9));
+    float shade = 0.42 + 0.68 * max(dot(n, L), 0.0);
+    vec3 base;
+    if (uMode < 0.5) base = texture2D(uPhoto, vUvPl).rgb * mix(1.0, shade, 0.55);
+    else if (uMode < 1.5) base = texture2D(uSat, vUv).rgb * mix(1.0, shade, 0.55);
+    else base = hypso((vElev - uMin) / max(uMax - uMin, 1.0)) * shade;
+    base *= mix(1.0, 0.72, step(0.5, texture2D(uMask, vec2(vUv.x, 1.0 - vUv.y)).r));   // tylko woda połączona
+    vec4 c = contours(vElevC);
+    gl_FragColor = vec4(mix(base, c.rgb, c.a), 1.0);
+    #include <colorspace_fragment>
+  }`;
+// ścianki bloku: warstwy jak w przekroju geologicznym, z tymi samymi warstwicami
+const wallVert = /* glsl */`
+  uniform float uBase; varying float vElev; varying float vShade;
+  void main() { vElev = position.y + uBase; vShade = 0.6 + 0.4 * abs(normal.x); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const wallFrag = /* glsl */`
+  uniform vec3 uWall; varying float vElev; varying float vShade;
+  ${contourGlsl}
+  void main() { vec4 c = contours(vElev); gl_FragColor = vec4(mix(uWall * vShade, c.rgb, c.a * 0.35), 1.0);
+    #include <colorspace_fragment>
+  }`;
+const waterVert = /* glsl */`
+  varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const waterFrag = /* glsl */`
+  uniform sampler2D uMask; uniform vec3 uWater; uniform float uTime; varying vec2 vUv;
+  void main() {
+    float m = texture2D(uMask, vec2(vUv.x, 1.0 - vUv.y)).r;     // wiersz 0 maski = północ
+    if (m < 0.35) discard;
+    float edge = 1.0 - smoothstep(0.35, 0.75, m);
+    float ripple = 0.04 * sin((vUv.x * 300.0 + vUv.y * 170.0) + uTime * 1.3) * sin(vUv.y * 260.0 - uTime * 0.9);
+    gl_FragColor = vec4(mix(uWater * (1.0 + ripple), vec3(0.92, 0.96, 1.0), edge * 0.8), 0.78 - 0.25 * edge);
+    #include <colorspace_fragment>
+  }`;
+
+// ---------------------------------------------------------------- scena
+const S = {};   // stan widoku
+
+async function main() {
+  const id = new URLSearchParams(location.search).get("id") || "szczyrk";
+  if (!DEMOS.includes(id)) { status(t("t3d.badId"), true); return; }
+  const sel = $("t3-loc");
+  for (const d of DEMOS) sel.add(new Option(t(`loc.${d}.name`), d, false, d === id));
+  sel.onchange = () => { const u = new URL(location.href); u.searchParams.set("id", sel.value); location.href = u.href; };
+  $("t3-back").href = `./?lang=${LANG}#${id}`;
+
+  const canvas = $("t3-cv");
+  // osobne płótno do sprawdzenia: kontekst na właściwym tworzy three.js (z antyaliasingiem)
+  if (!document.createElement("canvas").getContext("webgl2")) { status(t("t3d.noWebgl"), true); return; }
+
+  status(t("t3d.loading"));
+  const r = await (await fetch(`data/${id}/report.json`)).json();
+  r.id = id;
+  $("t3-title").textContent = t(`loc.${id}.name`);
+  const a = makeAoi(r);
+  let el = null;
+  if (CFG.api) { try { el = await elevLidar(a); } catch (e) { el = null; } }
+  if (!el) el = await elevReport(r);
+  const seeds = await waterMask(r);
+  S.r = r; S.a = a; S.E = el.E; S.src = el.src; S.floor = el.floor; S.seeds = seeds;
+  let mn = Infinity, mx = -Infinity; for (const v of S.E) { if (v < mn) mn = v; if (v > mx) mx = v; }
+  S.min = mn; S.max = mx; S.base = Math.floor(mn) - 1;
+  const relief = mx - mn;
+
+  // renderer, kamera, sterowanie
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setClearColor(new THREE.Color((getComputedStyle(document.documentElement).getPropertyValue("--frame") || "#070A10").trim()));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(38, 1, 5, 60000);
+  const controls = new OrbitControls(camera, canvas);
+  Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, maxPolarAngle: Math.PI * 0.47, minDistance: 250, maxDistance: a.w * 3.2, screenSpacePanning: false, autoRotateSpeed: 0.55, zoomToCursor: true });
+  S.renderer = renderer; S.scene = scene; S.camera = camera; S.controls = controls;
+
+  // geometria terenu (x na wschód, z na południe, y w górę; 1 jednostka = 1 m)
+  const pos = new Float32Array(VV * 3), uv = new Float32Array(VV * 2), uvPl = new Float32Array(VV * 2), nrm = new Float32Array(VV * 3);
+  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
+    const k = j * V + i; pos[k * 3] = (i / M - 0.5) * a.w; pos[k * 3 + 2] = (j / M - 0.5) * a.h;
+    uv[k * 2] = i / M; uv[k * 2 + 1] = 1 - j / M;
+    const [x, y] = a.pl(i / M, j / M); uvPl[k * 2] = (x - a.bb[0]) / (a.bb[2] - a.bb[0]); uvPl[k * 2 + 1] = (y - a.bb[1]) / (a.bb[3] - a.bb[1]);
+  }
+  const idx = new Uint32Array(M * M * 6); let p = 0;
+  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const k = j * V + i; idx.set([k, k + V, k + 1, k + 1, k + V, k + V + 1], p); p += 6; }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(nrm, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2)); geo.setAttribute("uvPl", new THREE.BufferAttribute(uvPl, 2));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  // warstwice z lekko uogólnionej powierzchni (~2 komórki, ~16 m), jak na mapach topograficznych: szum LiDAR w płaskim
+  // terenie (krawężniki, nasypy) nie rozbija ich na plamki; bryła i odczyt wysokości zostają z pełnych danych
+  const elevC = new Float32Array(VV); geo.setAttribute("elevC", new THREE.BufferAttribute(elevC, 1));
+
+  const css = getComputedStyle(document.documentElement);
+  const col = (v, f) => new THREE.Color((css.getPropertyValue(v) || f).trim());
+  const blank = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); blank.needsUpdate = true;
+  const common = {
+    uBase: { value: S.base }, uExag: { value: 1 }, uSpacing: { value: 10 }, uPulseOn: { value: REDUCED ? 0 : 1 }, uTime: { value: 0 },
+    uMin: { value: mn }, uMax: { value: mx }, uLevel: { value: -1e4 }, uLine: { value: new THREE.Color(1, 1, 1) }, uPulse: { value: new THREE.Color("#8C9EFF") },   // --accent ciemnego motywu (ramka 3D jest zawsze ciemna)
+  };
+  const tmat = new THREE.ShaderMaterial({
+    uniforms: { ...common, uPhoto: { value: blank }, uSat: { value: blank }, uMask: { value: null }, uMode: { value: 0 }, uH: { value: HYPSO } },
+    vertexShader: terrainVert, fragmentShader: terrainFrag,
+  });
+  S.terrain = new THREE.Mesh(geo, tmat);
+
+  // ścianki bloku (4 boki od powierzchni do podstawy)
+  const depth = Math.max(20, relief * 0.12);
+  const wpos = [], wn = [], widx = [];
+  const sides = [[i => [i, 0], [0, 0, -1]], [i => [M, i], [1, 0, 0]], [i => [M - i, M], [0, 0, 1]], [i => [0, M - i], [-1, 0, 0]]];
+  S.wallTop = [];
+  for (const [f, n] of sides) {
+    const start = wpos.length / 3;
+    for (let s = 0; s <= M; s++) {
+      const [i, j] = f(s), x = (i / M - 0.5) * a.w, z = (j / M - 0.5) * a.h;
+      S.wallTop.push([wpos.length / 3, j * V + i]);
+      wpos.push(x, 0, z, x, -depth, z); wn.push(...n, ...n);
+    }
+    for (let s = 0; s < M; s++) { const k = start + s * 2; widx.push(k, k + 1, k + 2, k + 2, k + 1, k + 3); }
+  }
+  const wgeo = new THREE.BufferGeometry();
+  wgeo.setAttribute("position", new THREE.Float32BufferAttribute(wpos, 3)); wgeo.setAttribute("normal", new THREE.Float32BufferAttribute(wn, 3)); wgeo.setIndex(widx);
+  S.walls = new THREE.Mesh(wgeo, new THREE.ShaderMaterial({ uniforms: { ...common, uWall: { value: col("--frame-line", "#1E2533").lerp(new THREE.Color("#5B6B84"), 0.35) } }, vertexShader: wallVert, fragmentShader: wallFrag, side: THREE.DoubleSide }));
+  S.walls.material.uniforms.uBase = common.uBase;
+
+  // woda: płaszczyzna na poziomie, widoczna tam, gdzie maska wypełnienia
+  S.mask = new Uint8Array(VV);
+  S.maskTex = new THREE.DataTexture(S.mask, V, V, THREE.RedFormat, THREE.UnsignedByteType);
+  S.maskTex.unpackAlignment = 1;    // wiersz ma 513 bajtów
+  S.maskTex.magFilter = S.maskTex.minFilter = THREE.LinearFilter; S.maskTex.needsUpdate = true;
+  tmat.uniforms.uMask.value = S.maskTex;
+  S.water = new THREE.Mesh(new THREE.PlaneGeometry(a.w, a.h).rotateX(-Math.PI / 2),
+    new THREE.ShaderMaterial({ uniforms: { uMask: { value: S.maskTex }, uWater: { value: new THREE.Color("#2F6FB3") }, uTime: common.uTime }, vertexShader: waterVert, fragmentShader: waterFrag, transparent: true, depthWrite: false }));
+  S.water.visible = false;
+
+  S.group = new THREE.Group(); S.group.add(S.terrain, S.walls, S.water); scene.add(S.group);
+
+  // pinezka działki (poza grupą, żeby nie rozciągało jej przesadzenie)
+  const pinMat = new THREE.MeshBasicMaterial({ color: col("--bad", "#C0342B") });
+  S.pin = new THREE.Group();
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(a.w * 0.0018, a.w * 0.0018, 1, 8), pinMat); stem.position.y = 0.5;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(a.w * 0.0075, 20, 14), pinMat);
+  S.pin.add(stem, head); S.pinStem = stem; S.pinHead = head; scene.add(S.pin);
+  S.pinIJ = [r.pin ? r.pin[0] * M : M / 2, r.pin ? r.pin[1] * M : M / 2];
+
+  // tekstury: zdjęcie lotnicze GUGiK (2180, CORS), zapasowo satelita z raportu
+  const texLoader = new THREE.TextureLoader(); texLoader.setCrossOrigin("anonymous");
+  const prep = tx => { tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = renderer.capabilities.getMaxAnisotropy(); return tx; };
+  const satYear = (r.years && r.years.length ? r.years[r.years.length - 1].year : r.last);
+  texLoader.load(`data/${id}/rgb_${satYear}.jpg`, tx => { tmat.uniforms.uSat.value = prep(tx); S.dirty = true; });
+  const ortho = `https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Raster&STYLES=&SRS=EPSG:2180&BBOX=${a.bb.join(",")}&WIDTH=2048&HEIGHT=2048&FORMAT=image/jpeg`;
+  // GUGiK co kilka zapytań oddaje jednolity biały/czarny obraz: sprawdzamy i ponawiamy raz
+  const blankImg = img => { const d = pixels(img, 16, 16); let lo = 255, hi = 0; for (let k = 0; k < d.length; k += 4) { const v = d[k] + d[k + 1] + d[k + 2]; lo = Math.min(lo, v); hi = Math.max(hi, v); } return hi - lo < 12; };
+  const photoFail = () => { if (S.mode === 0) setMode(1); $("t3-mode-0").disabled = true; };
+  const loadPhoto = tries => texLoader.load(ortho + (tries ? "&r=" + tries : ""), tx => {
+    if (blankImg(tx.image)) { tx.dispose(); return tries < 1 ? loadPhoto(tries + 1) : photoFail(); }
+    tmat.uniforms.uPhoto.value = prep(tx); S.dirty = true;
+  }, undefined, photoFail);
+  loadPhoto(0);
+
+  // ---------------------------------------------------------------- sterowanie
+  const detail = $("t3-detail"), exag = $("t3-exag"), spacing = $("t3-spacing"), level = $("t3-level"), pulse = $("t3-pulse"), rot = $("t3-rotate");
+  // domyślne: pełna szczegółowość, przesadzenie tak, by rzeźba miała ~200 m na 4 km, ~20 warstwic na całej wysokości
+  detail.value = 100;
+  exag.value = Math.min(10, Math.max(1, Math.round(200 / Math.max(relief, 20) * 2) / 2));
+  const si = SPACINGS.findIndex(s => s >= relief / 22);
+  spacing.value = si < 0 ? SPACINGS.length - 1 : si;
+  level.min = (mn - 0.5).toFixed(1); level.max = mx.toFixed(1); level.step = Math.max(0.1, relief / 600).toFixed(1); level.value = level.min;
+  pulse.checked = !REDUCED;
+
+  const setMode = m => {
+    S.mode = m; tmat.uniforms.uMode.value = m;
+    common.uLine.value.set(m === 2 ? "#1E2533" : "#FFFFFF");
+    for (let k = 0; k < 3; k++) $(`t3-mode-${k}`).setAttribute("aria-pressed", String(k === m));
+    S.dirty = true;
+  };
+  for (let k = 0; k < 3; k++) $(`t3-mode-${k}`).onclick = () => setMode(k);
+  setMode(0);
+
+  const applyDetail = () => {
+    const d = +detail.value, sigma = Math.max(S.floor, (100 - d) / 100 * 14);
+    S.H = sigma > 0.3 ? smooth(S.E, sigma) : S.E;
+    const H = S.H, cell = a.w / M;
+    for (let k = 0; k < VV; k++) pos[k * 3 + 1] = H[k] - S.base;
+    const C = smooth(H, 2); for (let k = 0; k < VV; k++) elevC[k] = C[k] - S.base;
+    geo.attributes.elevC.needsUpdate = true;
+    for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
+      const k = j * V + i;
+      const dx = (H[j * V + Math.min(M, i + 1)] - H[j * V + Math.max(0, i - 1)]) / (cell * (i > 0 && i < M ? 2 : 1));
+      const dz = (H[Math.min(M, j + 1) * V + i] - H[Math.max(0, j - 1) * V + i]) / (cell * (j > 0 && j < M ? 2 : 1));
+      const l = Math.hypot(dx, 1, dz); nrm[k * 3] = -dx / l; nrm[k * 3 + 1] = 1 / l; nrm[k * 3 + 2] = -dz / l;
+    }
+    geo.attributes.position.needsUpdate = true; geo.attributes.normal.needsUpdate = true; geo.computeBoundingSphere();
+    const wp = wgeo.attributes.position.array; for (const [v, k] of S.wallTop) wp[v * 3 + 1] = H[k] - S.base;
+    wgeo.attributes.position.needsUpdate = true;
+    $("t3-detail-v").textContent = sigma <= S.floor + 0.01 && d >= 99 ? (S.src === "lidar" ? t("t3d.detailFull") : t("t3d.detailReport")) : t("t3d.detailSmooth", { m: fmt(sigma * cell) });
+    applyLevel(); placePin();
+  };
+  const applyExag = () => {
+    S.group.scale.y = +exag.value; common.uExag.value = +exag.value;
+    $("t3-exag-v").textContent = `×${fmt(+exag.value, +exag.value % 1 ? 1 : 0)}`;
+    placePin(); S.dirty = true;
+  };
+  const applySpacing = () => {
+    const s = SPACINGS[+spacing.value]; common.uSpacing.value = s;
+    $("t3-spacing-v").textContent = t("t3d.spacingV", { s: fmt(s), m: fmt(s * 5) });
+    S.dirty = true;
+  };
+  let levelQueued = false;
+  const applyLevel = () => {
+    if (levelQueued) return; levelQueued = true;
+    requestAnimationFrame(() => {
+      levelQueued = false;
+      const L = +level.value, on = L >= S.min;
+      const share = on ? floodFill(S.H, L, S.seeds, S.mask) : 0;
+      S.maskTex.needsUpdate = true;
+      S.water.visible = on && share > 0; S.water.position.y = L - S.base + 0.05;
+      common.uLevel.value = on ? L : -1e4;
+      // przyciemnienie terenu tylko tam, gdzie faktycznie stoi woda (połączona), nie w suchych zagłębieniach
+      $("t3-level-v").textContent = on ? t("t3d.levelV", { h: fmt(L, 1), p: fmt(share * 100, 1) }) : t("t3d.levelOff");
+      S.dirty = true;
+    });
+  };
+  const placePin = () => {
+    const [fi, fj] = S.pinIJ, h = bilinear(S.H, V, V, fi, fj), e = +exag.value;
+    const top = (h - S.base) * e, len = a.w * 0.045;
+    S.pin.position.set((fi / M - 0.5) * a.w, top, (fj / M - 0.5) * a.h);
+    S.pinStem.scale.y = len; S.pinStem.position.y = len / 2; S.pinHead.position.y = len;
+    S.pinElev = h; S.dirty = true;
+  };
+  detail.oninput = applyDetail; exag.oninput = applyExag; spacing.oninput = applySpacing; level.oninput = applyLevel;
+  pulse.onchange = () => { common.uPulseOn.value = pulse.checked ? 1 : 0; S.dirty = true; };
+  common.uPulseOn.value = pulse.checked ? 1 : 0;
+
+  // kamera: z południowego zachodu, ~35° nad horyzontem; obrót sam, gdy nikt nie dotyka (bez przy ograniczonym ruchu)
+  const resetView = () => {
+    // odległość tak, by cały blok mieścił się w kadrze także na wąskim ekranie
+    const tn = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const d = Math.max(a.w * 0.6 / tn, a.w * 0.78 / (tn * camera.aspect)), el = 0.6, az = -0.75, ty = (S.pinElev - S.base) * +exag.value * 0.4;
+    controls.target.set(0, ty, 0);
+    camera.position.set(Math.sin(az) * Math.cos(el) * d, ty + Math.sin(el) * d, Math.cos(az) * Math.cos(el) * d);
+    controls.update(); S.dirty = true;
+  };
+  $("t3-reset").onclick = resetView;
+  let idleTimer = 0;
+  rot.checked = !REDUCED; controls.autoRotate = rot.checked;
+  rot.onchange = () => { controls.autoRotate = rot.checked; };
+  controls.addEventListener("start", () => { controls.autoRotate = false; clearTimeout(idleTimer); });
+  controls.addEventListener("end", () => { clearTimeout(idleTimer); if (rot.checked) idleTimer = setTimeout(() => { controls.autoRotate = rot.checked; }, 8000); });
+  controls.addEventListener("change", () => {
+    const tg = controls.target, hw = a.w / 2, hh = a.h / 2;       // środek obrotu nie wyjeżdża poza obszar
+    tg.x = Math.min(hw, Math.max(-hw, tg.x)); tg.z = Math.min(hh, Math.max(-hh, tg.z));
+    S.dirty = true;
+  });
+
+  // wysokość pod kursorem: marsz promienia nad siatką wysokości (w układzie grupy, bez przesadzenia)
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  let hoverQueued = null;
+  canvas.addEventListener("pointermove", e => {
+    hoverQueued = e;
+  });
+  canvas.addEventListener("pointerleave", () => { hoverQueued = null; $("t3-hover").textContent = ""; });
+  const hover = e => {
+    const rc = canvas.getBoundingClientRect(); ndc.set((e.clientX - rc.left) / rc.width * 2 - 1, -(e.clientY - rc.top) / rc.height * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const o = ray.ray.origin.clone(), d = ray.ray.direction.clone(), ex = +exag.value;
+    o.y = o.y / ex + S.base; d.y /= ex; d.normalize();
+    const hAt = (x, z) => { const i = (x / a.w + 0.5) * M, j = (z / a.h + 0.5) * M; return i < 0 || j < 0 || i > M || j > M ? null : bilinear(S.H, V, V, i, j); };
+    const step = a.w / M; let hit = null;
+    for (let s = 0; s < 6000; s++) {
+      const x = o.x + d.x * s * step, y = o.y + d.y * s * step, z = o.z + d.z * s * step, h = hAt(x, z);
+      if (h != null && y <= h) { hit = h; break; }
+      if (y < S.min - 50) break;
+    }
+    $("t3-hover").textContent = hit == null ? "" : t("t3d.hover", { h: fmt(hit, 1) });
+  };
+
+  // rozmiar i pętla (rysujemy klatkę tylko, gdy coś się zmienia albo trwa animacja; karta w tle nie rysuje)
+  const resize = () => {
+    const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); S.dirty = true;
+  };
+  new ResizeObserver(resize).observe(canvas);
+  let last = performance.now();
+  renderer.setAnimationLoop(now => {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    const animating = common.uPulseOn.value > 0 || (S.water.visible && !REDUCED);
+    if (animating) { common.uTime.value += dt; S.dirty = true; }
+    if (controls.update(dt)) S.dirty = true;
+    if (hoverQueued) { hover(hoverQueued); hoverQueued = null; }
+    if (S.dirty) { renderer.render(scene, camera); S.dirty = false; }
+  });
+
+  // podpisy źródeł i legenda
+  $("t3-src").textContent = S.src === "lidar" ? t("t3d.srcLidar") : t("t3d.srcReport");
+  applyDetail(); applyExag(); applySpacing(); resize(); resetView();
+  status("");
+  document.body.dataset.ready = "1";
+  window.LS_T3D = S;   // do testów
+}
+
+main().catch(e => { console.error(e); status(t("t3d.error"), true); });

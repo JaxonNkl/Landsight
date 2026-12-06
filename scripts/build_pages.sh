@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 rm -rf _site && mkdir -p _site
-cp -r site/data site/assets site/content _site/
+cp -r site/data site/assets site/content site/teren3d.html _site/
 cp docs/hero.jpg _site/og.jpg
 # LANDSIGHT_API=1: wersja z backendem (Cloudflare Worker); bez tego sama strona demo (GitHub Pages)
 if [ "${LANDSIGHT_API:-0}" = "1" ]; then API=true; else API=false; fi
