@@ -38,7 +38,13 @@ The weak point today is not the number of layers but the availability and respon
 - **Municipal zoning services (KIMPZP)** often don't respond.
 - **Planetary Computer tokens:** one address returned errors for two days; there is now a fallback address.
 
-**Conclusion: data reliability is step 0 of the roadmap.**
+**Conclusion: data reliability is step 0 of the roadmap.** Status (2026-12-06), done:
+- a durable cache in R2 (KV without R2) for NMT and NMPT, plus utilities and zoning plans with a last-good-copy fallback;
+- warming the 3D terrain when a report opens;
+- "not checked" items in the PDF;
+- a 7-day pass rate and a < 3 s cache-timing check in the daily check.
+
+Outstanding: enabling R2 on the account. Cost estimate: free at beta scale (10 GB, 1M writes/month free; beyond that $0.015/GB-month, $4.50 per million writes, no egress fees).
 1. Start the slow sources (NMPT, NMT 1 m for the close-up, KIMPZP, KIUT) as soon as the report is computed, not when a panel scrolls into view.
 2. Cache them on our side. The Cloudflare edge cache is per data centre and can be evicted; consider R2 for confirmed answers.
 3. Show plainly what couldn't be checked, and keep "missing data" separate from "low risk". This exists in the checklist (`na` with a retry button); extend it to the PDF.

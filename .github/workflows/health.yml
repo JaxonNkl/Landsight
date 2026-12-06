@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read
 concurrency:
   group: health
   cancel-in-progress: true
@@ -24,6 +25,15 @@ jobs:
           set +e
           node scripts/health.js https://landsight.pl/ health.md
           echo "fail=$?" >> "$GITHUB_OUTPUT"
+      # miara z planu prac (docs/PRODUCT_STRATEGY.md, krok 0): ile z ostatnich 7 codziennych testów przeszło bez błędów
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          FAIL: ${{ steps.run.outputs.fail }}
+        run: |
+          prev=$(gh api "repos/${{ github.repository }}/actions/workflows/health.yml/runs?event=schedule&status=completed&per_page=6" -q '[.workflow_runs[] | select(.conclusion == "success")] | length' 2>/dev/null || echo "?")
+          now=$([ "$FAIL" = "0" ] && echo 1 || echo 0)
+          [ "$prev" = "?" ] && week="?" || week=$((prev + now))
+          printf '\nOstatnie 7 dni (z dzisiejszym): %s/7 bez błędów (cel: co najmniej 5/7).\n' "$week" >> health.md
           cat health.md >> "$GITHUB_STEP_SUMMARY"
       - env:
           GH_TOKEN: ${{ github.token }}

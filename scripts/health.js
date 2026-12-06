@@ -12,7 +12,7 @@ const bb92 = (h, dx = 0) => [P.x92 - h + dx, P.y92 - h, P.x92 + h + dx, P.y92 + 
 const year = new Date().getUTCFullYear();
 
 // [nazwa, co sprawdza w raporcie, url, opcje]; opcje: method, body, headers, type (prefiks content-type), min (bajty), json (funkcja jako tekst), range,
-// timeout (ms, domyślnie 45 s), optional (⚠️ zamiast błędu: zapasowe źródło, gdy główne ma własny test)
+// timeout (ms, domyślnie 45 s), maxMs (cel czasu całej odpowiedzi), optional (⚠️ zamiast błędu: zapasowe źródło, gdy główne ma własny test)
 const CHECKS = [
   ["Worker: health", "API strony", "api/health", { json: "j => j.ok === true" }],
   ["Worker: geokodowanie", "wyszukiwarka adresów", "api/geocode?lang=pl&q=" + encodeURIComponent("Rynek Główny, Kraków"), { json: "j => Array.isArray(j) && j.length > 0" }],
@@ -20,6 +20,9 @@ const CHECKS = [
   ["Worker: ortofotomapa", "zdjęcie lotnicze", `api/ortho?bbox=${[P.mx - 500, P.my - 500, P.mx + 500, P.my + 500].join(",")}&px=1024`, { type: "image/", min: 20000 }],
   ["Worker: NMT LiDAR", "teren, widok", `api/nmt?bbox=${bb92(300)}&px=200`, { type: "image/tiff", min: 20000, timeout: 70000 }],
   ["Worker: NMPT LiDAR (budynki, drzewa)", "nasłonecznienie", `api/nmpt?x=${P.x92}&y=${P.y92}`, { type: "text/plain", min: 300000, timeout: 160000 }],   // GUGiK liczy nowy wycinek do ~90 s (Worker czeka do 140 s)
+  // krok 0 strategii: ponowne otwarcie adresu bierze NMT i NMPT z cache (brzeg, R2 albo KV) w mniej niż 3 s
+  ["Cache: NMT ponownie", "ponowne otwarcie raportu", `api/nmt?bbox=${bb92(300)}&px=200`, { type: "image/tiff", min: 20000, maxMs: 3000 }],
+  ["Cache: NMPT ponownie", "ponowne otwarcie raportu", `api/nmpt?x=${P.x92}&y=${P.y92}`, { type: "text/plain", min: 300000, maxMs: 3000 }],
   ["Worker: plan miejscowy", "panel planu (KIMPZP)", `api/mpzp?lat=${P.lat}&lon=${P.lon}`, { json: "j => j.status !== 'unavailable'" }],
   // KIUT w Poznaniu: dane w bazie centralnej GUGiK (integracja01), bez serwera powiatu. Serwery części powiatów (np. Krakowa)
   // odrzucają ruch spoza Polski, a test działa z USA (GitHub, serwerownia Cloudflare w USA), więc dałyby fałszywy alarm.
@@ -64,14 +67,16 @@ const CHECKS = [
       if (o.type && !ct.startsWith(o.type)) return { ok: false, ms, why: `typ ${ct}: ${(await r.text()).replace(/\s+/g, " ").slice(0, 120)}` };
       if (o.json) { const j = await r.json(); return (0, eval)(o.json)(j) ? { ok: true, ms } : { ok: false, ms, why: "nieoczekiwana treść: " + JSON.stringify(j).slice(0, 140) }; }
       if (o.text) { const t = await r.text(); return (0, eval)(o.text)(t) ? { ok: true, ms } : { ok: false, ms, why: "nieoczekiwana treść: " + t.slice(0, 140) }; }
-      const n = (await r.arrayBuffer()).byteLength;
-      return n >= (o.min || 1) ? { ok: true, ms } : { ok: false, ms, why: `za mało danych: ${n} B` };
+      const n = (await r.arrayBuffer()).byteLength, all = Math.round(performance.now() - t0);
+      if (n < (o.min || 1)) return { ok: false, ms, why: `za mało danych: ${n} B` };
+      return o.maxMs && all > o.maxMs ? { ok: false, ms: all, why: `wolno: ${all} ms (cel < ${o.maxMs} ms)` } : { ok: true, ms: all };
     } catch (e) { return { ok: false, ms: Math.round(performance.now() - t0), why: String(e).slice(0, 140) }; }
   }, c);
   const res = [];
   for (const c of CHECKS) {
     let r = await run(c);
-    if (!r.ok) { await p.waitForTimeout(5000); const r2 = await run(c); r = r2.ok ? { ...r2, retried: true } : r2; }
+    if (!r.ok && !c[3].maxMs) { await p.waitForTimeout(5000);   // cel czasu sprawdzamy bez ponawiania
+      const r2 = await run(c); r = r2.ok ? { ...r2, retried: true } : r2; }
     res.push({ name: c[0], use: c[1], optional: !!c[3].optional, ...r });
     console.log(`${r.ok ? "OK  " : c[3].optional ? "UWAGA" : "BŁĄD"} ${c[0]} (${r.ms} ms)${r.retried ? " [po ponowieniu]" : ""}${r.ok ? "" : " — " + r.why}`);
   }

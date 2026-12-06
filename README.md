@@ -21,7 +21,16 @@ To działający prototyp na **prawdziwych danych**. Dla 4 lokalizacji w Polsce p
 
 ![Demo — raport dla Nysy z warstwą powodzi 2024](docs/demo.jpg)
 
-**Funkcje aplikacji:** raport dla dowolnego adresu lub działki (liczony w przeglądarce), ostre zdjęcie lotnicze GUGiK (~25 cm/px) jako podkład, oficjalne obszary zagrożenia powodziowego i historyczne powodzie (Wody Polskie, WORP 2025), granice działki z ULDK, eksport raportu do PDF jednym kliknięciem, nazwy ulic na zdjęciu satelitarnym, mapa z 9 warstwami (RGB, NDVI, zmiany, pokrycie terenu, strefa zalewowa, historia wód, upał, rzeźba terenu, zdarzenie powodziowe), oś czasu z odtwarzaniem, porównanie przed/po, inspektor pikseli, ocena 0–100 z 5 składowymi, wykresy NDVI i utraty zieleni, lista wykrytych zmian, asystent AI odpowiadający na podstawie danych raportu oraz pełna proweniencja (ID każdej sceny źródłowej).
+**Funkcje aplikacji** (stan z grudnia 2026):
+
+- **Raport i lista kontrolna:** raport dla dowolnego adresu lub działki, liczony w przeglądarce. Lista kontrolna „czy to dobre miejsce do budowy i zamieszkania” rozróżnia „brak danych” od „brak ryzyka”.
+- **Zagrożenia:** powódź (mapy ISOK Wód Polskich, powódź 2024 z Sentinel-2), osuwiska (SOPO PIG-PIB), hałas (mapy akustyczne GIOŚ, a bez nich szacunek z OSM), jakość powietrza (CAMS), upał (temperatura powierzchni z Landsat, klimat ERA5-Land).
+- **Planowanie:** plan miejscowy (KIMPZP), granice działki (ULDK), budowy w promieniu 500 m (rejestr GUNB).
+- **Otoczenie:** media przy działce (GESUT powiatów przez KIUT), linie energetyczne, ochrona przyrody, usługi i przystanki (OpenStreetMap).
+- **Teren i światło:** nasłonecznienie z modelu budynków i drzew (LiDAR NMPT), widok na góry.
+- **Mapa i historia:** zdjęcie lotnicze GUGiK z archiwum roczników i porównaniem przed/po, warstwy satelitarne (NDVI, zmiany, pokrycie terenu, woda).
+- **Teren 3D:** model z LiDAR GUGiK z warstwicami, zbliżenie działki z siatką 1 m i przelot.
+- **Narzędzia:** porównanie do 3 adresów, eksport do PDF, udostępniany link, asystent AI odpowiadający na podstawie danych raportu i pełna proweniencja (ID każdej sceny źródłowej).
 
 
 ## Struktura
@@ -46,13 +55,20 @@ Strona jest dwujęzyczna (PL / EN): przełącznik w nawigacji albo `?lang=en` w 
 
 ## Raport dla dowolnego adresu (beta)
 
-Wersja na Cloudflare liczy raport dla każdego adresu lub numeru działki w Polsce **bezpośrednio w przeglądarce użytkownika**: Web Worker czyta fragmenty scen Sentinel-2 (Cloud-Optimized GeoTIFF) prosto z AWS Open Data, liczy wskaźniki i zapisuje gotowy raport w IndexedDB. Nowy raport trwa zwykle 20–40 s i pobiera ok. 30 MB (pomiar na produkcji: 19 s, 28 MB); ponowne otwarcie jest natychmiastowe. Nie ma serwera obliczeniowego, więc projekt kosztuje 0 zł niezależnie od ruchu.
+Wersja na Cloudflare liczy raport dla każdego adresu lub numeru działki w Polsce **bezpośrednio w przeglądarce użytkownika**: Web Worker czyta fragmenty scen Sentinel-2 (Cloud-Optimized GeoTIFF) prosto z AWS Open Data, liczy wskaźniki i zapisuje gotowy raport w IndexedDB. Silnik pobiera ok. 40 MB, a jego praca trwa ok. 11 s (zbiory danych pobierane równolegle). Ponowne otwarcie jest natychmiastowe. Nie ma serwera obliczeniowego, więc projekt kosztuje 0 zł niezależnie od ruchu (plany darmowe Cloudflare).
 
 | Element | Gdzie | Plik |
 |---|---|---|
 | Silnik raportu | przeglądarka (Web Worker, geotiff.js + proj4) | `site/assets/engine.worker.js` |
-| Strona + pośrednik API (geokodowanie, archiwa bez CORS) | Cloudflare Workers, plan darmowy | `worker/src/index.js` |
+| Strona + pośrednik API (geokodowanie, usługi bez CORS, cache wolnych źródeł) | Cloudflare Workers + KV, plan darmowy | `worker/src/index.js` |
 | Silnik referencyjny (pełna rozdzielczość, demo) | Python | `backend/landsight_engine.py` |
+
+**Niezawodność źródeł.** Raport korzysta z kilkunastu publicznych usług. Niektóre bywają wolne (GUGiK liczy model budynków i drzew dla nowego miejsca od 15 s do ponad 90 s) albo niedostępne (serwery powiatów, gmin, Overpass).
+
+- Wolne i zawodne wyniki (modele terenu GUGiK, mapy uzbrojenia powiatów, plany miejscowe) Worker zapisuje w cache brzegu i w R2 (bez R2: KV, tylko modele terenu). Model terenu liczy się raz na 30 dni, a gdy powiat albo gmina nie odpowiada, raport dostaje ostatnią dobrą kopię (do 35 dni).
+- Model terenu do widoku 3D zamawiamy z wyprzedzeniem.
+- Czego nie udało się sprawdzić, raport i PDF pokazują jako „brak danych” albo „nie sprawdzono”.
+- Codzienny test 28 źródeł (`scripts/health.js`, workflow `health.yml`) zakłada zgłoszenie, gdy coś przestaje działać.
 
 Wdrożenie jest automatyczne (`.github/workflows/deploy.yml`) po dodaniu sekretów `CLOUDFLARE_API_TOKEN` i `CLOUDFLARE_ACCOUNT_ID`.
 
@@ -62,13 +78,20 @@ Wdrożenie jest automatyczne (`.github/workflows/deploy.yml`) po dodaniu sekret�
 |---|---|
 | Sentinel-2 L2A (`sentinel-cogs`, AWS) | RGB, NDVI (mediana letnia), MNDWI (zalew), detekcja zmian |
 | ESA WorldCover 2021, 10 m | Pokrycie terenu |
-| Copernicus DEM GLO-30 | Wysokość, nachylenie, HAND (wysokość nad najbliższą wodą) |
+| LiDAR GUGiK: NMT (teren) i NMPT (budynki, drzewa) | Wysokość, nachylenie, HAND, nasłonecznienie, teren 3D (zapasowo Copernicus DEM GLO-30) |
+| Rejestry urzędowe | ISOK (Wody Polskie), SOPO (PIG-PIB), KIMPZP, ULDK, KIUT/GESUT (GUGiK), RWDZ (GUNB), mapy akustyczne (GIOŚ) |
+| Landsat 8/9 (Planetary Computer), CAMS i ERA5-Land (Open-Meteo), OpenStreetMap | Temperatura powierzchni, powietrze, klimat, otoczenie |
 | JRC Global Surface Water 1984–2021 | Historia występowania wody |
 
 - **NDVI** = (B08 − B04) / (B08 + B04). Używane są tylko sceny z ≥ 97% czystych pikseli w AOI (maska SCL).
 - **Zalew** to MNDWI = (B03 − B11) / (B03 + B11) > 0,05 po zdarzeniu, przy czym przed zdarzeniem był tam ląd, a piksel nie należy do stałych wód JRC.
 - **Zmiany** to spadek letniej mediany NDVI o > 0,22 względem roku bazowego. Szum usuwa otwarcie morfologiczne.
-- **Ograniczenia prototypu:** HAND liczony z DSM (w miastach zawyżony o budynki), a wskaźnik upału to przybliżenie z pokrycia terenu. W MVP: LiDAR GUGiK, mapy ISOK, Landsat LST.
+- **Ograniczenia:**
+  - Siatka raportu ma 10 m (1 m tylko w zbliżeniu 3D).
+  - Ocena upału w składowej oceny pochodzi z pokrycia terenu (temperatura z Landsat jest osobnym panelem).
+  - Dane rejestrów bywają niepełne albo chwilowo niedostępne.
+
+  Strategia produktu i dalsze kroki: [docs/PRODUCT_STRATEGY.md](docs/PRODUCT_STRATEGY.md).
 
 ## Uruchomienie
 
@@ -86,4 +109,4 @@ Wersja na GitHub Pages (gałąź `gh-pages`) powstaje skryptem `./scripts/build_
 
 ## Atrybucja
 
-Zawiera zmodyfikowane dane Copernicus Sentinel (2017–2025). ESA WorldCover 2021 (CC BY 4.0). Copernicus DEM GLO-30. JRC Global Surface Water (Pekel i in., 2016, *Nature*). Ortofotomapa i granice działek: © GUGiK (geoportal.gov.pl, ULDK). Obszary zagrożenia powodziowego: Wody Polskie (WORP 2025, usługa INSPIRE). Raport ma charakter informacyjny i nie zastępuje ekspertyzy.
+Zawiera zmodyfikowane dane Copernicus Sentinel (2017–2025). ESA WorldCover 2021 (CC BY 4.0). Copernicus DEM GLO-30. JRC Global Surface Water (Pekel i in., 2016, *Nature*). Ortofotomapa, NMT, NMPT, granice działek i uzbrojenie terenu: © GUGiK (geoportal.gov.pl, ULDK, KIUT). Obszary zagrożenia powodziowego: Wody Polskie (WORP 2025, usługa INSPIRE). Osuwiska: PIG-PIB (SOPO). Mapy akustyczne: GIOŚ (CC BY 4.0). Rejestr budów: GUNB. © współtwórcy OpenStreetMap (ODbL). Szczyty: GeoNames (CC BY 4.0). Landsat: USGS przez Microsoft Planetary Computer. Powietrze i klimat: Copernicus CAMS i ERA5-Land przez Open-Meteo. Raport ma charakter informacyjny i nie zastępuje ekspertyzy.
