@@ -41,6 +41,43 @@ const PNG1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
     await p.goto(`${base}?lang=${lang}${hash}`); await p.waitForTimeout(1800);
     if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errs.push(`${lang}/${name}: poziomy scroll`);
     if (out) await p.screenshot({ path: `${out}/${lang}-${name}.png`, fullPage: true });
+    if (name === "demo" || name === "mobile") {      // widok 3D w raporcie: włącza się, nie rozpycha strony, wybór warstwy 2D go zamyka
+      await p.click("#layers [data-t3d]");
+      await p.waitForSelector("#t3d[data-ready]", { timeout: 60000 }).catch(() => errs.push(`${lang}/${name}: widok 3D w raporcie się nie wczytał`));
+      if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errs.push(`${lang}/${name}-3d: poziomy scroll`);
+      if (out) await p.screenshot({ path: `${out}/${lang}-${name}-3d.png`, fullPage: true });
+      await p.click('#layers .lyr-seg [data-layer="rgb"]'); await p.waitForTimeout(300);
+      if (await p.evaluate(() => document.querySelector(".map").classList.contains("is3d") || !!document.getElementById("t3d").childElementCount)) errs.push(`${lang}/${name}: widok 3D nie zamknął się po wyborze warstwy`);
+    }
+    await p.close();
+  }
+  // teren 3D (teren3d.html): bez API model z raportu; zdjęcie lotnicze podmienione, suwaki i tryby przełączane
+  for (const [lang, w] of [["pl", 1360], ["en", 400]]) {
+    const p = await b.newPage({ viewport: { width: w, height: 900 } }), name = `teren3d-${w}`;
+    await p.route(/mapy\.geoportal\.gov\.pl/, r => r.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: PNG1 }));
+    p.on("pageerror", e => errs.push(`${lang}/${name}: ${e.message}`));
+    p.on("console", m => { if (m.type() === "error") errs.push(`${lang}/${name}: ${m.text()}`); });
+    await p.goto(`${base}teren3d.html?lang=${lang}&id=nysa`);
+    await p.waitForSelector("body[data-ready]", { timeout: 60000 }).catch(() => errs.push(`${lang}/${name}: widok 3D się nie wczytał`));
+    const res = await p.evaluate(async () => {
+      const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event("input")); };
+      set("t3-detail", 40); set("t3-exag", 4); set("t3-spacing", 1);
+      const l = document.getElementById("t3-level"); set("t3-level", +l.min + (+l.max - +l.min) * 0.3);
+      for (const k of [2, 1]) document.getElementById("t3-mode-" + k).click();
+      await new Promise(r => setTimeout(r, 500));
+      return { level: document.getElementById("t3-level-v").textContent, detail: document.getElementById("t3-detail-v").textContent, water: window.LS_T3D.water.visible };
+    });
+    if (!res.water || !/%/.test(res.level)) errs.push(`${lang}/${name}: poziom wody nie zalał obszaru (${res.level})`);
+    // przelot: kamera rusza sama, drugi klik zatrzymuje
+    const fly = await p.evaluate(async () => {
+      const S = window.LS_T3D, c0 = S.camera.position.clone(); document.getElementById("t3-fly").click();
+      await new Promise(r => setTimeout(r, 1500));
+      const moved = S.camera.position.distanceTo(c0), on = S.flying; document.getElementById("t3-fly").click();
+      return { moved, on, off: !S.flying };
+    });
+    if (!fly.on || !fly.off || !(fly.moved > 1)) errs.push(`${lang}/${name}: przelot nie działa (${JSON.stringify(fly)})`);
+    if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errs.push(`${lang}/${name}: poziomy scroll`);
+    if (out) await p.screenshot({ path: `${out}/${lang}-${name}.png` });
     await p.close();
   }
   await b.close();
