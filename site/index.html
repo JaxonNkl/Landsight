@@ -58,9 +58,20 @@
     </div>
     <section class="brief" id="brief" hidden data-i18n-attr="aria-label:gx.label"></section>
   </div>
+  <div class="rnav-bar" id="rnav-bar" hidden>
+    <nav class="wrap rnav" id="rnav" data-i18n-attr="aria-label:rn.label">
+      <a href="#v-demo-map" data-i18n="rn.map">Mapa</a>
+      <a href="#verdict" data-i18n="rn.list">Lista kontrolna</a>
+      <a href="#g-law" data-i18n="rn.law">Plan i budowy</a>
+      <a href="#g-env" data-i18n="rn.env">Otoczenie</a>
+      <a href="#g-sun" data-i18n="rn.sun">Słońce i widok</a>
+      <a href="#g-green" data-i18n="rn.green">Zieleń i upał</a>
+      <a href="#prov-d" data-i18n="rn.src">Źródła</a>
+    </nav>
+  </div>
 
   <div class="wrap">
-    <div class="demo-grid">
+    <div class="demo-grid" id="v-demo-map">
       <section class="map" data-i18n-attr="aria-label:demo.map">
         <div class="map-toolbar" id="layers" role="toolbar" data-i18n-attr="aria-label:demo.layers"></div>
         <div id="t3d"></div>
@@ -112,80 +123,92 @@
       <div class="panel-b" id="verdict-b"></div>
     </section>
 
-    <section class="panel mpzp" id="mpzp" hidden>
-      <div class="panel-h"><h3 data-i18n="mp.title">Plan miejscowy</h3><span class="eyebrow" data-i18n="mp.sub">MPZP · GUGiK</span></div>
-      <div class="panel-b" id="mpzp-b"></div>
-    </section>
-
-    <section class="panel mpzp" id="media" hidden>
-      <div class="panel-h"><h3 data-i18n="md.title">Media przy działce</h3><span class="eyebrow" data-i18n="md.sub">KIUT GUGiK · GESUT</span></div>
-      <div class="panel-b" id="media-b"></div>
-    </section>
-
-    <section class="panel mpzp" id="osm" hidden>
-      <div class="panel-h"><h3 data-i18n="osm.title">Okolica: linie, przyroda, usługi</h3><span class="eyebrow">OpenStreetMap</span></div>
-      <div class="panel-b" id="osm-b"></div>
-    </section>
-
-    <section class="panel mpzp" id="air" hidden>
-      <div class="panel-h"><h3 data-i18n="air.title">Jakość powietrza</h3><span class="eyebrow">CAMS · Copernicus</span></div>
-      <div class="panel-b" id="air-b"></div>
-    </section>
-
-    <section class="panel mpzp" id="noise" hidden>
-      <div class="panel-h"><h3 data-i18n="nz.title">Hałas</h3><span class="eyebrow" data-i18n="nz.sub">Szacunek · OpenStreetMap</span></div>
-      <div class="panel-b" id="noise-b"></div>
-    </section>
-
-    <section class="panel mpzp" id="sun" hidden>
-      <div class="panel-h"><h3 data-i18n="sun.title">Nasłonecznienie</h3><span class="eyebrow" data-i18n="sun.sub">LiDAR NMPT · GUGiK</span></div>
-      <div class="panel-b" id="sun-b"></div>
-    </section>
-
-    <section class="panel mpzp" id="view" hidden>
-      <div class="panel-h"><h3 data-i18n="vw.title">Widok na góry</h3><span class="eyebrow" data-i18n="vw.sub">LiDAR · GLO-30 · 150 km</span></div>
-      <div class="panel-b" id="view-b"></div>
-    </section>
-
-    <section class="panel mpzp" id="permits" hidden>
-      <div class="panel-h"><h3 data-i18n="pm.title">Budowy w okolicy</h3><span class="eyebrow" data-i18n="pm.sub">GUNB · od 2022</span></div>
-      <div class="panel-b" id="permits-b"></div>
-    </section>
-
-    <div class="row2 temp-row" id="temp-row" hidden>
-      <section class="panel">
-        <div class="panel-h"><h3 data-i18n="tp.title">Temperatura powierzchni latem</h3><span class="eyebrow">Landsat 8/9 · 30 m</span></div>
-        <div class="panel-b" id="tp-b"></div>
+    <div class="rgroup" id="g-law">
+      <div class="rg-h"><h2 data-i18n="rg.law"></h2><p data-i18n="rg.lawSub"></p></div>
+      <section class="panel mpzp" id="mpzp" hidden>
+        <div class="panel-h"><h3 data-i18n="mp.title">Plan miejscowy</h3><span class="eyebrow" data-i18n="mp.sub">MPZP · GUGiK</span></div>
+        <div class="panel-b" id="mpzp-b"></div>
       </section>
-      <section class="panel">
-        <div class="panel-h"><h3 data-i18n="cl.title">Klimat: temperatura powietrza</h3><span class="eyebrow" id="cl-sub">ERA5-Land</span></div>
-        <div class="panel-b" id="cl-b"></div>
+
+      <section class="panel mpzp" id="permits" hidden>
+        <div class="panel-h"><h3 data-i18n="pm.title">Budowy w okolicy</h3><span class="eyebrow" data-i18n="pm.sub">GUNB · od 2022</span></div>
+        <div class="panel-b" id="permits-b"></div>
+      </section>
+
+      <section class="panel mpzp" id="media" hidden>
+        <div class="panel-h"><h3 data-i18n="md.title">Media przy działce</h3><span class="eyebrow" data-i18n="md.sub">KIUT GUGiK · GESUT</span></div>
+        <div class="panel-b" id="media-b"></div>
       </section>
     </div>
 
-    <div class="row2">
-      <section class="panel">
-        <div class="panel-h"><h3 data-i18n="ch.ndviTitle">Kondycja roślinności</h3><span class="eyebrow" data-i18n="ch.ndviSub"></span></div>
-        <div class="panel-b">
-          <div class="clegend"><span><i></i><span data-i18n="ch.ndviMean"></span></span><span><i class="d"></i><span data-i18n="ch.ndviScene"></span></span></div>
-          <div class="chart" id="ch-ndvi"></div>
-        </div>
+    <div class="rgroup" id="g-env">
+      <div class="rg-h"><h2 data-i18n="rg.env"></h2><p data-i18n="rg.envSub"></p></div>
+      <section class="panel mpzp" id="noise" hidden>
+        <div class="panel-h"><h3 data-i18n="nz.title">Hałas</h3><span class="eyebrow" data-i18n="nz.sub">Szacunek · OpenStreetMap</span></div>
+        <div class="panel-b" id="noise-b"></div>
       </section>
-      <section class="panel">
-        <div class="panel-h"><h3 id="lost-title"></h3><span class="eyebrow" data-i18n="ch.lostSub"></span></div>
-        <div class="panel-b"><div class="chart" id="ch-lost"></div><p style="font-size:13px;color:var(--ink-2);margin-top:12px" id="lost-note"></p></div>
+
+      <section class="panel mpzp" id="air" hidden>
+        <div class="panel-h"><h3 data-i18n="air.title">Jakość powietrza</h3><span class="eyebrow">CAMS · Copernicus</span></div>
+        <div class="panel-b" id="air-b"></div>
+      </section>
+
+      <section class="panel mpzp" id="osm" hidden>
+        <div class="panel-h"><h3 data-i18n="osm.title">Okolica: linie, przyroda, usługi</h3><span class="eyebrow">OpenStreetMap</span></div>
+        <div class="panel-b" id="osm-b"></div>
       </section>
     </div>
 
-    <div class="row2">
-      <section class="panel">
-        <div class="panel-h"><h3 data-i18n="lc.title">Pokrycie terenu</h3><span class="eyebrow">ESA WorldCover 2021 · 10 m</span></div>
-        <div class="panel-b"><div class="lc-bars" id="lc-bars"></div><table class="lc-table" id="lc-table"></table></div>
+    <div class="rgroup" id="g-sun">
+      <div class="rg-h"><h2 data-i18n="rg.sun"></h2><p data-i18n="rg.sunSub"></p></div>
+      <section class="panel mpzp" id="sun" hidden>
+        <div class="panel-h"><h3 data-i18n="sun.title">Nasłonecznienie</h3><span class="eyebrow" data-i18n="sun.sub">LiDAR NMPT · GUGiK</span></div>
+        <div class="panel-b" id="sun-b"></div>
       </section>
-      <section class="panel">
-        <div class="panel-h"><h3 data-i18n="chg.title">Największe zmiany w okolicy</h3><span class="eyebrow" id="chg-span"></span></div>
-        <div class="panel-b"><div class="patches" id="patches"></div></div>
+
+      <section class="panel mpzp" id="view" hidden>
+        <div class="panel-h"><h3 data-i18n="vw.title">Widok na góry</h3><span class="eyebrow" data-i18n="vw.sub">LiDAR · GLO-30 · 150 km</span></div>
+        <div class="panel-b" id="view-b"></div>
       </section>
+    </div>
+
+    <div class="rgroup" id="g-green">
+      <div class="rg-h"><h2 data-i18n="rg.green"></h2><p data-i18n="rg.greenSub"></p></div>
+      <div class="row2 temp-row" id="temp-row" hidden>
+        <section class="panel">
+          <div class="panel-h"><h3 data-i18n="tp.title">Temperatura powierzchni latem</h3><span class="eyebrow">Landsat 8/9 · 30 m</span></div>
+          <div class="panel-b" id="tp-b"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-h"><h3 data-i18n="cl.title">Klimat: temperatura powietrza</h3><span class="eyebrow" id="cl-sub">ERA5-Land</span></div>
+          <div class="panel-b" id="cl-b"></div>
+        </section>
+      </div>
+
+      <div class="row2">
+        <section class="panel">
+          <div class="panel-h"><h3 data-i18n="ch.ndviTitle">Kondycja roślinności</h3><span class="eyebrow" data-i18n="ch.ndviSub"></span></div>
+          <div class="panel-b">
+            <div class="clegend"><span><i></i><span data-i18n="ch.ndviMean"></span></span><span><i class="d"></i><span data-i18n="ch.ndviScene"></span></span></div>
+            <div class="chart" id="ch-ndvi"></div>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-h"><h3 id="lost-title"></h3><span class="eyebrow" data-i18n="ch.lostSub"></span></div>
+          <div class="panel-b"><div class="chart" id="ch-lost"></div><p style="font-size:13px;color:var(--ink-2);margin-top:12px" id="lost-note"></p></div>
+        </section>
+      </div>
+
+      <div class="row2">
+        <section class="panel">
+          <div class="panel-h"><h3 data-i18n="lc.title">Pokrycie terenu</h3><span class="eyebrow">ESA WorldCover 2021 · 10 m</span></div>
+          <div class="panel-b"><div class="lc-bars" id="lc-bars"></div><table class="lc-table" id="lc-table"></table></div>
+        </section>
+        <section class="panel">
+          <div class="panel-h"><h3 data-i18n="chg.title">Największe zmiany w okolicy</h3><span class="eyebrow" id="chg-span"></span></div>
+          <div class="panel-b"><div class="patches" id="patches"></div></div>
+        </section>
+      </div>
     </div>
 
     <section class="panel ask" id="ask" hidden>
@@ -198,7 +221,7 @@
     </section>
 
     <div class="prov">
-      <details>
+      <details id="prov-d">
         <summary data-i18n="prov.title">Źródła danych i metodyka tego raportu</summary>
         <div class="in" id="prov"></div>
       </details>
@@ -206,7 +229,6 @@
   </div>
   <div style="height:56px"></div>
 </main>
-
 
 <footer>
   <div class="wrap">

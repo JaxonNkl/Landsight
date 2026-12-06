@@ -1898,6 +1898,31 @@ function verdictItems(r) {
   if (V && V.ok && V.main) I.push({ k: "view", st: V.main.block[2].top < 10 ? "warn" : "good", txt: t("vd.view", { p: V.main.top.name, h: fmt(V.main.block[2].top, 0) }), go: "view" });
   return I;
 }
+// panel ze szczegółami pozycji listy kontrolnej (tylko gdy jest na stronie)
+const DETAIL = { mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green" };
+function detailOf(k) { const id = DETAIL[k], el = id && $(id); return el && !el.hidden && el.offsetParent !== null ? id : ""; }
+const tn = (key, n) => { const c = new Intl.PluralRules(loc()).select(n), v = DICT[LANG][key + "." + c] ? c : "many"; return t(key + "." + v, { n: fmt0(n) }); };
+function goSec(id) { const el = $(id); if (el) el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); }
+// pasek sekcji raportu: linki do grup, które są na stronie, i podświetlenie bieżącej
+const RN = { on: false, raf: 0 };
+function rnTargets() { return [...$("rnav").querySelectorAll("a")].map(a => [a, $(a.getAttribute("href").slice(1))]); }
+function syncRnav() {
+  const bar = $("rnav-bar"); if (!bar) return; bar.hidden = false;
+  rnTargets().forEach(([a, el]) => { a.hidden = !el || el.hidden || (el.closest(".rgroup") || el).offsetParent === null; });
+  if (!RN.on) { RN.on = true;
+    $("rnav").addEventListener("click", e => { const a = e.target.closest("a"); if (!a) return; e.preventDefault(); const id = a.getAttribute("href").slice(1);
+      if (id === "prov-d") $("prov-d").open = true; goSec(id); });
+    addEventListener("scroll", () => { if (!RN.raf) RN.raf = requestAnimationFrame(rnSpy); }, { passive: true }); addEventListener("resize", rnSpy); }
+  rnSpy();
+}
+function rnSpy() {
+  RN.raf = 0; const bar = $("rnav-bar"); if (!bar || bar.hidden || !$("v-demo").classList.contains("on")) return;
+  const top = bar.getBoundingClientRect().top, lim = top + bar.offsetHeight + 24; bar.classList.toggle("stuck", top <= parseFloat(getComputedStyle(bar).top) + 0.5 && scrollY > 0);
+  let cur = null; for (const [a, el] of rnTargets()) { if (!a.hidden && el && el.getBoundingClientRect().top <= lim) cur = a; }
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) { const v = rnTargets().filter(([a]) => !a.hidden); if (v.length) cur = v[v.length - 1][0]; }
+  rnTargets().forEach(([a]) => a === cur ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"));
+  if (cur && cur !== RN.cur) { RN.cur = cur; const n = $("rnav"), x = cur.offsetLeft - n.clientWidth / 2 + cur.offsetWidth / 2; n.scrollTo({ left: x, behavior: "smooth" }); }
+}
 // „W skrócie” pod tytułem: zdjęcie działki, najważniejsze punkty listy kontrolnej i ocena łączna
 const BRIEF = {};
 function briefPhoto(r) {
@@ -1918,28 +1943,28 @@ function renderBrief(r, I, head, wait) {
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, rank = { bad: 0, warn: 1 };
   let top = I.filter(i => i.st === "bad" || i.st === "warn").sort((a, b) => rank[a.st] - rank[b.st]).slice(0, 3);
   if (!top.length) top = I.filter(i => i.st === "good").slice(0, 3);
-  const cnt = st => I.filter(i => i.st === st).length, v = r.scores.total, C = 2 * Math.PI * 27, B = briefPhoto(r) || {};
+  const cnt = st => I.filter(i => i.st === st).length, B = briefPhoto(r) || {};
   const photo = B.url ? `<img src="${B.url}" alt="${esc(t("br.photo"))}">` + `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${B.poly ? `<polygon points="${B.poly}" class="br-parcel"/>` : ""}</svg>` +
     (B.poly ? "" : `<i class="br-pin" style="left:${B.pin[0]}%;top:${B.pin[1]}%"></i>`) : `<div class="skel br-skel"><i></i></div>`;
   el.hidden = false;
   el.innerHTML = `<a class="br-photo" href="#stage" data-br="map">${photo}<span class="br-cap">${esc(t(B.poly ? "br.parcel" : "br.place"))}</span></a>
     <div class="br-main"><p class="br-head ${head[0]}">${esc(head[1])}${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p>
-      <ul class="br-top">${top.map(i => `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b><span>${esc(i.txt)}</span></div></li>`).join("")}</ul>
+      <ul class="br-top">${top.map(i => { const d = detailOf(i.k) || "verdict"; return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><a href="#${d}" data-sec="${d}"><b>${esc(t("vd.k." + i.k))}</b></a><span>${esc(i.txt)}</span></div></li>`; }).join("")}</ul>
       <div class="br-tally"><span class="good" title="${esc(t("vd.s.good"))}">✓ ${cnt("good")}</span><span class="warn" title="${esc(t("vd.s.warn"))}">! ${cnt("warn")}</span><span class="bad" title="${esc(t("vd.s.bad"))}">✕ ${cnt("bad")}</span>${cnt("wait") ? `<span class="wait" title="${esc(t("vd.s.wait"))}">… ${cnt("wait")}</span>` : ""}
-      <a href="#verdict" data-br="list">${esc(t("br.all", { n: I.length }))}</a></div></div>
-    <div class="br-score"><svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="27" fill="none" stroke="var(--sunk)" stroke-width="6"/><circle cx="38" cy="38" r="27" fill="none" stroke="${gradeColor(v)}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}" transform="rotate(-90 38 38)"/></svg>
-      <b class="num">${v}</b><span style="color:${gradeColor(v)}">${esc(grade(v))}</span></div>`;
+      <a href="#verdict" data-br="list">${esc(t("br.all", { n: I.length }))}</a></div></div>`;
+  el.querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
   el.querySelectorAll("[data-br]").forEach(a => a.onclick = e => { e.preventDefault(); (a.dataset.br === "map" ? $("stage") : $("verdict")).scrollIntoView({ behavior: "smooth", block: a.dataset.br === "map" ? "center" : "start" }); });
 }
 function renderVerdict(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
   el.hidden = false; const I = verdictItems(r), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
-  const head = nb ? ["bad", t("vd.headBad", { n: nb })] : nw ? ["warn", t("vd.headWarn", { n: nw })] : ["good", t("vd.headOk")];
+  const head = nb ? ["bad", t("vd.headBad", { a: tn("vd.nBad", nb) + (nw ? t("vd.and") + tn("vd.nWarn", nw) : "") })] : nw ? ["warn", t("vd.headWarn", { a: tn("vd.nWarn", nw) })] : ["good", t("vd.headOk")];
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" };
   $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
-    I.map(i => `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}${i.go ? ` <a href="#" data-goto="${i.go}">${esc(t("cat.layer"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</small></div></li>`).join("") +
+    I.map(i => { const d = detailOf(i.k); return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small>${d || i.go || i.retry ? `<span class="vd-go">${d ? `<a href="#${d}" data-sec="${d}">${esc(t("vd.more"))}</a>` : ""}${i.go ? `<a href="#" data-goto="${i.go}">${esc(t("vd.onMap"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</span>` : ""}</div></li>`; }).join("") +
     `</ul><p class="vd-foot">${esc(t("vd.foot"))}</p>`;
-  renderBrief(r, I, head, wait);
+  renderBrief(r, I, head, wait); syncRnav();
+  $("verdict-b").querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
   $("verdict-b").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); const g = a.dataset.goto;
     if (g === "mpzp" || g === "permits") { const sec = $(g); if (g === "mpzp" && sec) return sec.scrollIntoView({ behavior: "smooth", block: "start" }); }
     setLayer(g); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
