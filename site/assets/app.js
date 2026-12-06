@@ -2459,7 +2459,7 @@ function renderReport(r) {
   $("grade-note").textContent = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event && r.scores.flood < 40 ? "score.noteEvent" : "score.noteBad")}`;
   $("alert-slot").innerHTML = r.event ? `<div class="alert"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t("alert.title"))}</b>${esc(t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
   const se = $("see-event"); if (se) se.onclick = () => { setLayer("event"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
-  $("cats").innerHTML = catsFor(r).map(c => { const [cl, lb] = lvl(c.s), label = c.inv ? t({ good: "lvl.good", warn: "lvl.avg", bad: "lvl.poor" }[cl]) : lb;
+  $("cats").innerHTML = catsFor(r).map(c => { const [cl] = lvl(c.s), label = t("vd.s." + cl);   // te same słowa co na liście kontrolnej
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
@@ -2886,7 +2886,7 @@ async function exportPdf() {
       font(8.5, "bold", C.bad); doc.text(t("alert.title"), X + 3, y + 5); font(8, "normal", C.ink); doc.text(bl, X + 3, y + 9.5); y += h + 3;
     }
     for (const c of catsFor(r)) {
-      const cl = colOf(c.s), label = c.inv ? t({ good: "lvl.good", warn: "lvl.avg", bad: "lvl.poor" }[cl]) : lvl(c.s)[1];
+      const cl = colOf(c.s), label = t("vd.s." + cl);
       font(8.5, "bold"); doc.text(`${t("cat." + c.k)}`, X, y + 3.5); font(8.5, "normal", C.ink3); doc.text(String(c.s), X + CW - 22, y + 3.5, { align: "right" });
       font(7.5, "bold", C[cl]); doc.text(label, X + CW, y + 3.5, { align: "right" });
       y += 5; doc.setFillColor(...C.sunk); doc.rect(X, y, CW, 1.3, "F"); doc.setFillColor(...C[cl]); doc.rect(X, y, CW * c.s / 100, 1.3, "F"); y += 2.6;
