@@ -143,6 +143,40 @@ async function mpzp(lat, lon) {
   return { status, plan: plan && plan.name ? plan : null, zones: zones.slice(0, 4), source: "KIMPZP GUGiK" };
 }
 
+// ---------------------------------------------------------------- trwały cache wolnych źródeł (GUGiK NMT/NMPT)
+// Cache brzegu (caches.default) jest osobny w każdej serwerowni Cloudflare i bywa czyszczony, a GUGiK liczy nowy wycinek
+// NMPT nawet ponad 90 s. Drugą warstwą jest KV (globalne, ta sama przestrzeń co udostępnione raporty, klucze „c:…”).
+// Darmowy plan KV ma 1000 zapisów na dobę dla całego konta (też dla udostępnień), więc zapisy cache mają własny dobowy
+// limit (licznik w cache brzegu, w przybliżeniu na serwerownię); po jego przekroczeniu zostaje sam cache brzegu.
+const KV_CACHE_DAILY = 500, KV_MAX = 20 * 1024 * 1024;
+const kvKey = key => "c:" + new URL(key.url).pathname.slice(5) + new URL(key.url).search;   // „/api/nmt?…” → „c:nmt?…”
+const KEEP = ["content-type", "cache-control", "x-kiut-host", "access-control-expose-headers"];
+async function cacheGet(key, env, ctx) {
+  const hit = await caches.default.match(key);
+  if (hit) return hit;
+  if (!env.REPORTS) return null;
+  let v = null; try { v = await env.REPORTS.getWithMetadata(kvKey(key), { type: "arrayBuffer" }); } catch (e) { v = null; }
+  if (!v || !v.value) return null;
+  const res = new Response(v.value, { headers: (v.metadata && v.metadata.h) || {} });
+  ctx.waitUntil(caches.default.put(key, res.clone()));
+  return res;
+}
+function cachePut(key, buf, headers, env, ctx, ttl) {
+  ctx.waitUntil(caches.default.put(key, new Response(buf, { headers })));
+  if (env.REPORTS) ctx.waitUntil(kvPut(key, buf, headers, env, ttl));
+}
+async function kvPut(key, buf, headers, env, ttl) {
+  if (buf.byteLength > KV_MAX) return;
+  const day = new Date().toISOString().slice(0, 10), ck = new Request(`https://cache.landsight/kvw?d=${day}`);
+  const seen = await caches.default.match(ck), n = seen ? +(await seen.text()) || 0 : 0;
+  if (n >= KV_CACHE_DAILY) return;
+  const h = {}; for (const k of KEEP) { const v = headers.get(k); if (v) h[k] = v; }
+  try {
+    await env.REPORTS.put(kvKey(key), buf, { expirationTtl: ttl, metadata: { h } });
+    await caches.default.put(ck, new Response(String(n + 1), { headers: { "cache-control": "public, max-age=90000" } }));
+  } catch (e) { /* limit zapisów konta albo chwilowy błąd KV: zostaje cache brzegu */ }
+}
+
 async function handleApi(req, url, ctx, env) {
   const p = url.pathname;
   if (p === "/api/health") return json({ ok: true, mode: "browser-engine" });
@@ -241,16 +275,23 @@ async function handleApi(req, url, ctx, env) {
     if (bb.length !== 4 || bb.some(v => !Number.isFinite(v)) || !(px >= 100 && px <= 1300) || bb[2] - bb[0] > 10000 || bb[3] - bb[1] > 10000 || bb[2] <= bb[0] || bb[3] <= bb[1]) return json({ error: "bad_request" }, 400);
     const r4 = bb.map(v => Math.round(v));
     const key = new Request(`${url.origin}/api/nmt?bbox=${r4.join(",")}&px=${px}`);
-    const hit = await caches.default.match(key);
-    if (hit) return hit;
-    const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/DigitalTerrainModelFormatTIFF?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage" +
-      `&COVERAGEID=DTM_PL-KRON86-NH_TIFF&FORMAT=image/tiff&SUBSET=x(${r4[0]},${r4[2]})&SUBSET=y(${r4[1]},${r4[3]})&SCALESIZE=x(${px}),y(${px})`;
-    const r = await fetch(u, { headers: { "user-agent": UA } });
-    if (!r.ok || !(r.headers.get("content-type") || "").includes("tiff")) return json({ error: "nmt_unavailable" }, 502);
-    const res = new Response(r.body, { headers: { "content-type": "image/tiff", "cache-control": "public, max-age=2592000" } });
-    ctx.waitUntil(caches.default.put(key, res.clone()));
-    return res;
+    const get = async () => {
+      const hit = await cacheGet(key, env, ctx);
+      if (hit) return hit;
+      const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/DigitalTerrainModelFormatTIFF?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage" +
+        `&COVERAGEID=DTM_PL-KRON86-NH_TIFF&FORMAT=image/tiff&SUBSET=x(${r4[0]},${r4[2]})&SUBSET=y(${r4[1]},${r4[3]})&SCALESIZE=x(${px}),y(${px})`;
+      let r = null; try { r = await fetch(u, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(90000) }); } catch (e) { r = null; }
+      if (!r || !r.ok || !(r.headers.get("content-type") || "").includes("tiff")) return json({ error: "nmt_unavailable" }, 502);
+      const buf = await r.arrayBuffer();
+      const res = new Response(buf, { headers: { "content-type": "image/tiff", "cache-control": "public, max-age=2592000" } });
+      cachePut(key, buf, res.headers, env, ctx, 30 * 86400);
+      return res;
+    };
+    // warm=1: przeglądarka zamawia model z wyprzedzeniem (widok 3D raportu), odpowiedź od razu, pobieranie i zapis w tle
+    if (url.searchParams.get("warm")) { ctx.waitUntil(get().then(x => x.body && x.body.cancel())); return new Response(null, { status: 202 }); }
+    return get();
   }
+
 
   // numeryczny model pokrycia terenu (GUGiK NMPT: budynki i drzewa) do nasłonecznienia: okno 400 × 400 m co 2 m wokół punktu
   // w EPSG:2180. Wartości wysokości daje tylko format tekstowy ESRI ASCII (TIFF z tej usługi to 8-bitowy obraz), bez CORS.
@@ -262,7 +303,7 @@ async function handleApi(req, url, ctx, env) {
     const x = Math.round(Number(url.searchParams.get("x")) / 2) * 2, y = Math.round(Number(url.searchParams.get("y")) / 2) * 2;
     if (!(x > 140000 && x < 900000 && y > 120000 && y < 800000)) return json({ error: "bad_request" }, 400);
     const key = new Request(`${url.origin}/api/nmpt?x=${x}&y=${y}`);
-    const hit = await caches.default.match(key);
+    const hit = await cacheGet(key, env, ctx);
     if (hit) return hit;
     const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMPT/GRID1/WCS/DigitalSurfaceModel?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage" +
       `&COVERAGEID=DSM_PL-EVRF2007-NH&FORMAT=image/x-aaigrid&SUBSET=x(${x - 200},${x + 200})&SUBSET=y(${y - 200},${y + 200})&SCALESIZE=x(200),y(200)`;
@@ -280,7 +321,9 @@ async function handleApi(req, url, ctx, env) {
       try {
         if (body) {
           await w.write(enc.encode(body));
-          await caches.default.put(key, new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=2592000" } }));
+          const hd = new Headers({ "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=2592000" });
+          await caches.default.put(key, new Response(body, { headers: hd }));
+          if (env.REPORTS) await kvPut(key, new TextEncoder().encode(body), hd, env, 30 * 86400);
         } else await w.write(enc.encode(`nmpt_unavailable ${why}\n`));
         await w.close();
       } catch (e) { /* klient się rozłączył; pełna odpowiedź i tak jest już w cache */ }
