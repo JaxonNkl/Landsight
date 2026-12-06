@@ -11,19 +11,20 @@ const P = { lat: 50.0614, lon: 19.9366, x92: 567017, y92: 244213, e34: 423887, n
 const bb92 = (h, dx = 0) => [P.x92 - h + dx, P.y92 - h, P.x92 + h + dx, P.y92 + h].join(",");
 const year = new Date().getUTCFullYear();
 
-// [nazwa, co sprawdza w raporcie, url, opcje]; opcje: method, body, headers, type (prefiks content-type), min (bajty), json (funkcja jako tekst), range
+// [nazwa, co sprawdza w raporcie, url, opcje]; opcje: method, body, headers, type (prefiks content-type), min (bajty), json (funkcja jako tekst), range,
+// timeout (ms, domyślnie 45 s), optional (⚠️ zamiast błędu: zapasowe źródło, gdy główne ma własny test)
 const CHECKS = [
   ["Worker: health", "API strony", "api/health", { json: "j => j.ok === true" }],
   ["Worker: geokodowanie", "wyszukiwarka adresów", "api/geocode?lang=pl&q=" + encodeURIComponent("Rynek Główny, Kraków"), { json: "j => Array.isArray(j) && j.length > 0" }],
   ["Worker: adres z punktu", "nazwa raportu", `api/reverse?lang=pl&lat=${P.lat}&lon=${P.lon}`, { json: "j => !!j.label" }],
   ["Worker: ortofotomapa", "zdjęcie lotnicze", `api/ortho?bbox=${[P.mx - 500, P.my - 500, P.mx + 500, P.my + 500].join(",")}&px=1024`, { type: "image/", min: 20000 }],
-  ["Worker: NMT LiDAR", "teren, widok", `api/nmt?bbox=${bb92(300)}&px=200`, { type: "image/tiff", min: 20000 }],
-  ["Worker: NMPT LiDAR (budynki, drzewa)", "nasłonecznienie", `api/nmpt?x=${P.x92}&y=${P.y92}`, { type: "text/plain", min: 300000 }],
+  ["Worker: NMT LiDAR", "teren, widok", `api/nmt?bbox=${bb92(300)}&px=200`, { type: "image/tiff", min: 20000, timeout: 70000 }],
+  ["Worker: NMPT LiDAR (budynki, drzewa)", "nasłonecznienie", `api/nmpt?x=${P.x92}&y=${P.y92}`, { type: "text/plain", min: 300000, timeout: 160000 }],   // GUGiK liczy nowy wycinek do ~90 s (Worker czeka do 140 s)
   ["Worker: plan miejscowy", "panel planu (KIMPZP)", `api/mpzp?lat=${P.lat}&lon=${P.lon}`, { json: "j => j.status !== 'unavailable'" }],
   // KIUT w Poznaniu: dane w bazie centralnej GUGiK (integracja01), bez serwera powiatu. Serwery części powiatów (np. Krakowa)
   // odrzucają ruch spoza Polski, a test działa z USA (GitHub, serwerownia Cloudflare w USA), więc dałyby fałszywy alarm.
   ["Worker: uzbrojenie KIUT", "media przy działce", "api/kiut?layer=przewod_wodociagowy&bbox=359131,506471,359331,506671&px=800", { type: "image/", min: 1000 }],
-  ["Overpass API (OpenStreetMap)", "linie, przyroda, usługi (prosto z przeglądarki)", "https://overpass-api.de/api/interpreter", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent('[out:json][timeout:10];way["power"="line"](around:300,50.0614,19.9366);out ids 1;'), json: "j => Array.isArray(j.elements)" }],
+  ["Overpass API (OpenStreetMap)", "linie, przyroda, usługi (prosto z przeglądarki)", "https://overpass-api.de/api/interpreter", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent('[out:json][timeout:10];way["power"="line"](around:300,50.0614,19.9366);out ids 1;'), json: "j => Array.isArray(j.elements)", optional: true }],   // publiczny serwer bywa przeciążony; raport czyta najpierw indeks OSM (osobny test)
   ["Worker: OpenStreetMap (Overpass, zapasowo)", "linie, przyroda, usługi", `api/osm?lat=${P.lat}&lon=${P.lon}`, { json: "j => Array.isArray(j.elements) && j.elements.length > 0", optional: true }],
   ["Worker: GLO-30 (proxy)", "widok na góry", "api/proxy?u=" + encodeURIComponent("https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N50_00_E019_00_DEM/Copernicus_DSM_COG_10_N50_00_E019_00_DEM.tif"), { range: "bytes=0-16383", min: 16000 }],
   ["Worker: WorldCover (proxy)", "pokrycie terenu", "api/proxy?u=" + encodeURIComponent("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N48E018_Map.tif"), { range: "bytes=0-16383", min: 16000 }],
@@ -42,7 +43,8 @@ const CHECKS = [
   ["SOPO PIG-PIB (osuwiska)", "osuwiska", "https://inspire.pgi.gov.pl/ows/datasets/org.2.2cdb57ed-6490-4a04-af42-a030bb52cc2c_ogcapi/collections/ObservedEvent/items?f=json&limit=1&bbox=19.0,49.6,19.2,49.8", { json: "j => Array.isArray(j.features)" }],
   ["Planetary Computer STAC", "temperatura (Landsat)", "https://planetarycomputer.microsoft.com/api/stac/v1/search",
     { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ collections: ["landsat-c2-l2"], intersects: { type: "Point", coordinates: [P.lon, P.lat] }, datetime: `${year - 1}-06-01/${year - 1}-08-31`, limit: 1 }), json: "j => j.features && j.features.length === 1" }],
-  ["Planetary Computer token SAS", "temperatura (Landsat)", "https://planetarycomputer.microsoft.com/api/sas/v1/token/landsat-c2-l2", { json: "j => !!j.token" }],
+  ["Planetary Computer token SAS", "temperatura (Landsat)", "https://planetarycomputer.microsoft.com/api/sas/v1/token/landsateuwest/landsat-c2", { json: "j => !!j.token" }],
+  ["Planetary Computer token SAS (zapasowy adres)", "temperatura (Landsat)", "https://planetarycomputer.microsoft.com/api/sas/v1/token/landsat-c2-l2", { json: "j => !!j.token", optional: true }],
   ["Open-Meteo jakość powietrza", "powietrze (CAMS)", `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${P.lat}&longitude=${P.lon}&hourly=pm2_5&start_date=${year - 1}-07-01&end_date=${year - 1}-07-01&domains=cams_europe`, { json: "j => j.hourly && j.hourly.pm2_5.filter(v => v != null).length >= 20" }],
   ["Open-Meteo archiwum", "klimat", `https://archive-api.open-meteo.com/v1/archive?latitude=${P.lat}&longitude=${P.lon}&start_date=${year - 1}-07-01&end_date=${year - 1}-07-02&daily=temperature_2m_max&models=era5_land`, { json: "j => j.daily && j.daily.temperature_2m_max.length === 2" }],
 ];
@@ -56,7 +58,7 @@ const CHECKS = [
     const t0 = performance.now();
     try {
       const headers = { ...(o.headers || {}) }; if (o.range) headers.range = o.range;
-      const r = await fetch(url, { method: o.method || "GET", headers, body: o.body, signal: AbortSignal.timeout(45000) });
+      const r = await fetch(url, { method: o.method || "GET", headers, body: o.body, signal: AbortSignal.timeout(o.timeout || 45000) });
       const ms = Math.round(performance.now() - t0), ct = r.headers.get("content-type") || "";
       if (!r.ok) return { ok: false, ms, why: `HTTP ${r.status} ${(await r.text()).replace(/\s+/g, " ").slice(0, 120)}` };
       if (o.type && !ct.startsWith(o.type)) return { ok: false, ms, why: `typ ${ct}: ${(await r.text()).replace(/\s+/g, " ").slice(0, 120)}` };
