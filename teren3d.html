@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Landsight: teren 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body class="t3-page">
+<header class="t3-bar">
+  <a id="t3-back" class="t3-back" href="./" data-i18n="t3d.back">← Raport</a>
+  <h1 id="t3-title" class="t3-title"></h1>
+  <span class="t3-badge eyebrow" data-i18n="t3d.badge">Prototyp</span>
+  <label class="t3-loc"><span class="sr" data-i18n="t3d.loc">Lokalizacja</span><select id="t3-loc"></select></label>
+</header>
+<main class="t3-main" id="t3-host"></main>
+<script src="assets/config.js"></script>
+<script src="assets/vendor/proj4-2.15.0.js"></script>
+<script src="assets/i18n.js"></script>
+<script type="module">import { page } from "./assets/terrain3d.js"; page();</script>
+</body>
+</html>
