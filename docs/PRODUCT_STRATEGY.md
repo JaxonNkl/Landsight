@@ -55,12 +55,12 @@ Lead with plain-language risks, unknowns, benefits, evidence and what to verify 
 
 | Priority | Capability | Status |
 |---|---|---|
-| P0 | Road access: physical (OSM/BDOT10k roads touching the plot), legal only as "to verify" (land and mortgage register, EGiB) | missing |
-| P0 | General plan (plan ogólny) and zoning-decision context: whether the plot lies in an infill area | missing; data source to verify |
+| P0 | Road access: physical (OSM roads touching the plot), legal only as "to verify" (land and mortgage register, EGiB) | done (step 1): "Dojazd" checklist item and panel |
+| P0 | General plan (plan ogólny) and zoning-decision context: whether the plot lies in an infill area | done (step 1): GUGiK national general-plan services, adopted and draft |
 | P0 | Data reliability (section above) | partly done |
 | P1 | Transaction prices from the RCN register (free since 13.02.2026, WMS/WFS service `mapy.geoportal.gov.pl/wss/service/rcn`) | missing; licence and API to verify |
 | P1 | Privacy: distance to neighbouring buildings and roads, screening by trees (NMPT + OSM) | missing; data already downloaded |
-| P1 | 1 m slopes and height differences across the plot itself, in the report (not only in 3D) | missing; quick win |
+| P1 | 1 m slopes and height differences across the plot itself, in the report (not only in 3D) | done (step 1): slope map and checklist item |
 | P1 | Personal weights (Land Match Score) | missing |
 | done | Zoning plan, utilities (GESUT), landslides (SOPO), LiDAR NMT, permits, noise, sunlight, comparisons, services and stops | in production |
 
@@ -149,8 +149,8 @@ Compare prices with what buyers already pay: an official plan extract costs tens
 
 ## Open items to verify before implementation
 - **RCN:** licence for reuse in reports, WFS limits and data freshness per county.
-- **General plans:** current legal state after 31.08.2026, municipalities' status, machine-readable source (APP GML, town-planning register).
-- **Road access:** BDOT10k vs OSM (completeness of rural tracks); whether there is a free source of EGiB land use for road parcels.
+- **General plans (resolved Dec 2026):** GUGiK publishes adopted and draft general plans as WMS (`wss/ext/PlanyOgolneGmin`, `ProjektowanePlanyOgolneGmin`, CORS, GetFeatureInfo in GML only) with zone symbol, limits, infill areas (OUZ) and a link to the resolution. About 130 municipalities had an adopted plan in the service; drafts cover far more. The Rejestr Urbanistyczny (since 1.07.2026) has no public API. Legal reading: with no general plan, new WZ decisions are as a rule not issued; inside an OUZ they are; a local plan (MPZP) decides where it exists.
+- **Road access (resolved Dec 2026):** the BDOT10k WFS only offers county packages, so it can't be queried per plot; we use OSM (Overpass, with Worker fallback and cache). Still open: completeness of rural tracks in OSM, and a free source of EGiB land use for road parcels (legal access stays "to verify").
 - **NMT 1 m:** coverage and freshness outside cities; the vertical accuracy GUGiK declares.
 - **OnGeo:** actual scope and prices.
 
