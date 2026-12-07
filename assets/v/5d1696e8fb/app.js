@@ -69,6 +69,11 @@ async function setLang(l) {
 }
 document.addEventListener("click", e => {
   const b = e.target.closest(".lang button"); if (b) setLang(b.dataset.lang);
+  const searchLink = e.target.closest('a[href="#szukaj"]');
+  if (searchLink && location.hash === "#szukaj" && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    route();
+  }
   const a = e.target.closest("[data-scroll]");
   if (a) { e.preventDefault(); const el = document.getElementById(a.getAttribute("href").slice(1)); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
 });
@@ -234,11 +239,10 @@ function bindCompare(el) {
   const set = p => { p = Math.max(0, Math.min(100, p)); el.style.setProperty("--split", p + "%"); el.setAttribute("aria-valuenow", Math.round(p)); };
   let drag = false;
   const at = e => { const b = el.getBoundingClientRect(); set((e.clientX - b.left) / b.width * 100); };
-  el.addEventListener("pointerdown", e => { drag = true; el.classList.remove("scanning"); el.setPointerCapture(e.pointerId); at(e); });
+  el.addEventListener("pointerdown", e => { drag = true; el.setPointerCapture(e.pointerId); at(e); });
   el.addEventListener("pointermove", e => { if (drag) at(e); });
   el.addEventListener("pointerup", () => drag = false);
-  el.addEventListener("keydown", e => { const v = +el.getAttribute("aria-valuenow"); if (e.key === "ArrowLeft" || e.key === "ArrowRight") { el.classList.remove("scanning"); set(v + (e.key === "ArrowLeft" ? -5 : 5)); } });
-  el.addEventListener("animationend", e => { if (e.animationName === "fadein") el.classList.remove("scanning"); });
+  el.addEventListener("keydown", e => { const v = +el.getAttribute("aria-valuenow"); if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); set(v + (e.key === "ArrowLeft" ? -5 : 5)); } });
 }
 
 // ---------- palety ----------
