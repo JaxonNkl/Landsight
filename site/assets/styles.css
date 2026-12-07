@@ -216,7 +216,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 @media (max-width:720px){.lyr-pop{grid-template-columns:1fr 1fr}.map-toolbar{gap:8px}
   .lyr-seg{flex:1 1 100%;min-width:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.lyr-seg::-webkit-scrollbar{display:none}.lyr-seg .lyr{flex:none;white-space:nowrap}}
 .lyr-seg{min-width:0}
-.stage{position:relative;aspect-ratio:1/1;max-width:100%;border-radius:6px;overflow:hidden;background:#000;touch-action:pan-y}
+.stage{position:relative;isolation:isolate;aspect-ratio:1/1;max-width:100%;border-radius:6px;overflow:hidden;background:#000;touch-action:pan-y}
 .xh{position:absolute;inset:0;pointer-events:none;overflow:hidden}.xh i{position:absolute;left:0;top:0;background:var(--xh);will-change:transform}.xh .xv{width:1px;height:100%}.xh .xz{height:1px;width:100%}
 .stage.zoomed{touch-action:none}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
@@ -230,6 +230,22 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .stage.gl,.stage.gl.zoomed{touch-action:pan-x pan-y}
 .stage .gl .maplibregl-canvas-container.maplibregl-interactive{cursor:crosshair}
 .stage .gl .maplibregl-canvas-container.maplibregl-interactive:active{cursor:grabbing}
+/* MapLibre dims the whole stage by default. Keep the gesture hint between the map controls. */
+.stage .gl .maplibregl-cooperative-gesture-screen{
+  inset:auto 54px 12px;
+  padding:0;
+  background:transparent;
+  font:600 13px/1.4 var(--f-body);
+  text-align:center;
+  z-index:2;
+}
+.stage .gl .maplibregl-cooperative-gesture-screen p{
+  margin:0;
+  padding:8px 12px;
+  background:var(--atlas-ink);
+  color:var(--atlas-white);
+  border-radius:var(--r-sm);
+}
 .stage .ovl{position:absolute;font-family:var(--f-mono);font-size:11px;color:#fff;background:rgba(4,6,10,.72);border-radius:4px;padding:4px 8px;pointer-events:none}
 .ovl.tl{top:10px;left:10px}.ovl.tr{top:10px;right:10px}
 .zoom{position:absolute;right:10px;bottom:10px;display:flex;flex-direction:column;background:rgba(4,6,10,.78);border-radius:7px;overflow:hidden}
