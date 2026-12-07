@@ -1,0 +1,19 @@
+name: Check Pages
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check translations
+        run: python3 scripts/check_i18n.py
+      - name: Build static site
+        run: ./scripts/build_pages.sh
+      - name: Build API-enabled site
+        run: LANDSIGHT_API=1 ./scripts/build_pages.sh

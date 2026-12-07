@@ -1,8 +1,14 @@
 # Landsight — Product strategy and Claude handoff
-2026-12-06 — Discussion proposal, not an approved implementation specification. Revised the same day after a review against the code (`CLAUDE.md`, `site/assets/app.js`, `worker/src/index.js`) and the daily data-source check (`scripts/health.js`).
+2026-12-06 — Product strategy. Atlas Nouveau is the approved visual direction for the consumer experience. Revised the same day after a review against the code (`CLAUDE.md`, `site/assets/app.js`, `worker/src/index.js`) and the daily data-source check (`scripts/health.js`).
 
 ## Vision
 Land Intelligence Platform: **See the land before you sign.** Understand the past, explore the present, plan the future. One analytical engine, two experiences: Home for buyers and Pro for architects, planners, developers and agents.
+
+## Consumer first
+
+Landsight Home is the public entry point. Its first job is to help a person find a place and understand what to check before buying or planning. Prioritise search, plain-language risk summaries, the coverage of available data and evidence people can explore at their own pace. Atlas Nouveau gives the home page the character of an editorial atlas and keeps the report focused on decisions. See [UX strategy](UX_STRATEGY.md) for the visual system and status rules.
+
+Landsight Pro follows once professional workflows have been validated. It builds on the same data and analysis engine, with exports and specialist tools in a separate experience.
 
 ## Current state (from the code, December 2026)
 The first draft was based on the README, which is out of date. Most of the original P0/P1 list is already shipped.

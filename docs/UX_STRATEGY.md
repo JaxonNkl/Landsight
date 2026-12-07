@@ -2,7 +2,16 @@
 2026-12-07. Based on the UX analysis from the product owner (December 2026), checked against the code and an audit of landsight.pl on desktop and on a phone (iPhone 13 emulation). The companion document is `PRODUCT_STRATEGY.md`; this one covers the "UX & Product Experience" stage of its roadmap.
 
 ## Goal
-Move Landsight from **presenting data** to **supporting a decision**: "can I buy or build here, and what do I still need to check?". The branding stays as it is (name, logo, colours, type). The data and engines are already broad; what limits the product now is how quickly and clearly a person gets an answer.
+Move Landsight from **presenting data** to **supporting a decision**: "can I buy or build here, and what do I still need to check?". The data and engines are already broad; what limits the product now is how quickly and clearly a person gets an answer.
+
+## Atlas Nouveau
+
+Landsight is a consumer-first atlas for people looking up a plot, home or neighbourhood in Poland. Lead with one search by address or plot identifier, then offer a sample report. Use the bilingual home page to explain what people can learn before buying. Professional exports and workflows belong to a later stage.
+
+- **Palette:** warm paper `#F2F0EB`, ink `#171B32`, ultramarine `#4935E8`, sun yellow `#F4C842` and white `#FFFFFF`. Ultramarine marks actions and links in light mode. Use a lighter violet in dark mode and pair sun yellow with dark ink.
+- **Type and layout:** Space Grotesk for headings, Manrope for reading and controls, and IBM Plex Mono for technical readouts. On the home page, use a large headline, asymmetric columns, real GUGiK aerial imagery and decorative contour lines. On narrow screens, put search before the imagery in one column.
+- **Report:** use quiet surfaces and clear section boundaries. Keep the summary, risks, completeness and checklist prominent. Keep themed analysis, sources, the map and 3D close to the questions they answer. Preserve colours and legends that encode data.
+- **Accessibility:** use text and symbols for checklist statuses alongside colour. Keep warnings distinct from the yellow brand accent, maintain visible keyboard focus and aim for WCAG 2.2 AA text contrast in both themes. Respect reduced-motion preferences.
 
 ## Principles
 1. **Answer first, evidence second, layers third.** The top of the report says what is wrong and what to verify; panels and map layers are the evidence behind it.
