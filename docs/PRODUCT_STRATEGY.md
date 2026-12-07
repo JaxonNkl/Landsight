@@ -8,8 +8,6 @@ Land Intelligence Platform: **See the land before you sign.** Understand the pas
 
 Landsight Home is the public entry point. Its first job is to help a person find a place and understand what to check before buying or planning. Prioritise search, plain-language risk summaries, the coverage of available data and evidence people can explore at their own pace. Atlas Nouveau gives the home page the character of an editorial atlas and keeps the report focused on decisions. See [UX strategy](UX_STRATEGY.md) for the visual system and status rules.
 
-Living Atlas is the public report’s spatial introduction. A buyer can explore the terrain, move the sun for a chosen date, review water and satellite history, and open the source details. The report and its five-state checklist remain the decision record.
-
 Landsight Pro follows once professional workflows have been validated. It builds on the same data and analysis engine, with exports and specialist tools in a separate experience.
 
 ## Current state (from the code, December 2026)
