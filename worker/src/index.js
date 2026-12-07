@@ -13,6 +13,7 @@
 //   POST /api/share              udostępnienie raportu (gzip) w KV na 90 dni → {id}; GET /api/share/<id> zwraca go
 //   GET  /api/nmpt?x=&y=         model pokrycia terenu (GUGiK NMPT, budynki i drzewa) 400 × 400 m co 2 m, ESRI ASCII, do nasłonecznienia
 //   GET  /api/osm?lat=&lon=      OpenStreetMap z Overpass: linie energetyczne, usługi i przystanki, obszary chronione; cache 30 dni
+//   GET  /api/osm?kind=road&lat=&lon=&r=  drogi w promieniu r (100–600 m) do oceny dojazdu; cache 30 dni
 //   GET  /api/tiles/z/x/y.png    nazwy ulic (CARTO, dane OSM); wymaga sekretu CARTO_KEY, inaczej 404 i warstwa się ukrywa
 
 const UA = "Landsight/0.5 (open-source portfolio project; github.com/JaxonNkl/Landsight)";
@@ -33,6 +34,9 @@ is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
  rel["leisure"="nature_reserve"](around:2000,${A});way["leisure"="nature_reserve"](around:2000,${A}););out tags bb;
 (way["highway"~"^(motorway|trunk|primary|secondary)$"](around:500,${A});way["railway"~"^(rail|tram)$"][!"service"](around:500,${A}););out tags geom;
 way["aeroway"="runway"](around:5000,${A});out tags geom;`; };
+// drogi przy działce (dojazd): to samo wysyła przeglądarka (site/assets/app.js, roadQuery)
+const RD_TYPES = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|track|road|pedestrian|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link";
+const roadQuery = (lat, lon, rad) => `[out:json][timeout:20];way(around:${rad},${(+lat).toFixed(5)},${(+lon).toFixed(5)})["highway"~"^(${RD_TYPES})$"];out tags geom;`;
 const SHARE_MAX = 12e6;   // udostępniony raport (gzip) najwyżej 12 MB; limit wartości KV to 25 MiB
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
@@ -372,13 +376,15 @@ async function handleApi(req, url, ctx, env) {
   // który często nie ma CORS, więc idziemy za przekierowaniami tutaj. Sieci rysują się tylko w skali ≤ 1:1000, stąd mały wycinek.
   // OpenStreetMap (Overpass API): jedno zapytanie na raport, wynik w cache brzegu na 30 dni (dane okolicy zmieniają się wolno)
   if (p === "/api/osm" && req.method === "GET") {
-    const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon"));
+    const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon")), road = url.searchParams.get("kind") === "road";
     if (!(lat >= 48.9 && lat <= 55 && lon >= 14 && lon <= 24.3)) return json({ error: "bad_request" }, 400);
-    const la = lat.toFixed(4), lo = lon.toFixed(4);
-    const key = new Request(`${url.origin}/api/osm?v=3&lat=${la}&lon=${lo}`);
+    // drogi przy działce: promień 100–600 m co 50 m (zapytanie budujemy sami, nie przyjmujemy go od klienta)
+    const rad = Math.min(600, Math.max(100, Math.round((Number(url.searchParams.get("r")) || 200) / 50) * 50));
+    const la = road ? lat.toFixed(5) : lat.toFixed(4), lo = road ? lon.toFixed(5) : lon.toFixed(4);
+    const key = new Request(road ? `${url.origin}/api/osm?kind=road&lat=${la}&lon=${lo}&r=${rad}` : `${url.origin}/api/osm?v=3&lat=${la}&lon=${lo}`);
     const hit = await caches.default.match(key);
     if (hit) return hit;
-    const q = osmQuery(lat, lon);
+    const q = road ? roadQuery(la, lo, rad) : osmQuery(lat, lon);
     // główny serwer Overpass bywa niedostępny z sieci Cloudflare: kolejne publiczne instancje, każda z własnym limitem czasu
     let j = null, why = "";
     for (const host of OVERPASS) {
