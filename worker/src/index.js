@@ -36,7 +36,7 @@ is_in(${A})->.i;area.i["boundary"~"^(protected_area|national_park)$"];out tags;
 way["aeroway"="runway"](around:5000,${A});out tags geom;`; };
 // drogi przy działce (dojazd): to samo wysyła przeglądarka (site/assets/app.js, roadQuery)
 const RD_TYPES = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|track|road|pedestrian|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link";
-const roadQuery = (lat, lon, rad) => `[out:json][timeout:20];way(around:${rad},${(+lat).toFixed(5)},${(+lon).toFixed(5)})["highway"~"^(${RD_TYPES})$"];out tags geom;`;
+const roadQuery = (lat, lon, rad) => `[out:json][timeout:20];way(around:${rad},${(+lat).toFixed(5)},${(+lon).toFixed(5)})["highway"~"^(${RD_TYPES})$"]["service"!~"^(parking_aisle|drive-through)$"];out tags geom;`;
 const SHARE_MAX = 12e6;   // udostępniony raport (gzip) najwyżej 12 MB; limit wartości KV to 25 MiB
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });

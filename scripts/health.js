@@ -39,7 +39,7 @@ const CHECKS = [
   ["Worker: GLO-30 (proxy)", "widok na góry", "api/proxy?u=" + encodeURIComponent("https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N50_00_E019_00_DEM/Copernicus_DSM_COG_10_N50_00_E019_00_DEM.tif"), { range: "bytes=0-16383", min: 16000 }],
   ["Worker: WorldCover (proxy)", "pokrycie terenu", "api/proxy?u=" + encodeURIComponent("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N48E018_Map.tif"), { range: "bytes=0-16383", min: 16000 }],
   ["Worker: kafelki z nazwami ulic", "podkład z nazwami", "api/tiles/15/18198/11155.png", { type: "image/png", min: 100, optional: true }],
-  ["Indeks OpenStreetMap", "linie, przyroda, usługi (Geofabrik, co tydzień)", "osm/meta.json", { json: "j => !!j.t && (Date.now() - Date.parse(j.t)) < 21 * 864e5" }],
+  ["Indeks OpenStreetMap", "linie, przyroda, usługi, dojazd (Geofabrik, co tydzień)", "osm/meta.json", { json: "j => j.v >= 3 && !!j.t && (Date.now() - Date.parse(j.t)) < 21 * 864e5" }],
   ["Indeks budów GUNB", "budowy w okolicy", "permits/meta.json", { json: "j => !!j.d && (Date.now() - Date.parse(j.d)) < 4 * 864e5" }],
   ["Szczyty (GeoNames)", "widok na góry", "data/peaks.json", { json: "j => j.p && j.p.length > 1000" }],
   ["STAC Sentinel-2 (Element 84)", "silnik raportu", "https://earth-search.aws.element84.com/v1/search",
