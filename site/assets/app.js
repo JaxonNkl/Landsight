@@ -2923,10 +2923,13 @@ async function startDynamic(lat, lon, label) {
   const cached = await idb.get(id);
   if (token !== dynToken) return;
   if (cached && cached.report) { const r = useBundle(cached); hideProgress(); if (location.hash.slice(1) !== r.id) location.hash = r.id; else selectLoc(r.id, true); return; }
+  // panel postępu od razu (bez czekania na nazwę adresu), żeby ani przez chwilę nie było widać poprzedniego raportu
+  const disp0 = label || `${lat.toFixed(4)}, ${lon.toFixed(4)}`; genStart(lat, lon, disp0); showProgress(disp0, { stage: "list", pct: 0.01 });
   if (!label) { try { const g = await (await fetch(`api/reverse?lang=${LANG}&lat=${lat}&lon=${lon}`)).json(); if (g && g.label) { label = g.label; lastReq.label = label; } } catch (e) {} }
   if (token !== dynToken) return;
   const disp = label || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-  genStart(lat, lon, disp); showProgress(disp, { stage: "list", pct: 0.01 });
+  if (GEN.r) GEN.r.name = GEN.r.addr = disp;
+  showProgress(disp, { stage: "list", pct: 0.01 });
   if (engine) engine.terminate();
   engine = new Worker("assets/engine.worker.js");
   engine.onmessage = async e => {
