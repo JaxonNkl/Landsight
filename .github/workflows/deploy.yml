@@ -30,10 +30,10 @@ jobs:
       - if: steps.check.outputs.ok == 'true'
         id: osmcache
         uses: actions/cache/restore@v4
-        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v3-${{ steps.week.outputs.w }}" }
+        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v4-${{ steps.week.outputs.w }}" }
       - if: steps.check.outputs.ok == 'true' && steps.osmcache.outputs.cache-hit != 'true'
         id: osmbuild
-        timeout-minutes: 50
+        timeout-minutes: 75
         continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/pbf"
@@ -46,7 +46,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/osm/meta.json" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.osmbuild.outputs.ok == 'true'
         uses: actions/cache/save@v4
-        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v3-${{ steps.week.outputs.w }}" }
+        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v4-${{ steps.week.outputs.w }}" }
       # mapy hałasu GIOŚ: indeks buduje noise.yml (długo, raz w miesiącu); tu tylko najnowszy z cache
       - if: steps.check.outputs.ok == 'true'
         uses: actions/cache/restore@v4
