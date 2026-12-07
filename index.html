@@ -3,7 +3,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=Manrope:wght@400..800&amp;family=Space+Grotesk:wght@400..700&amp;display=swap">
-<link rel="stylesheet" href="assets/v/cd72176121/styles.css">
+<link rel="stylesheet" href="assets/v/bd19637b30/styles.css">
 
 <header class="nav">
   <div class="wrap">
@@ -60,53 +60,6 @@
     <section class="panel gen" id="gen" hidden>
       <div class="panel-h"><h3 data-i18n="gen.title">Przygotowuję raport</h3><span class="eyebrow" id="gen-n" role="status" aria-live="polite"></span></div>
       <div class="panel-b" id="gen-b"></div>
-    </section>
-  </div>
-  <div class="wrap atlas-wrap" hidden>
-    <section id="living-atlas" class="atlas" aria-labelledby="atlas-title">
-      <header class="atlas-header">
-        <strong data-i18n="atlas.name">Żywy atlas</strong>
-        <div class="atlas-actions">
-          <button id="atlas-sound" type="button" aria-pressed="false" hidden>♪</button>
-          <a href="#v-demo-map" data-scroll data-i18n="atlas.map">Mapa 2D</a>
-        </div>
-      </header>
-      <div class="atlas-scene">
-        <canvas id="atlas-canvas" role="img"></canvas>
-        <div class="atlas-title">
-          <p id="atlas-location"></p>
-          <h2 id="atlas-title"><span data-i18n="atlas.title1">Poczuj</span><br><span data-i18n="atlas.title2">to miejsce.</span></h2>
-        </div>
-        <p id="atlas-status" class="atlas-status" role="status">Wczytuję teren…</p>
-        <div class="atlas-clock" id="atlas-clock" hidden>
-          <label for="atlas-date" data-i18n="atlas.date">Data</label>
-          <input type="date" id="atlas-date">
-          <label for="atlas-time"><span data-i18n="atlas.time">Godzina · czas polski</span> <output id="atlas-hour" for="atlas-time"></output></label>
-          <input type="range" id="atlas-time" min="0" max="1425" step="15" value="930">
-          <span class="atlas-solar" id="atlas-solar"></span>
-        </div>
-        <div class="atlas-clock" id="atlas-history" hidden>
-          <label for="atlas-year"><span data-i18n="atlas.year">Rok zdjęcia satelitarnego</span> <output id="atlas-year-out" for="atlas-year"></output></label>
-          <input type="range" id="atlas-year" min="0" step="1">
-        </div>
-      </div>
-      <div class="atlas-reader">
-        <div class="atlas-layers" role="group" data-i18n-attr="aria-label:atlas.layers">
-          <button type="button" data-atlas="land" aria-pressed="true" data-i18n="atlas.land">Krajobraz</button>
-          <button type="button" data-atlas="sun" aria-pressed="false" data-i18n="atlas.sun">Światło</button>
-          <button type="button" data-atlas="water" aria-pressed="false" data-i18n="atlas.water">Woda</button>
-          <button type="button" data-atlas="history" aria-pressed="false" data-i18n="atlas.history">Historia</button>
-          <button type="button" data-atlas="planning" aria-pressed="false" data-i18n="atlas.planning">Zabudowa</button>
-        </div>
-        <div class="atlas-note">
-          <div aria-live="polite" aria-atomic="true"><h3 id="atlas-note-title"></h3><p id="atlas-note-text"></p></div>
-          <div class="atlas-water-key" id="atlas-water-legend" hidden>
-            <span id="atlas-hazard-key" data-i18n="lg.isokHaz">Strefa zagrożenia</span>
-            <span id="atlas-flooded-key" data-i18n="lg.isokHist">Historyczne zalanie</span>
-          </div>
-          <button id="atlas-detail" type="button" data-i18n="atlas.details">Zobacz szczegóły w raporcie</button>
-        </div>
-      </div>
     </section>
   </div>
   <div class="rnav-bar" id="rnav-bar" hidden>
@@ -307,6 +260,6 @@
 
 <script src="assets/config.js"></script>
 <script src="assets/vendor/proj4-2.15.0.js"></script>
-<script src="assets/v/cd72176121/i18n.js"></script>
-<script src="assets/v/cd72176121/app.js"></script>
+<script src="assets/v/bd19637b30/i18n.js"></script>
+<script src="assets/v/bd19637b30/app.js"></script>
 </body></html>
