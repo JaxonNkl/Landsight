@@ -80,7 +80,7 @@ function route() {
   const h = (location.hash || "#start").slice(1);
   let view = "start";
   if (VIEWS.includes(h)) view = h;
-  else if (LOCS.includes(h)) { view = "demo"; if (state.loc !== h) selectLoc(h); }
+  else if (LOCS.includes(h)) { view = "demo"; if (GEN.on) cancelDyn(); if (state.loc !== h) selectLoc(h); }
   else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (mapReady) openDynamic(h); }
   else if (SHARE_RE.test(h)) { view = "demo"; if (mapReady) openShared(h); }
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
@@ -113,7 +113,6 @@ const loadReports = () => Promise.all(LOCS.map(async id => { R[id] = applyGov(aw
 
 // ---------- oceny i teksty raportu ----------
 const lvl = s => s >= 75 ? ["good", t("lvl.low")] : s >= 45 ? ["warn", t("lvl.mid")] : ["bad", t("lvl.high")];
-const grade = v => t(v >= 85 ? "grade.a" : v >= 70 ? "grade.b" : v >= 55 ? "grade.c" : "grade.d");
 const gradeColor = v => v >= 70 ? "var(--good)" : v >= 55 ? "var(--warn)" : "var(--bad)";
 function catsFor(r) {
   const m = r.metrics, s = r.scores, noWater = m.water_dist >= 4000;
@@ -169,6 +168,16 @@ function isokWhy(r) {
 const WORP = "https://wody.isok.gov.pl/wss/INSPIRE/INSPIRE_NZ_HY_WORP_WMS?SERVICE=WMS&VERSION=1.3.0&";
 async function ensureGov(r) {
   if (r.isok && r.parcel !== undefined) return false;
+  try {
+    if (!r.isok) await fetchIsok(r);
+    if (r.parcel === undefined) r.parcel = await fetchParcel(r);
+  } catch (e) { console.warn("dane urzędowe niedostępne", e); return false; }
+  applyGov(r);
+  const { layers, ...report } = r; await idb.put(r.id, { report, layers }); recent.add(r);
+  return true;
+}
+// mapy ISOK/WORP w siatce raportu: maski zagrożenia i zalań, udział w 250 m i daty zdarzeń najbliżej pinezki (r.isok + warstwy isok_*.png)
+async function fetchIsok(r) {
   const n = r.px, epsg = 25800 + r.epsg % 100, b = r.bounds.join(","), px = Math.min(n - 1, Math.floor(r.pin[0] * n)), py = Math.min(n - 1, Math.floor(r.pin[1] * n));
   const c = document.createElement("canvas"); c.width = c.height = n; const x = c.getContext("2d", { willReadFrequently: true });
   const mask = async layer => {
@@ -179,23 +188,16 @@ async function ensureGov(r) {
     const out = x.createImageData(n, n); for (let k = 0; k < m.length; k++) { const v = m[k] * 255; out.data[k * 4] = out.data[k * 4 + 1] = out.data[k * 4 + 2] = v; out.data[k * 4 + 3] = 255; }
     x.putImageData(out, 0, 0); return { m, uri: c.toDataURL("image/png") };
   };
-  try {
-    if (!r.isok) {
-      const [haz, hist] = await Promise.all([mask("NZ.HazardArea"), mask("NZ.ObservedEvent")]);
-      let nd = 0, hz = 0, hs = 0, best = -1, bd = 1e9;
-      for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) { const d2 = (yy - py) ** 2 + (xx - px) ** 2; if (d2 * 100 > 250 * 250) continue;
-        const k = yy * n + xx; nd++; hz += haz.m[k]; hs += hist.m[k]; if (hist.m[k] && d2 < bd) { bd = d2; best = k; } }
-      let dates = [];
-      if (best >= 0) { try { const tx = await (await fetch(`${WORP}REQUEST=GetFeatureInfo&LAYERS=NZ.ObservedEvent&QUERY_LAYERS=NZ.ObservedEvent&STYLES=&CRS=EPSG:${epsg}&BBOX=${b}&WIDTH=${n}&HEIGHT=${n}&I=${best % n}&J=${Math.floor(best / n)}&INFO_FORMAT=text/plain&FEATURE_COUNT=5`)).text();
-        dates = [...new Set([...tx.matchAll(/validfrom = (\d{4}-\d{2})/g)].map(m => m[1]))].sort(); } catch (e) {} }
-      r.isok = { haz_pt: !!haz.m[py * n + px], hist_pt: !!hist.m[py * n + px], haz_near: +(hz / nd * 100).toFixed(1), hist_near: +(hs / nd * 100).toFixed(1), hist_dates: dates, source: "WORP 2025, Wody Polskie (INSPIRE)" };
-      r.layers["isok_haz.png"] = haz.uri; r.layers["isok_hist.png"] = hist.uri;
-    }
-    if (r.parcel === undefined) r.parcel = await fetchParcel(r);
-  } catch (e) { console.warn("dane urzędowe niedostępne", e); return false; }
-  applyGov(r);
-  const { layers, ...report } = r; await idb.put(r.id, { report, layers }); recent.add(r);
-  return true;
+  const [haz, hist] = await Promise.all([mask("NZ.HazardArea"), mask("NZ.ObservedEvent")]);
+  let nd = 0, hz = 0, hs = 0, best = -1, bd = 1e9;
+  for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) { const d2 = (yy - py) ** 2 + (xx - px) ** 2; if (d2 * 100 > 250 * 250) continue;
+    const k = yy * n + xx; nd++; hz += haz.m[k]; hs += hist.m[k]; if (hist.m[k] && d2 < bd) { bd = d2; best = k; } }
+  let dates = [];
+  if (best >= 0) { try { const tx = await (await fetch(`${WORP}REQUEST=GetFeatureInfo&LAYERS=NZ.ObservedEvent&QUERY_LAYERS=NZ.ObservedEvent&STYLES=&CRS=EPSG:${epsg}&BBOX=${b}&WIDTH=${n}&HEIGHT=${n}&I=${best % n}&J=${Math.floor(best / n)}&INFO_FORMAT=text/plain&FEATURE_COUNT=5`)).text();
+    dates = [...new Set([...tx.matchAll(/validfrom = (\d{4}-\d{2})/g)].map(m => m[1]))].sort(); } catch (e) {} }
+  r.isok = { haz_pt: !!haz.m[py * n + px], hist_pt: !!hist.m[py * n + px], haz_near: +(hz / nd * 100).toFixed(1), hist_near: +(hs / nd * 100).toFixed(1), hist_dates: dates, source: "WORP 2025, Wody Polskie (INSPIRE)" };
+  r.layers["isok_haz.png"] = haz.uri; r.layers["isok_hist.png"] = hist.uri;
+  return r.isok;
 }
 async function fetchParcel(r) {
   try {
@@ -2103,6 +2105,13 @@ function mediaVerdict(r) {
   const key = ["wod", "ele"].every(k => near.includes(k)), txt = [near.length ? t("vd.mdNear", { list: nm(near) }) : "", miss.length ? t("vd.mdMiss", { list: nm(miss) }) : ""].filter(Boolean).join(" ");
   return { k: "media", st: key ? "good" : "warn", txt: txt || t("vd.mdNone"), go: "media" };
 }
+function mpzpVerdict(r) {
+  const mp = MPZP[r.id], z = mp && mp.zones && mp.zones[0], c = z && mpClass(z.symbol);
+  return !mp ? { k: "mpzp", st: "wait", txt: t("mp.loading") }
+    : c ? { k: "mpzp", st: c.kind === "house" ? "good" : c.kind === "nobuild" ? "bad" : "warn", txt: `${z.symbol}: ${t("mp.v." + c.kind)}`, go: "mpzp" }
+    : mp.plan ? { k: "mpzp", st: "warn", txt: t("vd.mpPlan"), go: "mpzp" }
+    : mp.status === "none" ? { k: "mpzp", st: "warn", txt: t("vd.mpNone") } : { k: "mpzp", st: "na", txt: t("vd.mpNa"), retry: mp.status === "no_service" ? "" : "mpzp" };
+}
 function verdictItems(r) {
   const s = r.scores, m = r.metrics, I = [], cat = k => catsFor(r).find(c => c.k === k), lv = v => v >= 75 ? "good" : v >= 45 ? "warn" : "bad";
   const fl = cat("flood"); I.push({ k: "flood", st: lv(s.flood), txt: fl.why, go: fl.layer });
@@ -2115,12 +2124,7 @@ function verdictItems(r) {
     : { k: "slide", st: "good", txt: t("vd.slideNone") });
   I.push(roadVerdict(r));
   if (API) {
-    const mp = MPZP[r.id], z = mp && mp.zones && mp.zones[0], c = z && mpClass(z.symbol);
-    I.push(!mp ? { k: "mpzp", st: "wait", txt: t("mp.loading") }
-      : c ? { k: "mpzp", st: c.kind === "house" ? "good" : c.kind === "nobuild" ? "bad" : "warn", txt: `${z.symbol}: ${t("mp.v." + c.kind)}`, go: "mpzp" }
-      : mp.plan ? { k: "mpzp", st: "warn", txt: t("vd.mpPlan"), go: "mpzp" }
-      : mp.status === "none" ? { k: "mpzp", st: "warn", txt: t("vd.mpNone") } : { k: "mpzp", st: "na", txt: t("vd.mpNa"), retry: mp.status === "no_service" ? "" : "mpzp" });
-    I.push(pogVerdict(r));
+    I.push(mpzpVerdict(r), pogVerdict(r));
     const P = PERMITS[r.id];
     if (!P || P.busy) I.push({ k: "permits", st: "wait", txt: t("pm.wait") });
     else if (P.items && !P.error && !P.none) {
@@ -2200,6 +2204,18 @@ function renderBrief(r, I, head, wait) {
   el.querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
   el.querySelectorAll("[data-br]").forEach(a => a.onclick = e => { e.preventDefault(); (a.dataset.br === "map" ? $("stage") : $("verdict")).scrollIntoView({ behavior: "smooth", block: a.dataset.br === "map" ? "center" : "start" }); });
 }
+// zamiast jednej liczby: ile poważnych ryzyk i spraw do sprawdzenia oraz jaką część listy kontrolnej udało się sprawdzić
+function kpiOf(I) {
+  const c = st => I.filter(i => i.st === st).length, n = I.length, d = c("good") + c("warn") + c("bad");
+  return { nb: c("bad"), nw: c("warn"), n, d, na: c("na"), wait: c("wait"), pct: n ? Math.round(d / n * 100) : 0 };
+}
+function renderKpis(I) {
+  const el = $("kpis"); if (!el) return; const k = kpiOf(I);
+  const sub = k.wait ? t("kpi.wait", { n: fmt0(k.wait) }) : k.na ? t("kpi.na", { n: fmt0(k.na) }) : t("kpi.all");
+  el.innerHTML = `<a class="kpi ${k.nb ? "bad" : k.nw ? "warn" : "good"}" href="#verdict" data-sec="verdict"><small>${esc(t("kpi.risk"))}</small><b class="num">${fmt0(k.nb)}</b><span>${esc(k.nb ? tn("kpi.nBad", k.nb) : t("kpi.noBad"))}${k.nw ? " · " + esc(tn("vd.nWarn", k.nw)) : ""}</span></a>` +
+    `<div class="kpi"><small>${esc(t("kpi.done"))}</small><b class="num">${fmt0(k.d)}<i>/${fmt0(k.n)}</i></b><div class="kpi-bar" role="img" aria-label="${esc(t("kpi.pct", { p: fmt0(k.pct) }))}"><i style="width:${k.pct}%"></i></div><span>${esc(sub)}</span></div>`;
+  el.querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
+}
 function renderVerdict(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
   el.hidden = false; const I = verdictItems(r), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
@@ -2208,7 +2224,7 @@ function renderVerdict(r) {
   $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
     I.map(i => { const d = detailOf(i.k); return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small>${d || i.go || i.retry ? `<span class="vd-go">${d ? `<a href="#${d}" data-sec="${d}">${esc(t("vd.more"))}</a>` : ""}${i.go ? `<a href="#" data-goto="${i.go}">${esc(t("vd.onMap"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</span>` : ""}</div></li>`; }).join("") +
     `</ul><p class="vd-foot">${esc(t("vd.foot"))}</p>`;
-  renderBrief(r, I, head, wait); syncRnav();
+  renderBrief(r, I, head, wait); renderKpis(I); syncRnav();
   $("verdict-b").querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
   $("verdict-b").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); const g = a.dataset.goto;
     if (g === "mpzp" || g === "permits") { const sec = $(g); if (g === "mpzp" && sec) return sec.scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -2693,15 +2709,14 @@ function updateReadout(d) {
 
 // ---------- raport ----------
 function renderReport(r) {
-  const v = r.scores.total, C = 2 * Math.PI * 58;
+  const v = r.scores.total;
   $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share"); cmpButton(r);
   $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr ? fmtAddr(r.addr) : `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
   $("d-parcel").textContent = parcelLine(r.parcel); $("d-parcel").hidden = !r.parcel;
   $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>${esc(t("demo.scenesLine", { n: fmt0(r.metrics.n_scenes), a: r.first, b: r.last }))}` + (r.fromLink && r.generated ? `<br>${esc(t("dyn.sharedLine", { d: dateFmt(String(r.generated)) }))}` : "");
   $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
-  $("ring").innerHTML = `<svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true"><circle cx="66" cy="66" r="58" fill="none" stroke="var(--sunk)" stroke-width="9"/><circle cx="66" cy="66" r="58" fill="none" stroke="${gradeColor(v)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}"/></svg><div class="v"><b class="num">${v}</b><span>${t("score.label")}</span></div>`;
-  $("grade").textContent = grade(v); $("grade").style.color = gradeColor(v);
-  $("grade-note").textContent = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event && r.scores.flood < 40 ? "score.noteEvent" : "score.noteBad")}`;
+  // ocena łączna to ryzyka i kompletność listy kontrolnej (renderKpis); indeks 0–100 z satelity zostaje jako opisana liczba pomocnicza
+  $("grade-note").innerHTML = `<b>${esc(t("score.idx"))}: <span class="num" style="color:${gradeColor(v)}">${v}</span>/100.</b> ${esc(t("score.idxNote"))}${r.event && r.scores.flood < 40 ? " " + esc(t("score.noteEvent")) : ""}`;
   $("alert-slot").innerHTML = r.event ? `<div class="alert"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t("alert.title"))}</b>${esc(t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
   const se = $("see-event"); if (se) se.onclick = () => { setLayer("event"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
   $("cats").innerHTML = catsFor(r).map(c => { const [cl] = lvl(c.s), label = t("vd.s." + cl);   // te same słowa co na liście kontrolnej
@@ -2792,7 +2807,7 @@ function bindSearch(q, sg) {
     if (API) {
       h = "";                            // w wersji z API nie pokazujemy przykładów, tylko Twoje raporty i wyniki wyszukiwania
       const mine = recent.get().filter(x => x.id !== state.loc && /^r-\d+-\d+$/.test(x.id) && (!v || norm(x.name).includes(v))).slice(0, 5);
-      if (mine.length) h = `<div class="sg-h">${esc(t("dyn.recent"))}</div>` + mine.map(x => `<button type="button" data-loc="${esc(x.id)}">${pin}<span>${esc(shortLabel(x.name))}<small>${esc(t("dyn.kind"))} · ${x.total}/100</small></span></button>`).join("") + h;
+      if (mine.length) h = `<div class="sg-h">${esc(t("dyn.recent"))}</div>` + mine.map(x => `<button type="button" data-loc="${esc(x.id)}">${pin}<span>${esc(shortLabel(x.name))}<small>${esc(t("dyn.kind"))}</small></span></button>`).join("") + h;
       if (v.length >= 3) {
         h += `<div class="sg-h">${esc(t("dyn.addresses"))}</div>`;
         const g = geo.q === q.value.trim() ? geo.res : null;
@@ -2882,13 +2897,16 @@ function showProgress(label, st) {
   $("dyn-bar").style.width = Math.round((st.pct || 0) * 100) + "%";
   $("dyn-actions").hidden = true;
   document.querySelector(".demo-grid").classList.add("pending");
+  if (GEN.on) { GEN.eng = st; GEN.err = ""; genRender(); }
 }
-function hideProgress() { $("dyn").hidden = true; document.querySelector(".demo-grid").classList.remove("pending"); }
+function hideProgress() { $("dyn").hidden = true; document.querySelector(".demo-grid").classList.remove("pending"); genStop(); }
+function cancelDyn() { dynToken++; if (engine) { engine.terminate(); engine = null; } hideProgress(); }
 function showError(code) {
   const d = $("dyn"); d.hidden = false; d.classList.add("err");
   $("dyn-s").textContent = t("err." + code) !== "err." + code ? t("err." + code) : t("err.generic");
   $("dyn-bar").style.width = "0"; $("dyn-actions").hidden = false;
   $("dyn-retry").hidden = !lastReq || ["outside_poland", "too_few_scenes", "no_api"].includes(code);
+  if (GEN.on) { GEN.err = code; genRender(); }
 }
 const keyOf = (lat, lon) => `r-${Math.round(lat * 1e4)}-${Math.round(lon * 1e4)}`;
 // krótka lista ostatnich raportów (same nazwy i oceny; pełne raporty są w IndexedDB)
@@ -2908,7 +2926,7 @@ async function startDynamic(lat, lon, label) {
   if (!label) { try { const g = await (await fetch(`api/reverse?lang=${LANG}&lat=${lat}&lon=${lon}`)).json(); if (g && g.label) { label = g.label; lastReq.label = label; } } catch (e) {} }
   if (token !== dynToken) return;
   const disp = label || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-  showProgress(disp, { stage: "list", pct: 0.01 });
+  genStart(lat, lon, disp); showProgress(disp, { stage: "list", pct: 0.01 });
   if (engine) engine.terminate();
   engine = new Worker("assets/engine.worker.js");
   engine.onmessage = async e => {
@@ -2918,8 +2936,9 @@ async function startDynamic(lat, lon, label) {
     else if (m.type === "error") { engine.terminate(); engine = null; showError(m.code); }
     else if (m.type === "done") {
       engine.terminate(); engine = null;
-      await idb.put(m.bundle.report.id, m.bundle);
-      const r = useBundle(m.bundle); hideProgress();
+      const b = genAdopt(m.bundle);
+      await idb.put(b.report.id, b);
+      const r = useBundle(b); hideProgress();
       if (location.hash.slice(1) !== r.id) location.hash = r.id; else selectLoc(r.id, true);
     }
   };
@@ -2930,6 +2949,64 @@ async function openDynamic(h) {
   if (R[h]) return selectLoc(h);
   const [la, lo] = h.slice(2).split("-").map(v => +v / 1e4);
   startDynamic(la, lo, pendingLabel.get(h) || "");
+}
+// ---------- stopniowe generowanie raportu: źródła niezależne od silnika satelitarnego pytane od razu ----------
+// Szkic ma tę samą siatkę co silnik (makeAoi w engine.worker.js), więc wyniki (działka, ISOK, MPZP, POG, ROAD, AIR, OSM)
+// przechodzą do gotowego raportu bez ponownego pobierania (genAdopt: ten sam obiekt, uzupełniony o dane silnika).
+// Do końca liczenia #v-demo ma klasę .gen: poprzedni raport jest ukryty, żeby jego dane nie stały pod nową nazwą.
+const GEN = { on: false, r: null, eng: null, err: "", tm: 0, html: "" };
+function genStub(lat, lon, label) {
+  const r = { id: keyOf(lat, lon), name: label, addr: label, lat, lon, epsg: 32600 + Math.floor((lon + 180) / 6) + 1, px: 400, layers: {}, stub: true };
+  const [x, y] = proj4("EPSG:4326", utmCrs(r), [lon, lat]), X = Math.round(x / 10) * 10, Y = Math.round(y / 10) * 10;
+  r.bounds = [X - 2000, Y - 2000, X + 2000, Y + 2000];
+  r.pin = [+((x - r.bounds[0]) / 10 / 400).toFixed(4), +((r.bounds[3] - y) / 10 / 400).toFixed(4)];
+  return r;
+}
+function genStart(lat, lon, label) {
+  genStop(); Object.assign(GEN, { on: true, eng: { stage: "list", pct: 0.01 }, err: "", html: "" });
+  $("v-demo").classList.add("gen"); $("gen").hidden = false;
+  const r = GEN.r = window.proj4 ? genStub(lat, lon, label) : null;
+  if (r) {
+    fetchParcel(r).then(p => { r.parcel = p; if (GEN.r === r) loadRoad(r); });   // dojazd liczony od granicy działki
+    fetchIsok(r).catch(() => { r.isokErr = true; });
+    loadMpzp(r); loadPog(r); loadAir(r); loadOsm(r);
+  }
+  GEN.tm = setInterval(genRender, 600); genRender();
+}
+function genStop() { clearInterval(GEN.tm); GEN.on = false; GEN.r = null; $("v-demo").classList.remove("gen"); $("gen").hidden = true; }
+function genAdopt(b) {
+  const g = GEN.r, f = b.report;
+  if (!g || g.id !== f.id) return b;
+  const same = g.epsg === f.epsg && g.bounds.every((v, k) => Math.abs(v - f.bounds[k]) < 0.01) && Math.abs(g.pin[0] - f.pin[0]) < 2e-4 && Math.abs(g.pin[1] - f.pin[1]) < 2e-4;
+  if (!same) { [MPZP, POG, ROAD, OSM, BRIEF].forEach(S => { delete S[f.id]; }); return b; }
+  const L = { ...b.layers, ...g.layers }; delete g.layers; delete g.stub; delete g.isokErr;
+  return { report: Object.assign(g, f), layers: L };
+}
+function genItems(g) {
+  const I = [], i = g.isok, P = g.parcel;
+  I.push(P === undefined ? { k: "parcel", st: "wait", txt: t("gen.parcelWait") } : P ? { k: "parcel", st: "info", txt: t("gen.parcel", { n: P.number || P.id, a: fmt0(P.area_m2), c: P.commune || P.region }) } : { k: "parcel", st: "na", txt: t("gen.noParcel") });
+  I.push(i ? { k: "isok", st: i.hist_pt ? "bad" : i.haz_pt || i.hist_near > 5 || i.haz_near > 20 ? "warn" : "good", txt: isokWhy(g) } : g.isokErr ? { k: "isok", st: "na", txt: t("gen.isokErr") } : { k: "isok", st: "wait", txt: t("gen.isokWait") });
+  if (API) I.push(mpzpVerdict(g));
+  I.push(pogVerdict(g), roadVerdict(g), airVerdict(g));
+  if (API) I.push(...osmVerdicts(g));
+  return I;
+}
+function genRender() {
+  if (!GEN.on) return;
+  const g = GEN.r, I = g ? genItems(g) : [], e = GEN.eng || {}, ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–", info: "✓" };
+  const stage = GEN.err ? (t("err." + GEN.err) !== "err." + GEN.err ? t("err." + GEN.err) : t("err.generic"))
+    : (e.stage && t("dyn.st." + e.stage) !== "dyn.st." + e.stage ? t("dyn.st." + e.stage) : t("dyn.wake")) + (e.mb ? " · " + t("dyn.mb", { mb: fmt(e.mb, 0) }) : "");
+  const sat = `<div class="gen-sat${GEN.err ? " err" : ""}"><span class="vd-ic${GEN.err ? "" : " spin"}" aria-hidden="true">${GEN.err ? "✕" : ""}</span><div><b>${esc(t("vd.k.sat"))}</b><small>${esc(stage)}</small>` +
+    (GEN.err ? `<span class="vd-go"><button type="button" class="retry" data-gen="retry"${!lastReq || ["outside_poland", "too_few_scenes", "no_api"].includes(GEN.err) ? " hidden" : ""}>${esc(t("err.retry"))}</button><button type="button" class="retry" data-gen="close">${esc(t("dyn.close"))}</button></span>`
+      : `<div class="dyn-track"><i style="width:${Math.round((e.pct || 0) * 100)}%"></i></div><small>${esc(t("gen.satWhat"))}</small>`) + `</div></div>`;
+  const B = g && g.parcel !== undefined ? briefPhoto(g) || {} : {};
+  const photo = B.url ? `<img src="${B.url}" alt="${esc(t("br.photo"))}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${B.poly ? `<polygon points="${B.poly}" class="br-parcel"/>` : ""}</svg>` +
+    (B.poly ? "" : `<i class="br-pin" style="left:${B.pin[0]}%;top:${B.pin[1]}%"></i>`) + `<span class="br-cap">${esc(t(B.poly ? "br.parcel" : "br.place"))}</span>` : `<div class="skel br-skel"><i></i></div>`;
+  const h = `<div class="gen-top"><div class="br-photo">${photo}</div><div class="gen-main"><p class="gen-lead">${esc(t("gen.lead"))}</p>${sat}</div></div>` +
+    (I.length ? `<ul class="vd-list gen-list">${I.map(i => `<li class="${i.st}"><span class="vd-ic${i.st === "wait" ? " spin" : ""}" aria-hidden="true">${i.st === "wait" ? "" : ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b>${i.st !== "wait" && i.st !== "info" ? ` <span class="vd-st">${esc(t("vd.s." + i.st))}</span>` : ""}<small>${esc(i.txt)}</small></div></li>`).join("")}</ul>` : "");
+  if (h !== GEN.html) { GEN.html = h; $("gen-b").innerHTML = h; }
+  const n = I.length + 1, d = I.filter(i => i.st !== "wait").length;
+  $("gen-n").textContent = t("gen.count", { d: fmt0(d), n: fmt0(n) });
 }
 // ---------- udostępnione linki (#s-<id>): raport z KV (Worker /api/share), sprawdzany w przeglądarce przed pokazaniem ----------
 // Identyfikator to skrót SHA-256 treści, więc link pokazuje dokładnie raport nadawcy; nikt nie podmieni raportu pod adresem dla innych.
@@ -3013,9 +3090,9 @@ async function renderCmp() {
   if (!ok.length) { el.innerHTML = h + `<p class="mp-info">${esc(t("cmp.empty"))}</p>`; cmpBind(el); return; }
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, rows = [], items = ok.map(r => verdictItems(r).filter(i => i.k !== "media"));
   items.forEach(I => I.forEach(i => { if (!rows.includes(i.k)) rows.push(i.k); }));
-  const head = ok.map((r, j) => { const I = items[j], nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length;
+  const head = ok.map((r, j) => { const K = kpiOf(items[j]);
     return `<th scope="col"><a href="#${esc(r.id)}" class="cmp-name">${esc(locName(r.id))}</a><span class="muted">${esc(r.dynamic ? t("dyn.kind") : t(`loc.${r.id}.kind`))}</span>` +
-      `<span class="cmp-sum"><b class="num">${r.scores.total}</b>/100 · <span class="bad">${esc(t("cmp.nBad", { n: nb }))}</span> · <span class="warn">${esc(t("cmp.nWarn", { n: nw }))}</span></span>` +
+      `<span class="cmp-sum"><span class="bad">${esc(t("cmp.nBad", { n: K.nb }))}</span> · <span class="warn">${esc(t("cmp.nWarn", { n: K.nw }))}</span> · ${esc(t("cmp.done", { d: K.d, n: K.n }))}</span>` +
       `<button type="button" class="cmp-x" data-cmp-del="${esc(r.id)}" aria-label="${esc(t("cmp.remove", { n: locName(r.id) }))}">×</button></th>`; }).join("");
   const body = rows.map(k => `<tr><th scope="row">${esc(t("vd.k." + k))}</th>${items.map(I => { const i = I.find(x => x.k === k);
     return i ? `<td class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><span class="sr">${esc(t("vd.s." + i.st))}: </span>${esc(i.txt)}</td>` : `<td class="na"><span class="muted">—</span></td>`; }).join("")}</tr>`).join("");
@@ -3112,18 +3189,20 @@ async function exportPdf() {
     const aerialOk = !!aerBest(r);
     doc.addImage(mapImage(r, aerialOk ? "aerial" : "rgb", r.years.length - 1, 1400, true), "JPEG", M, top, S, S);
     font(7, "normal", C.ink3); doc.text(`${aerialOk ? t("pdf.aerialSrc") : dateFmt(r.years[r.years.length - 1].date) + " · Sentinel-2"} · ${t("pdf.ring")}`, M, top + S + 4);
-    const X = M + S + 8, CW = W - S - 8, v = r.scores.total, gc = C[v >= 70 ? "good" : v >= 55 ? "warn" : "bad"];
-    const cx = X + 17, cy = top + 17, R0 = 14;
-    doc.setLineWidth(2.6); doc.setDrawColor(...C.sunk); doc.circle(cx, cy, R0, "S"); doc.setDrawColor(...gc);
-    const steps = Math.max(2, Math.round(v * 1.2)); let prev = [cx, cy - R0];
-    for (let i = 1; i <= steps; i++) { const ang = -Math.PI / 2 + (v / 100) * 2 * Math.PI * i / steps, p2 = [cx + R0 * Math.cos(ang), cy + R0 * Math.sin(ang)]; doc.line(prev[0], prev[1], p2[0], p2[1]); prev = p2; }
-    font(20, "bold"); doc.text(String(v), cx, cy + 2.5, { align: "center" });
-    font(5.5, "normal", C.ink3); doc.text("LANDSIGHT SCORE", cx, cy + 6.5, { align: "center" });
-    y = top + 2; const gx = X + 37, gw = CW - 37;
-    font(13, "bold", gc); const gl = doc.splitTextToSize(grade(v), gw); doc.text(gl, gx, y + 4); y += gl.length * lh(13) + 1;
-    const save = y; y = save; font(8, "normal", C.ink2);
-    const note = `${t("score.note")} ${t(v >= 70 ? "score.noteOk" : r.event && r.scores.flood < 40 ? "score.noteEvent" : "score.noteBad")}`;
-    const nl = doc.splitTextToSize(note, gw); doc.text(nl, gx, y + 3); y = Math.max(top + 36, y + nl.length * lh(8) + 2);
+    const X = M + S + 8, CW = W - S - 8, v = r.scores.total, K = kpiOf(vdx);
+    // dwa kafle jak na stronie: ryzyka i sprawdzone pozycje listy kontrolnej; indeks 0–100 z satelity tylko jako opisana liczba
+    const kw = (CW - 4) / 2, kh = 31; y = top;
+    [[t("kpi.risk"), fmt0(K.nb), (K.nb ? tn("kpi.nBad", K.nb) : t("kpi.noBad")) + (K.nw ? " · " + tn("vd.nWarn", K.nw) : ""), C[K.nb ? "bad" : K.nw ? "warn" : "good"]],
+     [t("kpi.done"), `${fmt0(K.d)}/${fmt0(K.n)}`, t("kpi.pct", { p: fmt0(K.pct) }) + (K.na ? " · " + t("kpi.na", { n: fmt0(K.na) }) : ""), C.ink]].forEach(([lab, big, sub, col], i) => {
+      const kx = X + i * (kw + 4);
+      doc.setFillColor(...C.sunk); doc.roundedRect(kx, y, kw, kh, 2, 2, "F");
+      font(6.5, "bold", C.ink3); doc.text(lab.toUpperCase(), kx + 3, y + 5);
+      font(18, "bold", col); doc.text(big, kx + 3, y + 13.5);
+      font(7.3, "normal", C.ink2); doc.text(doc.splitTextToSize(sub, kw - 6).slice(0, 3), kx + 3, y + 18.5);
+    });
+    y = top + kh + 1; font(8, "normal", C.ink2);
+    const note = `${t("score.idx")}: ${v}/100. ${t("score.idxNote")}${r.event && r.scores.flood < 40 ? " " + t("score.noteEvent") : ""}`;
+    const nl = doc.splitTextToSize(note, CW); doc.text(nl, X, y + 3); y += nl.length * lh(8) + 3;
     if (r.event) {
       const body = t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) });
       font(8, "normal"); const bl = doc.splitTextToSize(body, CW - 6), h = 8 + bl.length * lh(8);
@@ -3236,7 +3315,8 @@ function bindPdf() {
 function bindDynamic() {
   bindPdf();
   $("dyn-retry").addEventListener("click", () => lastReq && startDynamic(lastReq.lat, lastReq.lon, lastReq.label));
-  $("dyn-close").addEventListener("click", () => { dynToken++; if (engine) { engine.terminate(); engine = null; } hideProgress(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
+  $("gen").addEventListener("click", e => { const b = e.target.closest("[data-gen]"); if (b) $(b.dataset.gen === "retry" ? "dyn-retry" : "dyn-close").click(); });
+  $("dyn-close").addEventListener("click", () => { cancelDyn(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
   $("cmpadd").addEventListener("click", () => { cmpList.toggle(state.loc); cmpButton(R[state.loc]); });
   $("share").addEventListener("click", async () => {
     $("share").textContent = t("share.making"); $("share").disabled = true;

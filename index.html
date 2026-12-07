@@ -3,7 +3,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="assets/v/43f64742a4/styles.css">
+<link rel="stylesheet" href="assets/v/1b5c7de54f/styles.css">
 
 <header class="nav">
   <div class="wrap">
@@ -57,6 +57,10 @@
       </div>
     </div>
     <section class="brief" id="brief" hidden data-i18n-attr="aria-label:gx.label"></section>
+    <section class="panel gen" id="gen" hidden>
+      <div class="panel-h"><h3 data-i18n="gen.title">Przygotowuję raport</h3><span class="eyebrow" id="gen-n" role="status" aria-live="polite"></span></div>
+      <div class="panel-b" id="gen-b"></div>
+    </section>
   </div>
   <div class="rnav-bar" id="rnav-bar" hidden>
     <nav class="wrap rnav" id="rnav" data-i18n-attr="aria-label:rn.label">
@@ -108,10 +112,8 @@
       <aside class="panel">
         <div class="panel-h"><h3 data-i18n="score.title">Ocena lokalizacji</h3><span class="eyebrow" id="d-gen"></span></div>
         <div class="panel-b">
-          <div class="score-wrap">
-            <div class="ring" id="ring"></div>
-            <div><div class="grade" id="grade"></div><p id="grade-note"></p></div>
-          </div>
+          <div class="kpis" id="kpis"></div>
+          <p class="idx" id="grade-note"></p>
           <div id="alert-slot"></div>
           <div class="cats" id="cats"></div>
           <div class="summary"><h4 data-i18n="score.summary">Podsumowanie</h4><div id="summary"></div></div>
@@ -258,6 +260,6 @@
 
 <script src="assets/config.js"></script>
 <script src="assets/vendor/proj4-2.15.0.js"></script>
-<script src="assets/v/43f64742a4/i18n.js"></script>
-<script src="assets/v/43f64742a4/app.js"></script>
+<script src="assets/v/1b5c7de54f/i18n.js"></script>
+<script src="assets/v/1b5c7de54f/app.js"></script>
 </body></html>
