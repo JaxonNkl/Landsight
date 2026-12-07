@@ -1,75 +1,53 @@
-<section class="hero wrap">
-    <div class="hero-grid">
-      <div>
-        <span class="hero-kicker">Beta · free</span>
-        <h1>Know the place <em>before you buy</em>.</h1>
-        <p class="lead">Find out what to check before buying a plot, house or flat. See the flood risk, local zoning and how the area has changed over time.</p>
-        <div class="search hero-search" role="search" id="szukaj">
-          <svg width="22" height="22" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <input id="hq" type="text" autocomplete="off" placeholder="Address or plot number" aria-label="Search for an address or plot number" role="combobox" aria-expanded="false" aria-controls="hsugg">
-          <div class="sugg" id="hsugg" hidden></div>
-        </div>
-        <p class="hero-ex"><a href="#wilanow">See a sample report <span aria-hidden="true">→</span></a><span>Warsaw, Miasteczko Wilanów</span></p>
-        <div class="hero-note" data-api-only hidden>
-          <p>Type an address, pick it from the list and you are done. No sign-up.</p>
-          <p class="formats">Enter a <b>plot</b> as its full ID <code>146516_8.1037.2/52</code> or as precinct and number <code>S-13 84/1</code>. If the precinct name is common, add the town: <code>Śródmieście 40/1, Lublin</code>.</p>
-        </div>
-      </div>
-      <figure class="sensor">
-        <div class="sensor-head"><span>WARSAW · MIASTECZKO WILANÓW</span><span>2003 / 2025</span></div>
-        <div class="compare" id="hero-compare" style="--split:50%" role="slider" aria-label="Aerial photos from 2003 and 2025 compared" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
-          <img src="assets/img/hero-2003.jpg" alt="Miasteczko Wilanów in 2003: fields and meadows, GUGiK aerial photo">
-          <img class="after" src="assets/img/hero-2025.jpg" alt="Miasteczko Wilanów in 2025: housing estate, church and streets, GUGiK aerial photo">
-          <div class="handle"></div>
-          <span class="tag l">2003</span><span class="tag r">2025</span>
-        </div>
-        <figcaption class="sensor-foot"><span>GUGiK aerial photos, about 25 cm per pixel</span><span>drag ⟷</span></figcaption>
-      </figure>
+<section class="home-hero wrap">
+  <div class="home-search">
+    <h1>Know the land <em>before you buy.</em></h1>
+    <p class="home-lead">See what can be built, where flooding is a concern and what the neighbourhood is like.</p>
+    <label class="home-label" for="hq">Address or plot number</label>
+    <div class="search hero-search" role="search" id="szukaj">
+      <svg width="22" height="22" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <input id="hq" type="text" autocomplete="off" placeholder="Address or plot number" aria-label="Search for an address or plot number" role="combobox" aria-expanded="false" aria-controls="hsugg">
+      <div class="sugg" id="hsugg" role="listbox" hidden></div>
     </div>
-  </section>
-
-  <section class="band atlas-band" id="co-sprawdzamy">
-    <div class="section wrap">
-      <div class="section-head">
-        <h2>What the report covers</h2>
-        <p>Over a dozen questions worth asking before you buy, in six topics. Every number comes with its source.</p>
-      </div>
-      <div class="indicators">
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M2 13c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity=".5"/><path d="M10 2v7M7 6l3 3 3-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Floods and landslides</h3><p>Whether the place lies in an official flood hazard zone, whether it has ever flooded and whether there are landslides nearby.</p><ul class="ind-list"><li>Flooding</li><li>Landslides</li><li>Terrain and slopes</li></ul><span class="src">Wody Polskie · PIG-PIB · LiDAR GUGiK</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="8" width="5" height="9.5" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="3" width="7.5" height="14.5" stroke="currentColor" stroke-width="1.7"/><path d="M12.5 7h2.5M12.5 10.5h2.5M12.5 14h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><h3>Zoning and construction nearby</h3><p>What may be built on the plot, which construction projects started within 500 m and whether utilities reach the plot.</p><ul class="ind-list"><li>Zoning plan</li><li>Construction nearby</li><li>Utilities</li></ul><span class="src">KIMPZP · GUNB · GESUT</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5M4 4l1.8 1.8M14.2 14.2 16 16M4 16l1.8-1.8M14.2 5.8 16 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>Sun and view</h3><p>How many hours of sun reach the spot through the year, how shadows move and which mountains you can see.</p><ul class="ind-list"><li>Sunlight</li><li>Mountain view</li></ul><span class="src">LiDAR GUGiK (buildings and trees)</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 7.5h3l4-3.5v12l-4-3.5H3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13.5 7a4 4 0 0 1 0 6M15.8 4.8a7 7 0 0 1 0 10.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>Noise and air</h3><p>Noise levels from official noise maps, annual particulate levels and the number of smog days.</p><ul class="ind-list"><li>Noise</li><li>Air quality</li></ul><span class="src">GIOŚ · Copernicus CAMS</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 18s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="10" cy="8" r="2.2" stroke="currentColor" stroke-width="1.7"/></svg></div><h3>The neighbourhood</h3><p>The nearest shop, school, clinic and bus stop, high-voltage lines and protected areas.</p><ul class="ind-list"><li>Amenities nearby</li><li>Power lines</li><li>Nature protection</li></ul><span class="src">OpenStreetMap</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 18V9M10 9c0-4 3-6.5 7-7 0 4-3 7-7 7ZM10 12c0-3-2.5-5-6-5.5 0 3 2.5 5.5 6 5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Greenery, heat and change</h3><p>How hot the area gets in summer, how much greenery there is and what has changed in aerial photos since 2003.</p><ul class="ind-list"><li>Summer heat</li><li>Greenery</li></ul><span class="src">Sentinel-2 · Landsat · aerial photos</span></div>
-      </div>
+    <p class="home-hint" data-api-only hidden>Choose a result from the list. The report is free.</p>
+    <details class="home-format" data-api-only hidden>
+      <summary>How do I enter a plot number?</summary>
+      <p>Enter the full ID, such as 146516_8.1037.2/52, or the precinct and plot number, such as S-13 84/1. Add the town if needed.</p>
+    </details>
+    <a class="home-sample" href="#wilanow">Open a sample report <span aria-hidden="true">↗</span></a>
+  </div>
+  <figure class="home-photo">
+    <div class="compare" id="hero-compare" style="--split:50%" role="slider" aria-label="Aerial photos from 2003 and 2025 compared" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+      <img width="900" height="900" src="assets/img/hero-2003.jpg" alt="Miasteczko Wilanów in 2003: fields and meadows, GUGiK aerial photo">
+      <img width="900" height="900" class="after" src="assets/img/hero-2025.jpg" alt="Miasteczko Wilanów in 2025: housing estate, church and streets, GUGiK aerial photo">
+      <div class="handle"></div>
+      <span class="tag l">2003</span><span class="tag r">2025</span>
     </div>
-  </section>
+    <figcaption><span><strong>Miasteczko Wilanów, Warsaw</strong><br>GUGiK aerial imagery</span><span>Drag to compare <span aria-hidden="true">↔</span></span></figcaption>
+  </figure>
+</section>
 
-  <section class="section wrap" id="jak-to-dziala">
-    <div class="section-head"><h2>How it works</h2></div>
-    <div class="steps">
-      <div class="step"><span class="n">Step 1</span><h3>Enter an address or plot number</h3><p>Pick the right address from the suggestions. The plot number is usually in the listing or the notarial deed.</p></div>
-      <div class="step"><span class="n">Step 2</span><h3>Wait about half a minute</h3><p>Your browser goes through dozens of satellite images from recent years and data from public registers.</p></div>
-      <div class="step"><span class="n">Step 3</span><h3>Read and save the report</h3><p>See the main risks, what has been checked and the map. Save the report as a PDF or share it with a link.</p></div>
+<section class="home-section wrap" id="przyklady">
+  <h2>Explore sample reports</h2>
+  <div id="loc-cards" class="loc-cards"></div>
+</section>
+
+<section class="home-section home-questions wrap" id="jak-to-dziala">
+  <h2 id="co-sprawdzamy">Inside the report</h2>
+  <ul class="home-topics">
+    <li><h3>Can I build here?</h3><p>Local zoning, road access and utilities.</p></li>
+    <li><h3>What should I check before buying?</h3><p>Flooding, landslides and other local risks.</p></li>
+    <li><h3>What is the area like?</h3><p>Noise, sunlight, greenery and changes in aerial photos.</p></li>
+  </ul>
+</section>
+
+<section class="home-section home-questions wrap" id="pytania">
+  <h2>Questions and answers</h2>
+  <div class="faq">
+    <details><summary>How much does it cost?</summary><p>Nothing during the beta. Reports are free and need no account.</p></details>
+    <details><summary>Where does the data come from?</summary><p>From open sources: Sentinel-2 satellite images (Copernicus programme), Polish Waters flood hazard maps, the national laser scan, GUGiK orthophotos and land register, and ESA land cover maps. Each report lists every scene and source used.</p></details>
+    <details><summary>Does the report replace an expert opinion?</summary><p>No. It is a quick look at the neighbourhood that helps you ask the right questions. Before buying, also check the local zoning plan, the land and mortgage register and the building's condition.</p></details>
+    <details><summary>How current is the information?</summary><p>Satellite images cover 2018–2025, and the flood hazard maps come from the 2025 Polish Waters update. The date of the latest image is shown in the report.</p></details>
+    <details><summary>Why does it take a few dozen seconds?</summary><p>The report is built live in your browser from original satellite images, about 30–50 MB of data. The finished report is saved on your device, so reopening it is instant.</p></details>
+    <details><summary>What happens to the address I enter?</summary><p>The address goes to the OpenStreetMap search service, which turns it into coordinates, and the area coordinates go to public map and data services (including GUGiK and Polish Waters). We do not collect them or link them to you. Finished reports are stored only in your browser.</p></details>
     </div>
-  </section>
-
-
-  <section class="section wrap" id="pytania">
-    <div class="section-head"><h2>Frequently asked questions</h2></div>
-    <div class="faq">
-      <details open><summary>How much does it cost?</summary><p>Nothing during the beta. Reports are free and need no account.</p></details>
-      <details><summary>Where does the data come from?</summary><p>From open sources: Sentinel-2 satellite images (Copernicus programme), Polish Waters flood hazard maps, the national laser scan, GUGiK orthophotos and land register, and ESA land cover maps. Each report lists every scene and source used.</p></details>
-      <details><summary>Does the report replace an expert opinion?</summary><p>No. It is a quick look at the neighbourhood that helps you ask the right questions. Before buying, also check the local zoning plan, the land and mortgage register and the building's condition.</p></details>
-      <details><summary>How current is the information?</summary><p>Satellite images cover 2018–2025, and the flood hazard maps come from the 2025 Polish Waters update. The date of the latest image is shown in the report.</p></details>
-      <details><summary>Why does it take a few dozen seconds?</summary><p>The report is built live in your browser from original satellite images, about 30–50 MB of data. The finished report is saved on your device, so reopening it is instant.</p></details>
-      <details><summary>What happens to the address I enter?</summary><p>The address goes to the OpenStreetMap search service, which turns it into coordinates, and the area coordinates go to public map and data services (including GUGiK and Polish Waters). We do not collect them or link them to you. Finished reports are stored only in your browser.</p></details>
-    </div>
-  </section>
-
-  <section class="section wrap">
-    <div class="cta-band">
-      <div><h2>Check your address</h2><p>Free, no sign-up, in under a minute.</p></div>
-      <a class="btn btn-primary" href="#szukaj">Check an address</a>
-    </div>
-  </section>
+</section>

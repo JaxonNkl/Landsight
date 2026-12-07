@@ -1,75 +1,53 @@
-<section class="hero wrap">
-    <div class="hero-grid">
-      <div>
-        <span class="hero-kicker">Beta · bezpłatnie</span>
-        <h1>Sprawdź miejsce, <em>zanim kupisz</em>.</h1>
-        <p class="lead">Dowiedz się, co warto sprawdzić przed zakupem działki, domu lub mieszkania. Zobacz ryzyko powodzi, plan zabudowy i to, jak okolica zmieniała się przez lata.</p>
-        <div class="search hero-search" role="search" id="szukaj">
-          <svg width="22" height="22" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <input id="hq" type="text" autocomplete="off" placeholder="Adres lub numer działki" aria-label="Wyszukaj adres lub numer działki" role="combobox" aria-expanded="false" aria-controls="hsugg">
-          <div class="sugg" id="hsugg" hidden></div>
-        </div>
-        <p class="hero-ex"><a href="#wilanow">Zobacz przykładowy raport <span aria-hidden="true">→</span></a><span>Warszawa, Miasteczko Wilanów</span></p>
-        <div class="hero-note" data-api-only hidden>
-          <p>Wpisz adres, wybierz go z listy i gotowe. Bez rejestracji.</p>
-          <p class="formats"><b>Działkę</b> wpisz jako identyfikator <code>146516_8.1037.2/52</code> albo obręb i numer <code>S-13 84/1</code>. Przy popularnej nazwie obrębu dodaj miejscowość: <code>Śródmieście 40/1, Lublin</code>.</p>
-        </div>
-      </div>
-      <figure class="sensor">
-        <div class="sensor-head"><span>WARSZAWA · MIASTECZKO WILANÓW</span><span>2003 / 2025</span></div>
-        <div class="compare" id="hero-compare" style="--split:50%" role="slider" aria-label="Porównanie zdjęć lotniczych z 2003 i 2025 roku" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
-          <img src="assets/img/hero-2003.jpg" alt="Miasteczko Wilanów w 2003 roku: pola i łąki, zdjęcie lotnicze GUGiK">
-          <img class="after" src="assets/img/hero-2025.jpg" alt="Miasteczko Wilanów w 2025 roku: osiedle, świątynia i ulice, zdjęcie lotnicze GUGiK">
-          <div class="handle"></div>
-          <span class="tag l">2003</span><span class="tag r">2025</span>
-        </div>
-        <figcaption class="sensor-foot"><span>Zdjęcia lotnicze GUGiK, ok. 25 cm na piksel</span><span>przeciągnij ⟷</span></figcaption>
-      </figure>
+<section class="home-hero wrap">
+  <div class="home-search">
+    <h1>Sprawdź działkę, <em>zanim kupisz.</em></h1>
+    <p class="home-lead">Zobacz, co można zbudować, gdzie grozi powódź i jak wygląda okolica.</p>
+    <label class="home-label" for="hq">Adres lub numer działki</label>
+    <div class="search hero-search" role="search" id="szukaj">
+      <svg width="22" height="22" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <input id="hq" type="text" autocomplete="off" placeholder="Adres lub numer działki" aria-label="Wyszukaj adres lub numer działki" role="combobox" aria-expanded="false" aria-controls="hsugg">
+      <div class="sugg" id="hsugg" role="listbox" hidden></div>
     </div>
-  </section>
-
-  <section class="band atlas-band" id="co-sprawdzamy">
-    <div class="section wrap">
-      <div class="section-head">
-        <h2>Co znajdziesz w raporcie</h2>
-        <p>Kilkanaście pytań, które warto zadać przed zakupem, w sześciu tematach. Każda liczba ma podane źródło.</p>
-      </div>
-      <div class="indicators">
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M2 13c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity=".5"/><path d="M10 2v7M7 6l3 3 3-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Powódź i osuwiska</h3><p>Czy miejsce leży w oficjalnym obszarze zagrożenia, czy było kiedyś zalane i czy w pobliżu są osuwiska.</p><ul class="ind-list"><li>Powódź</li><li>Osuwiska</li><li>Teren i spadki</li></ul><span class="src">Wody Polskie · PIG-PIB · LiDAR GUGiK</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="8" width="5" height="9.5" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="3" width="7.5" height="14.5" stroke="currentColor" stroke-width="1.7"/><path d="M12.5 7h2.5M12.5 10.5h2.5M12.5 14h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><h3>Plan miejscowy i budowy obok</h3><p>Co wolno zbudować na działce, jakie budowy ruszyły w promieniu 500 m i czy przy działce są sieci.</p><ul class="ind-list"><li>Plan miejscowy</li><li>Budowy w okolicy</li><li>Media</li></ul><span class="src">KIMPZP · GUNB · GESUT</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5M4 4l1.8 1.8M14.2 14.2 16 16M4 16l1.8-1.8M14.2 5.8 16 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>Słońce i widok</h3><p>Ile godzin słońca dociera do punktu przez cały rok, jak przesuwają się cienie i jakie góry widać.</p><ul class="ind-list"><li>Słońce</li><li>Widok na góry</li></ul><span class="src">LiDAR GUGiK (budynki i drzewa)</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 7.5h3l4-3.5v12l-4-3.5H3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13.5 7a4 4 0 0 1 0 6M15.8 4.8a7 7 0 0 1 0 10.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><h3>Hałas i powietrze</h3><p>Poziom hałasu z map akustycznych, roczne stężenia pyłów i liczba dni smogowych.</p><ul class="ind-list"><li>Hałas</li><li>Powietrze</li></ul><span class="src">GIOŚ · Copernicus CAMS</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 18s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="10" cy="8" r="2.2" stroke="currentColor" stroke-width="1.7"/></svg></div><h3>Okolica</h3><p>Najbliższy sklep, szkoła, przychodnia i przystanek, linie wysokiego napięcia i obszary chronione.</p><ul class="ind-list"><li>Usługi w pobliżu</li><li>Linie energetyczne</li><li>Ochrona przyrody</li></ul><span class="src">OpenStreetMap</span></div>
-        <div class="ind"><div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 18V9M10 9c0-4 3-6.5 7-7 0 4-3 7-7 7ZM10 12c0-3-2.5-5-6-5.5 0 3 2.5 5.5 6 5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><h3>Zieleń, upał i zmiany</h3><p>Jak nagrzewa się okolica latem, ile jest zieleni i co zmieniło się na zdjęciach lotniczych od 2003 r.</p><ul class="ind-list"><li>Upał latem</li><li>Zieleń</li></ul><span class="src">Sentinel-2 · Landsat · ortofotomapa</span></div>
-      </div>
+    <p class="home-hint" data-api-only hidden>Wybierz wynik z listy. Raport jest bezpłatny.</p>
+    <details class="home-format" data-api-only hidden>
+      <summary>Jak wpisać numer działki?</summary>
+      <p>Wpisz pełny identyfikator, np. 146516_8.1037.2/52, lub nazwę bądź numer obrębu i numer działki, np. S-13 84/1. W razie potrzeby dopisz miejscowość.</p>
+    </details>
+    <a class="home-sample" href="#wilanow">Otwórz przykładowy raport <span aria-hidden="true">↗</span></a>
+  </div>
+  <figure class="home-photo">
+    <div class="compare" id="hero-compare" style="--split:50%" role="slider" aria-label="Porównanie zdjęć lotniczych z 2003 i 2025 roku" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+      <img width="900" height="900" src="assets/img/hero-2003.jpg" alt="Miasteczko Wilanów w 2003 roku: pola i łąki, zdjęcie lotnicze GUGiK">
+      <img width="900" height="900" class="after" src="assets/img/hero-2025.jpg" alt="Miasteczko Wilanów w 2025 roku: osiedle, świątynia i ulice, zdjęcie lotnicze GUGiK">
+      <div class="handle"></div>
+      <span class="tag l">2003</span><span class="tag r">2025</span>
     </div>
-  </section>
+    <figcaption><span><strong>Miasteczko Wilanów, Warszawa</strong><br>Zdjęcia lotnicze GUGiK</span><span>Przesuń, aby porównać <span aria-hidden="true">↔</span></span></figcaption>
+  </figure>
+</section>
 
-  <section class="section wrap" id="jak-to-dziala">
-    <div class="section-head"><h2>Jak to działa</h2></div>
-    <div class="steps">
-      <div class="step"><span class="n">Krok 1</span><h3>Wpisz adres lub numer działki</h3><p>Wybierz właściwy adres z podpowiedzi. Numer działki znajdziesz w ogłoszeniu albo w akcie notarialnym.</p></div>
-      <div class="step"><span class="n">Krok 2</span><h3>Poczekaj ok. pół minuty</h3><p>Twoja przeglądarka przegląda kilkadziesiąt zdjęć satelitarnych z ostatnich lat i dane z rejestrów państwowych.</p></div>
-      <div class="step"><span class="n">Krok 3</span><h3>Przeczytaj i zapisz raport</h3><p>Zobacz najważniejsze ryzyka, zakres sprawdzonych danych i mapę. Raport zapiszesz jako PDF albo udostępnisz linkiem.</p></div>
+<section class="home-section wrap" id="przyklady">
+  <h2>Zobacz przykłady</h2>
+  <div id="loc-cards" class="loc-cards"></div>
+</section>
+
+<section class="home-section home-questions wrap" id="jak-to-dziala">
+  <h2 id="co-sprawdzamy">Co znajdziesz w raporcie</h2>
+  <ul class="home-topics">
+    <li><h3>Czy można tu budować?</h3><p>Plan miejscowy, dojazd i dostęp do sieci.</p></li>
+    <li><h3>Co sprawdzić przed zakupem?</h3><p>Powódź, osuwiska i inne ryzyka w okolicy.</p></li>
+    <li><h3>Jak wygląda życie w okolicy?</h3><p>Hałas, słońce, zieleń i zmiany na zdjęciach lotniczych.</p></li>
+  </ul>
+</section>
+
+<section class="home-section home-questions wrap" id="pytania">
+  <h2>Pytania i odpowiedzi</h2>
+  <div class="faq">
+    <details><summary>Ile to kosztuje?</summary><p>W wersji beta nic. Raporty są bezpłatne i nie wymagają zakładania konta.</p></details>
+    <details><summary>Skąd pochodzą dane?</summary><p>Z otwartych źródeł: zdjęć satelitarnych Sentinel-2 (program Copernicus), map zagrożenia powodziowego Wód Polskich, skanowania laserowego terenu, ortofotomapy i rejestru działek GUGiK oraz map pokrycia terenu ESA. Pod każdym raportem jest pełna lista użytych scen i źródeł.</p></details>
+    <details><summary>Czy raport zastępuje opinię eksperta?</summary><p>Nie. To szybki przegląd okolicy, który pomaga zadać właściwe pytania. Przed zakupem warto sprawdzić także miejscowy plan zagospodarowania, księgę wieczystą i stan techniczny budynku.</p></details>
+    <details><summary>Jak aktualne są informacje?</summary><p>Zdjęcia satelitarne obejmują lata 2018–2025, a mapy zagrożenia powodziowego pochodzą z aktualizacji Wód Polskich z 2025 r. Data ostatniego zdjęcia jest podana w raporcie.</p></details>
+    <details><summary>Dlaczego liczenie trwa kilkadziesiąt sekund?</summary><p>Raport powstaje na bieżąco w Twojej przeglądarce z oryginalnych zdjęć satelitarnych, a to ok. 30–50 MB danych. Gotowy raport zostaje zapisany na Twoim urządzeniu, więc kolejne otwarcie jest natychmiastowe.</p></details>
+    <details><summary>Co dzieje się z wpisanym adresem?</summary><p>Adres trafia do wyszukiwarki OpenStreetMap, która zamienia go na współrzędne, a współrzędne okolicy do publicznych serwisów z mapami i danymi (m.in. GUGiK, Wody Polskie). Nie zbieramy ich i nie łączymy z Tobą. Gotowe raporty przechowuje tylko Twoja przeglądarka.</p></details>
     </div>
-  </section>
-
-
-  <section class="section wrap" id="pytania">
-    <div class="section-head"><h2>Najczęstsze pytania</h2></div>
-    <div class="faq">
-      <details open><summary>Ile to kosztuje?</summary><p>W wersji beta nic. Raporty są bezpłatne i nie wymagają zakładania konta.</p></details>
-      <details><summary>Skąd pochodzą dane?</summary><p>Z otwartych źródeł: zdjęć satelitarnych Sentinel-2 (program Copernicus), map zagrożenia powodziowego Wód Polskich, skanowania laserowego terenu, ortofotomapy i rejestru działek GUGiK oraz map pokrycia terenu ESA. Pod każdym raportem jest pełna lista użytych scen i źródeł.</p></details>
-      <details><summary>Czy raport zastępuje opinię eksperta?</summary><p>Nie. To szybki przegląd okolicy, który pomaga zadać właściwe pytania. Przed zakupem warto sprawdzić także miejscowy plan zagospodarowania, księgę wieczystą i stan techniczny budynku.</p></details>
-      <details><summary>Jak aktualne są informacje?</summary><p>Zdjęcia satelitarne obejmują lata 2018–2025, a mapy zagrożenia powodziowego pochodzą z aktualizacji Wód Polskich z 2025 r. Data ostatniego zdjęcia jest podana w raporcie.</p></details>
-      <details><summary>Dlaczego liczenie trwa kilkadziesiąt sekund?</summary><p>Raport powstaje na bieżąco w Twojej przeglądarce z oryginalnych zdjęć satelitarnych, a to ok. 30–50 MB danych. Gotowy raport zostaje zapisany na Twoim urządzeniu, więc kolejne otwarcie jest natychmiastowe.</p></details>
-      <details><summary>Co dzieje się z wpisanym adresem?</summary><p>Adres trafia do wyszukiwarki OpenStreetMap, która zamienia go na współrzędne, a współrzędne okolicy do publicznych serwisów z mapami i danymi (m.in. GUGiK, Wody Polskie). Nie zbieramy ich i nie łączymy z Tobą. Gotowe raporty przechowuje tylko Twoja przeglądarka.</p></details>
-    </div>
-  </section>
-
-  <section class="section wrap">
-    <div class="cta-band">
-      <div><h2>Sprawdź swój adres</h2><p>Bezpłatnie, bez rejestracji, w niecałą minutę.</p></div>
-      <a class="btn btn-primary" href="#szukaj">Sprawdź adres</a>
-    </div>
-  </section>
+</section>
