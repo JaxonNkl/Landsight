@@ -3187,8 +3187,8 @@ async function exportPdf() {
     para(`${r.lat.toFixed(5)}°N ${r.lon.toFixed(5)}°E · MGRS ${r.tile} · EPSG:${r.epsg} · ${t("pdf.scenes", { n: r.metrics.n_scenes, a: r.first, b: r.last })} · ${t("pdf.generated", { d: new Date().toLocaleDateString(loc()) })}`, M, W, 7.5, C.ink3);
     y += 3;
 
-    // mapa + ocena
-    const top = y, S = 92;
+    // mapa + ocena (mapa z podpisem musi zmieścić się na stronie)
+    need(92 + 7); const top = y, S = 92;
     const aerialOk = !!aerBest(r);
     doc.addImage(mapImage(r, aerialOk ? "aerial" : "rgb", r.years.length - 1, 1400, true), "JPEG", M, top, S, S);
     font(7, "normal", C.ink3); doc.text(`${aerialOk ? t("pdf.aerialSrc") : dateFmt(r.years[r.years.length - 1].date) + " · Sentinel-2"} · ${t("pdf.ring")}`, M, top + S + 4);
@@ -3212,14 +3212,17 @@ async function exportPdf() {
       doc.setFillColor(...C.badBg); doc.roundedRect(X, y, CW, h, 2, 2, "F");
       font(8.5, "bold", C.bad); doc.text(t("alert.title"), X + 3, y + 5); font(8, "normal", C.ink); doc.text(bl, X + 3, y + 9.5); y += h + 3;
     }
+    let moved = false;   // prawa kolumna nie mieści się do końca strony (kafle, ramka o zalaniu): reszta wskaźników na następnej stronie
     for (const c of catsFor(r)) {
       const cl = colOf(c.s), label = t("vd.s." + cl);
+      font(7.3, "normal"); const full = moved || y < top + S + 30, wl0 = doc.splitTextToSize(c.why, CW);
+      if (y + 7.6 + (full ? wl0.length * lh(7.3) + 1.6 : 1) > 297 - 16) { doc.addPage(); y = 18; moved = true; }
       font(8.5, "bold"); doc.text(`${t("cat." + c.k)}`, X, y + 3.5); font(8.5, "normal", C.ink3); doc.text(String(c.s), X + CW - 22, y + 3.5, { align: "right" });
       font(7.5, "bold", C[cl]); doc.text(label, X + CW, y + 3.5, { align: "right" });
       y += 5; doc.setFillColor(...C.sunk); doc.rect(X, y, CW, 1.3, "F"); doc.setFillColor(...C[cl]); doc.rect(X, y, CW * c.s / 100, 1.3, "F"); y += 2.6;
-      if (y < top + S + 30) { font(7.3, "normal", C.ink2); const wl = doc.splitTextToSize(c.why, CW); doc.text(wl, X, y + 2.4); y += wl.length * lh(7.3) + 1.6; } else y += 1;
+      if (moved || y < top + S + 30) { font(7.3, "normal", C.ink2); const wl = doc.splitTextToSize(c.why, CW); doc.text(wl, X, y + 2.4); y += wl.length * lh(7.3) + 1.6; } else y += 1;
     }
-    y = Math.max(y, top + S + 8);
+    y = moved ? y + 4 : Math.max(y, top + S + 8);
 
     // podsumowanie
     heading(t("score.summary"));
