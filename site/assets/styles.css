@@ -847,3 +847,45 @@ a.kpi:hover{box-shadow:inset 0 0 0 1px var(--line)}
 .kpi-bar i{display:block;height:100%;background:var(--accent);transition:width .4s ease}
 .idx{margin:14px 0 0;font-size:13px;line-height:1.5;color:var(--ink-2)}
 .idx b{color:var(--ink);font-weight:600}
+
+/* Living Atlas. The scene has its own warm, fixed palette in both page themes. */
+.atlas-wrap{margin-block:8px 30px}
+.atlas{overflow:hidden;isolation:isolate;scroll-margin-top:72px;border-radius:16px;background:#24252c;color:#fff3db}
+.atlas-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px clamp(16px,4vw,40px);background:#1c2029}
+.atlas-header strong{font:700 18px var(--f-display)}
+.atlas-actions,.atlas-layers{display:flex;flex-wrap:wrap;gap:7px}
+.atlas button,.atlas-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:7px 13px;border:1px solid #8f7b6e;border-radius:24px;color:inherit;background:transparent;font-size:14px;text-decoration:none;cursor:pointer}
+.atlas button:hover,.atlas-actions a:hover{background:#fff2}
+.atlas button[aria-pressed=true]{border-color:#f8ca9d;background:#f8ca9d;color:#24212a}
+.atlas :focus-visible{outline-color:#f8ca9d}
+.atlas-scene{position:relative;display:grid;align-content:space-between;gap:22px;min-height:clamp(460px,55vw,630px);padding:clamp(18px,4vw,42px);background:#292836}
+.atlas-scene canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.atlas-title,.atlas-clock,.atlas-status{position:relative;align-self:end}
+.atlas-title{align-self:start;pointer-events:none}
+.atlas-title p{font-size:14px;font-weight:700;color:#ffddad;overflow-wrap:anywhere}
+.atlas-title h2{margin-top:8px;font:400 clamp(52px,8vw,107px)/.87 Georgia,serif;letter-spacing:-.07em;text-shadow:0 3px 20px #1c1926;text-wrap:initial}
+.atlas-clock,.atlas-status{width:min(100%,340px);padding:13px 15px;border-radius:12px;background:#171b24f5}
+.atlas-clock{display:grid;gap:5px;grid-template-columns:minmax(0,1fr)}
+.atlas-clock label{display:flex;justify-content:space-between;gap:7px;font-size:14px}
+.atlas-clock input{min-width:0;max-width:100%;min-height:44px;font:inherit;accent-color:#fbc895}
+.atlas-clock input[type=date]{width:100%;padding:4px 7px;background:#262a35;color:#fff3db;border:1px solid #8f7b6e;border-radius:5px;color-scheme:dark}
+.atlas-clock output,.atlas-solar{color:#ffd3a1;font-variant-numeric:tabular-nums}
+.atlas-solar{font-size:13px}
+.atlas-reader{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:14px 30px;padding:19px clamp(16px,4vw,40px) 23px}
+.atlas-layers{align-content:start;align-items:start}
+.atlas-note{min-width:0;overflow-wrap:anywhere}
+.atlas-note h3{font:400 clamp(21px,2.7vw,32px)/1.12 Georgia,serif}
+.atlas-note p{margin-top:6px;color:#e7dccd;font-size:14px}
+.atlas-note button{justify-content:start;margin-top:6px;padding-inline:0;border-color:transparent;text-align:left;text-decoration:underline;text-underline-offset:4px}
+@media(max-width:620px){
+  .atlas-reader{grid-template-columns:1fr}
+  .atlas-scene{min-height:490px}
+  .atlas-title h2{font-size:clamp(48px,12vw,68px)}
+}
+#v-demo.gen .atlas-wrap{display:none}
+@media print{.atlas-wrap{display:none!important}}
+.atlas-water-key{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:8px;color:#f0e6d8;font-size:13px}
+.atlas-water-key span::before{content:"";display:inline-block;width:10px;height:10px;margin-inline-end:6px;border-radius:2px;background:#6ccbea}
+.atlas-water-key #atlas-flooded-key::before{background:#7697ff}
+.hero-ex .hero-atlas-link{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:6px 12px;border-radius:var(--r);background:#171b32;color:#fff3db}
+.hero-ex .hero-atlas-link span{color:#ffd3a1}
