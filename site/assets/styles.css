@@ -239,7 +239,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
   text-align:center;
   z-index:2;
 }
-.stage .gl .maplibregl-cooperative-gesture-screen p{
+.stage .gl .maplibregl-cooperative-gesture-screen > div{
   margin:0;
   padding:8px 12px;
   background:var(--atlas-ink);
