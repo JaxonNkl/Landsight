@@ -78,7 +78,6 @@ button{font:inherit;color:inherit}
 .hero-kicker{display:inline-block;background:var(--atlas-yellow);color:var(--atlas-ink);padding:4px 9px;margin-bottom:16px;font-weight:800;font-size:13px}
 .hero .sensor{margin:0;padding:12px;border-radius:0;background:var(--atlas-blue);color:var(--atlas-white);box-shadow:8px 8px 0 var(--atlas-yellow)}
 .hero .sensor-head,.hero .sensor-foot{color:var(--atlas-white);font-family:var(--f-body);font-weight:700;flex-wrap:wrap}
-.hero .sensor-head span:last-child{color:var(--atlas-yellow)}
 .hero .compare{border-radius:0;aspect-ratio:5/4}
 .hero .compare .handle,.hero .compare .handle::after{background:var(--atlas-yellow)}
 .hero .compare:focus-visible{outline-color:var(--atlas-yellow)}
@@ -608,7 +607,7 @@ table.t td.r{text-align:right}
 .md-list li.near span{color:var(--good);font-weight:600}
 .md-list li.none span,.md-list li.na span{color:var(--ink-3)}
 .md-src{margin:10px 0 0;font-size:13px;color:var(--ink-3)}
-@media (max-width:560px){.md-list li{grid-template-columns:12px 1fr}.md-list li span{grid-column:2}}
+@media (max-width:560px){.md-list li{grid-template-columns:12px 1fr;}.md-list li span{grid-column:2}}
 .retry{margin-left:8px;font:inherit;font-size:13px;font-weight:600;color:var(--accent);background:var(--accent-2);border:0;border-radius:999px;padding:3px 10px;cursor:pointer;vertical-align:baseline}
 .retry:hover{filter:brightness(.96)}.retry:disabled{opacity:.5;cursor:progress}
 
