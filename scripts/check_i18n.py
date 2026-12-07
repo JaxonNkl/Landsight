@@ -12,7 +12,8 @@ for a, b in (("pl", "en"), ("en", "pl")):
 used = set(re.findall(r'data-i18n="([\w.]+)"', (root / "index.html").read_text()))
 used |= {k for pair in re.findall(r'data-i18n-attr="([^"]+)"', (root / "index.html").read_text()) for k in re.findall(r":([\w.]+)", pair)}
 used |= set(re.findall(r'\bt\("([\w.]+)"', (root / "assets/app.js").read_text()))
-used |= set(re.findall(r'\bt\("([\w.]+)"', (root / "assets/terrain3d.js").read_text()))
+for module in ("terrain3d.js", "living-atlas.js"):
+    used |= set(re.findall(r'\bt\("([\w.]+)"', (root / "assets" / module).read_text()))
 for page in ("teren3d.html",):
     h = (root / page).read_text()
     used |= set(re.findall(r'data-i18n="([\w.]+)"', h))
