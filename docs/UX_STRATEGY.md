@@ -4,14 +4,14 @@
 ## Goal
 Move Landsight from **presenting data** to **supporting a decision**: "can I buy or build here, and what do I still need to check?". The data and engines are already broad; what limits the product now is how quickly and clearly a person gets an answer.
 
-## Atlas Nouveau
+## Search-first interface
 
-Landsight is a consumer-first atlas for people looking up a plot, home or neighbourhood in Poland. Lead with one search by address or plot identifier, then offer a sample report. Use the bilingual home page to explain what people can learn before buying. Professional exports and workflows belong to a later stage.
+Landsight serves people checking a plot, home or neighbourhood in Poland before making a decision. Search appears first in both languages. A GUGiK aerial comparison and real sample reports show what the product does. The home page groups the report around three questions: can I build, what should I check, and what is the area like?
 
-- **Palette:** warm paper `#F2F0EB`, ink `#171B32`, ultramarine `#4935E8`, sun yellow `#F4C842` and white `#FFFFFF`. Ultramarine marks actions and links in light mode. Use a lighter violet in dark mode and pair sun yellow with dark ink.
-- **Type and layout:** Space Grotesk for headings, Manrope for reading and controls, and IBM Plex Mono for technical readouts. On the home page, use a large headline, asymmetric columns, real GUGiK aerial imagery and decorative contour lines. On narrow screens, put search before the imagery in one column.
-- **Report:** use quiet surfaces and clear section boundaries. Keep the summary, risks, completeness and checklist prominent. Keep themed analysis, sources, the map and 3D close to the questions they answer. Preserve colours and legends that encode data.
-- **Accessibility:** use text and symbols for checklist statuses alongside colour. Keep warnings distinct from the yellow brand accent, maintain visible keyboard focus and aim for WCAG 2.2 AA text contrast in both themes. Respect reduced-motion preferences.
+- **Visual design:** warm paper, plum ink, and terracotta actions. Bricolage Grotesque for headlines and Manrope for reading. Use location imagery and concise captions.
+- **Report:** lead with the strongest findings and coverage. Give the map and checklist direct links from the summary. Put environmental indices and point readings in collapsible sections. Keep source labels and the five checklist statuses explicit.
+- **Imagery:** show a labeled satellite preview when the high-resolution parcel photo has not arrived. Preserve the original data layers in the map.
+- **Accessibility:** keep native controls, keyboard selection in search, visible focus, readable contrast in both themes, and layouts that work on narrow screens.
 
 ## Principles
 1. **Answer first, evidence second, layers third.** The top of the report says what is wrong and what to verify; panels and map layers are the evidence behind it.

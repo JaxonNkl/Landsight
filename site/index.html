@@ -2,7 +2,7 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=Manrope:wght@400..800&amp;family=Space+Grotesk:wght@400..700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=Manrope:wght@400..800&amp;family=Bricolage+Grotesque:wght@400..800&amp;display=swap">
 <link rel="stylesheet" href="assets/styles.css">
 
 <header class="nav">
@@ -12,7 +12,7 @@
       <span>LANDSIGHT</span>
     </a>
     <nav class="nav-links" aria-label="Main">
-      <a href="#jak-to-dziala" data-i18n="nav.how">Jak to działa</a>
+      <a href="#przyklady" data-i18n="nav.examples">Przykłady</a>
       <a href="#pytania" data-i18n="nav.faq">Pytania</a>
     </nav>
     <div class="lang" role="group" data-i18n-attr="aria-label:nav.lang"><button type="button" data-lang="pl" aria-pressed="true">PL</button><button type="button" data-lang="en" aria-pressed="false">EN</button></div>
@@ -36,7 +36,7 @@
     <div class="search" id="search">
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <input id="q" type="text" autocomplete="off" data-i18n-attr="placeholder:search.placeholder;aria-label:search.label" role="combobox" aria-expanded="false" aria-controls="sugg">
-      <div class="sugg" id="sugg" hidden></div>
+      <div class="sugg" id="sugg" role="listbox" hidden></div>
     </div>
     <div class="demo-title">
       <div>
@@ -44,7 +44,10 @@
         <h1 id="d-name" style="margin-top:6px">—</h1>
         <div class="addr" id="d-addr"></div>
         <div class="parcel" id="d-parcel" hidden></div>
-        <div class="d-meta mono" id="d-meta"></div>
+        <details class="report-meta">
+          <summary data-i18n="demo.reportMeta">Dane raportu</summary>
+          <div class="d-meta mono" id="d-meta"></div>
+        </details>
       </div>
       <div class="d-side">
         <div class="d-actions">
@@ -56,7 +59,10 @@
         <span class="mono share-url" id="share-url" hidden></span>
       </div>
     </div>
-    <section class="brief" id="brief" hidden data-i18n-attr="aria-label:gx.label"></section>
+    <div class="report-overview" id="report-overview" hidden>
+      <section class="brief" id="brief" hidden data-i18n-attr="aria-label:gx.label"></section>
+      <div class="kpis" id="kpis"></div>
+    </div>
     <section class="panel gen" id="gen" hidden>
       <div class="panel-h"><h3 data-i18n="gen.title">Przygotowuję raport</h3><span class="eyebrow" id="gen-n" role="status" aria-live="polite"></span></div>
       <div class="panel-b" id="gen-b"></div>
@@ -105,18 +111,23 @@
         </div>
         <div class="legend" id="legend"></div>
         <div class="layer-note" id="layer-note"></div>
-        <div class="readout" id="readout"></div>
+        <details class="map-readout">
+          <summary data-i18n="demo.mapReadout">Dane punktu na mapie</summary>
+          <div class="readout" id="readout"></div>
+        </details>
         <div class="lbl-attr" id="lbl-attr">© OpenStreetMap contributors © CARTO</div>
       </section>
 
-      <aside class="panel">
-        <div class="panel-h"><h3 data-i18n="score.title">Ocena lokalizacji</h3><span class="eyebrow" id="d-gen"></span></div>
+      <aside class="panel map-evidence">
+        <div class="panel-h"><h3 data-i18n="score.title">Co widać w okolicy</h3><span class="eyebrow" id="d-gen"></span></div>
         <div class="panel-b">
-          <div class="kpis" id="kpis"></div>
-          <p class="idx" id="grade-note"></p>
           <div id="alert-slot"></div>
-          <div class="cats" id="cats"></div>
-          <div class="summary"><h4 data-i18n="score.summary">Podsumowanie</h4><div id="summary"></div></div>
+          <div class="summary"><div id="summary"></div></div>
+          <details class="map-indices">
+            <summary data-i18n="score.details">Wskaźniki środowiskowe</summary>
+            <p class="idx" id="grade-note"></p>
+            <div class="cats" id="cats"></div>
+          </details>
         </div>
       </aside>
     </div>

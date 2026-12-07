@@ -75,7 +75,7 @@ document.addEventListener("click", e => {
     route();
   }
   const a = e.target.closest("[data-scroll]");
-  if (a) { e.preventDefault(); const el = document.getElementById(a.getAttribute("href").slice(1)); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  if (a) { e.preventDefault(); goSec(a.getAttribute("href").slice(1)); }
 });
 
 // ---------- routing ----------
@@ -231,9 +231,10 @@ const parcelLine = p => p ? t("parcel.line", { id: p.id, a: p.area_m2 >= 10000 ?
 // ---------- start ----------
 function renderLocCards() {
   const el = $("loc-cards"); if (!el) return;
-  el.innerHTML = LOCS.map(id => { const r = R[id], v = r.scores.total, [cl, lb] = lvl(r.scores.flood);
-    return `<a class="loc-card" href="#${id}"><img src="${asset(r, `rgb_${r.last}.jpg`)}" alt="${esc(t("img.sat", { n: locName(id) }))}" loading="lazy"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="s"><span class="mono" style="font-size:22px;font-weight:500;color:${gradeColor(v)}">${v}<span style="font-size:12px;color:var(--ink-3)">/100</span></span><span class="pill ${cl}">${esc(t("card.floodShort", { lvl: lb.toLowerCase() }))}</span></span></div></a>`; }).join("");
-  const ms = $("m-scenes"); if (ms) ms.textContent = fmt0(LOCS.reduce((a, id) => a + R[id].metrics.n_scenes, 0));
+  el.innerHTML = LOCS.map(id => {
+    const r = R[id];
+    return `<a class="loc-card" href="#${id}"><img src="${asset(r, `rgb_${r.last}.jpg`)}" alt="" width="400" height="400" loading="lazy"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="loc-arrow" aria-hidden="true">↗</span></div></a>`;
+  }).join("");
 }
 function bindCompare(el) {
   const set = p => { p = Math.max(0, Math.min(100, p)); el.style.setProperty("--split", p + "%"); el.setAttribute("aria-valuenow", Math.round(p)); };
@@ -241,8 +242,9 @@ function bindCompare(el) {
   const at = e => { const b = el.getBoundingClientRect(); set((e.clientX - b.left) / b.width * 100); };
   el.addEventListener("pointerdown", e => { drag = true; el.setPointerCapture(e.pointerId); at(e); });
   el.addEventListener("pointermove", e => { if (drag) at(e); });
-  el.addEventListener("pointerup", () => drag = false);
-  el.addEventListener("keydown", e => { const v = +el.getAttribute("aria-valuenow"); if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); set(v + (e.key === "ArrowLeft" ? -5 : 5)); } });
+  el.addEventListener("lostpointercapture", () => drag = false);
+  el.addEventListener("pointercancel", () => drag = false);
+  el.addEventListener("keydown", e => { const v = +el.getAttribute("aria-valuenow"); if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) { e.preventDefault(); set(e.key === "Home" ? 0 : e.key === "End" ? 100 : v + (e.key === "ArrowLeft" ? -5 : 5)); } });
 }
 
 // ---------- palety ----------
@@ -2188,7 +2190,7 @@ function briefPhoto(r) {
   const bb = [cx - h, cy - h, cx + h, cy + h], sx = X => (X - bb[0]) / (2 * h) * 100, sy = Y => (bb[3] - Y) / (2 * h) * 100;
   const B = BRIEF[r.id] = { url: null, poly: ring ? P.map(p => `${sx(p[0]).toFixed(2)},${sy(p[1]).toFixed(2)}`).join(" ") : "", pin: [sx(P[0][0]), sy(P[0][1])] };
   if (!ring) { const [px, py] = [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)], q = m.forward([px, py]); B.pin = [sx(q[0]), sy(q[1])]; }
-  aerFetch(aerialUrl(bb, 512)).then(b => { B.url = URL.createObjectURL(b); if (state.loc === r.id) renderVerdict(r); }, () => { B.failed = true; });
+  aerFetch(aerialUrl(bb, 512)).then(b => { B.url = URL.createObjectURL(b); if (state.loc === r.id && !GEN.on) renderVerdict(r); }, () => { B.failed = true; if (state.loc === r.id && !GEN.on) renderVerdict(r); });
   return B;
 }
 function renderBrief(r, I, head, wait) {
@@ -2196,17 +2198,29 @@ function renderBrief(r, I, head, wait) {
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, rank = { bad: 0, warn: 1 };
   let top = I.filter(i => i.st === "bad" || i.st === "warn").sort((a, b) => rank[a.st] - rank[b.st]).slice(0, 3);
   if (!top.length) top = I.filter(i => i.st === "good").slice(0, 3);
-  const cnt = st => I.filter(i => i.st === st).length, B = briefPhoto(r) || {};
+  const B = briefPhoto(r) || {};
+  if (!B.url && !B.previewRequested && r.years.length && BRIEF[r.id]) {
+    const file = `rgb_${r.years[r.years.length - 1].year}.jpg`;
+    const src = asset(r, file);
+    B.previewRequested = true;
+    loadImg(AK(r, file), src).then(() => {
+      B.preview = src;
+      if (state.loc === r.id && !GEN.on && !B.url) renderVerdict(r);
+    }, () => {});
+  }
   const photo = B.url ? `<img src="${B.url}" alt="${esc(t("br.photo"))}">` + `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${B.poly ? `<polygon points="${B.poly}" class="br-parcel"/>` : ""}</svg>` +
-    (B.poly ? "" : `<i class="br-pin" style="left:${B.pin[0]}%;top:${B.pin[1]}%"></i>`) : `<div class="skel br-skel"><i></i></div>`;
+    (B.poly ? "" : `<i class="br-pin" style="left:${B.pin[0]}%;top:${B.pin[1]}%"></i>`)
+    : B.preview ? `<img src="${esc(B.preview)}" alt="${esc(t("br.satellite"))}"><i class="br-pin" style="left:${Number(r.pin[0]) * 100}%;top:${Number(r.pin[1]) * 100}%"></i>`
+    : B.failed ? `<span class="br-unavailable">${esc(t("br.unavailable"))}</span>` : `<div class="skel br-skel" aria-hidden="true"><i></i></div>`;
+  const caption = B.url ? t(B.poly ? "br.parcel" : "br.place") : B.preview ? t("br.satellite") : "";
+  $("report-overview").hidden = false;
   el.hidden = false;
-  el.innerHTML = `<a class="br-photo" href="#stage" data-br="map">${photo}<span class="br-cap">${esc(t(B.poly ? "br.parcel" : "br.place"))}</span></a>
-    <div class="br-main"><p class="br-head ${head[0]}">${esc(head[1])}${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p>
+  el.innerHTML = `<a class="br-photo" href="#stage" data-br="map" aria-label="${esc(t("rn.map"))}">${photo}${caption ? `<span class="br-cap">${esc(caption)}</span>` : ""}</a>
+    <div class="br-main"><span class="br-label">${esc(t("br.next"))}</span><h2 class="br-head ${head[0]}">${esc(head[1])}${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</h2>
       <ul class="br-top">${top.map(i => { const d = detailOf(i.k) || "verdict"; return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><a href="#${d}" data-sec="${d}"><b>${esc(t("vd.k." + i.k))}</b></a><span>${esc(i.txt)}</span></div></li>`; }).join("")}</ul>
-      <div class="br-tally"><span class="good" title="${esc(t("vd.s.good"))}">✓ ${cnt("good")}</span><span class="warn" title="${esc(t("vd.s.warn"))}">! ${cnt("warn")}</span><span class="bad" title="${esc(t("vd.s.bad"))}">✕ ${cnt("bad")}</span>${cnt("wait") ? `<span class="wait" title="${esc(t("vd.s.wait"))}">… ${cnt("wait")}</span>` : ""}
-      <a href="#verdict" data-br="list">${esc(t("br.all", { n: I.length }))}</a></div></div>`;
+      <div class="br-links"><a href="#verdict" data-br="list">${esc(t("br.all", { n: I.length }))} <span aria-hidden="true">↗</span></a><a href="#stage" data-br="map">${esc(t("rn.map"))} <span aria-hidden="true">↓</span></a></div></div>`;
   el.querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
-  el.querySelectorAll("[data-br]").forEach(a => a.onclick = e => { e.preventDefault(); (a.dataset.br === "map" ? $("stage") : $("verdict")).scrollIntoView({ behavior: "smooth", block: a.dataset.br === "map" ? "center" : "start" }); });
+  el.querySelectorAll("[data-br]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.br === "map" ? "v-demo-map" : "verdict"); });
 }
 // zamiast jednej liczby: ile poważnych ryzyk i spraw do sprawdzenia oraz jaką część listy kontrolnej udało się sprawdzić
 function kpiOf(I) {
@@ -2216,9 +2230,7 @@ function kpiOf(I) {
 function renderKpis(I) {
   const el = $("kpis"); if (!el) return; const k = kpiOf(I);
   const sub = k.wait ? t("kpi.wait", { n: fmt0(k.wait) }) : k.na ? t("kpi.na", { n: fmt0(k.na) }) : t("kpi.all");
-  el.innerHTML = `<a class="kpi ${k.nb ? "bad" : k.nw ? "warn" : "good"}" href="#verdict" data-sec="verdict"><small>${esc(t("kpi.risk"))}</small><b class="num">${fmt0(k.nb)}</b><span>${esc(k.nb ? tn("kpi.nBad", k.nb) : t("kpi.noBad"))}${k.nw ? " · " + esc(tn("vd.nWarn", k.nw)) : ""}</span></a>` +
-    `<div class="kpi"><small>${esc(t("kpi.done"))}</small><b class="num">${fmt0(k.d)}<i>/${fmt0(k.n)}</i></b><div class="kpi-bar" role="img" aria-label="${esc(t("kpi.pct", { p: fmt0(k.pct) }))}"><i style="width:${k.pct}%"></i></div><span>${esc(sub)}</span></div>`;
-  el.querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
+  el.innerHTML = `<div class="kpi"><small>${esc(t("kpi.done"))}</small><b class="num">${fmt0(k.d)}<i>/${fmt0(k.n)}</i></b><div class="kpi-bar" role="img" aria-label="${esc(t("kpi.pct", { p: fmt0(k.pct) }))}"><i style="width:${k.pct}%"></i></div><span>${esc(sub)}</span></div>`;
 }
 function renderVerdict(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
@@ -2803,6 +2815,7 @@ const pendingLabel = new Map();          // nazwa adresu wybranego z listy, zani
 function bindSearch(q, sg) {
   if (!q || q.dataset.bound) return; q.dataset.bound = "1";
   const geo = { q: "", res: [] }; let hl = -1;
+  const choices = () => [...sg.querySelectorAll("button[role=option]")];
   const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l");
   const pin = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 15s5-4.6 5-8.5A5 5 0 0 0 3 6.5C3 10.4 8 15 8 15Z" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="6.5" r="1.8" fill="currentColor"/></svg>';
   const show = () => { const v = norm(q.value.trim());
@@ -2822,25 +2835,40 @@ function bindSearch(q, sg) {
     }
     else if (v && !hits.length) h = `<div class="note">${esc(t("search.none", { q: q.value.trim() }))}</div>` + LOCS.map(id => `<button type="button" data-loc="${id}"><span>${esc(locName(id))}<small>${esc(locKind(id))}</small></span></button>`).join("");
     else if (v) h += `<div class="note">${esc(t("search.more"))}</div>`;
-    sg.innerHTML = h; sg.hidden = false; q.setAttribute("aria-expanded", "true"); };
-  const hide = () => { sg.hidden = true; q.setAttribute("aria-expanded", "false"); hl = -1; };
+    sg.innerHTML = h; sg.hidden = false; q.setAttribute("aria-expanded", "true");
+    sg.setAttribute("aria-label", t("search.results"));
+    sg.querySelectorAll(".sg-h,.note").forEach(el => el.setAttribute("role", "presentation"));
+    [...sg.querySelectorAll("button")].forEach((item, i) => {
+      item.id = sg.id + "-" + i;
+      item.tabIndex = -1;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", i === hl);
+      item.classList.toggle("hl", i === hl);
+    });
+    const selected = choices()[hl];
+    if (selected) q.setAttribute("aria-activedescendant", selected.id);
+    else q.removeAttribute("aria-activedescendant");
+  };
+  const hide = () => { sg.hidden = true; q.setAttribute("aria-expanded", "false"); q.removeAttribute("aria-activedescendant"); hl = -1; };
   const go = id => { location.hash = id; q.value = ""; hide(); q.blur(); };
   let timer = null;
   const lookup = () => { const v = q.value.trim(); if (!API || v.length < 3) return; clearTimeout(timer);
     timer = setTimeout(async () => { try { const res = await (await fetch(`api/geocode?lang=${LANG}&q=${encodeURIComponent(v)}`)).json();
       if (q.value.trim() === v) { geo.q = v; geo.res = Array.isArray(res) ? res : []; if (!sg.hidden) show(); } } catch (e) { geo.q = v; geo.res = []; if (!sg.hidden) show(); } }, 380); };
   q.addEventListener("focus", show); q.addEventListener("input", () => { hl = -1; show(); lookup(); });
-  q.addEventListener("keydown", e => { const b = [...sg.querySelectorAll("button")];
-    if (e.key === "ArrowDown") { hl = Math.min(b.length - 1, hl + 1); show(); e.preventDefault(); }
-    else if (e.key === "ArrowUp") { hl = Math.max(0, hl - 1); show(); e.preventDefault(); }
-    else if (e.key === "Enter") { const x = b[hl >= 0 ? hl : 0]; if (x) pick(x); }
+  q.addEventListener("keydown", e => { if (e.isComposing) return; const b = choices();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const delta = e.key === "ArrowDown" ? 1 : -1;
+      hl = b.length ? Math.min(b.length - 1, Math.max(0, hl + delta)) : -1;
+      show(); choices()[hl]?.scrollIntoView({ block: "nearest" }); e.preventDefault();
+    } else if (e.key === "Enter" && !sg.hidden) { const x = b[hl >= 0 ? hl : 0]; if (x) pick(x); }
     else if (e.key === "Escape") { hide(); q.blur(); } });
   const pick = b => { if (b.dataset.loc) return go(b.dataset.loc); const x = geo.res[+b.dataset.geo]; if (!x) return;
     q.value = ""; hide(); q.blur();
     const id = keyOf(x.lat, x.lon); pendingLabel.set(id, x.label);
     if (location.hash.slice(1) === id) openDynamic(id); else location.hash = id; };
   sg.addEventListener("pointerdown", e => { const b = e.target.closest("[data-loc],[data-geo]"); if (b) { e.preventDefault(); pick(b); } });
-  q.addEventListener("blur", () => setTimeout(hide, 120));
+  q.addEventListener("blur", hide);
 }
 
 // ---------- asystent AI (tylko w środowisku Claude) ----------
@@ -3008,7 +3036,7 @@ function genRender() {
       : `<div class="dyn-track"><i style="width:${Math.round((e.pct || 0) * 100)}%"></i></div><small>${esc(t("gen.satWhat"))}</small>`) + `</div></div>`;
   const B = g && g.parcel !== undefined ? briefPhoto(g) || {} : {};
   const photo = B.url ? `<img src="${B.url}" alt="${esc(t("br.photo"))}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${B.poly ? `<polygon points="${B.poly}" class="br-parcel"/>` : ""}</svg>` +
-    (B.poly ? "" : `<i class="br-pin" style="left:${B.pin[0]}%;top:${B.pin[1]}%"></i>`) + `<span class="br-cap">${esc(t(B.poly ? "br.parcel" : "br.place"))}</span>` : `<div class="skel br-skel"><i></i></div>`;
+    (B.poly ? "" : `<i class="br-pin" style="left:${B.pin[0]}%;top:${B.pin[1]}%"></i>`) + `<span class="br-cap">${esc(t(B.poly ? "br.parcel" : "br.place"))}</span>` : B.failed ? `<span class="br-unavailable">${esc(t("br.unavailable"))}</span>` : `<div class="skel br-skel"><i></i></div>`;
   const h = `<div class="gen-top"><div class="br-photo">${photo}</div><div class="gen-main"><p class="gen-lead">${esc(t("gen.lead"))}</p>${sat}</div></div>` +
     (I.length ? `<ul class="vd-list gen-list">${I.map(i => `<li class="${i.st}"><span class="vd-ic${i.st === "wait" ? " spin" : ""}" aria-hidden="true">${i.st === "wait" ? "" : ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b>${i.st !== "wait" && i.st !== "info" ? ` <span class="vd-st">${esc(t("vd.s." + i.st))}</span>` : ""}<small>${esc(i.txt)}</small></div></li>`).join("")}</ul>` : "");
   if (h !== GEN.html) { GEN.html = h; $("gen-b").innerHTML = h; }
