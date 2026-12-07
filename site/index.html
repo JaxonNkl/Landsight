@@ -57,6 +57,10 @@
       </div>
     </div>
     <section class="brief" id="brief" hidden data-i18n-attr="aria-label:gx.label"></section>
+    <section class="panel gen" id="gen" hidden>
+      <div class="panel-h"><h3 data-i18n="gen.title">Przygotowuję raport</h3><span class="eyebrow" id="gen-n" role="status" aria-live="polite"></span></div>
+      <div class="panel-b" id="gen-b"></div>
+    </section>
   </div>
   <div class="rnav-bar" id="rnav-bar" hidden>
     <nav class="wrap rnav" id="rnav" data-i18n-attr="aria-label:rn.label">
@@ -108,10 +112,8 @@
       <aside class="panel">
         <div class="panel-h"><h3 data-i18n="score.title">Ocena lokalizacji</h3><span class="eyebrow" id="d-gen"></span></div>
         <div class="panel-b">
-          <div class="score-wrap">
-            <div class="ring" id="ring"></div>
-            <div><div class="grade" id="grade"></div><p id="grade-note"></p></div>
-          </div>
+          <div class="kpis" id="kpis"></div>
+          <p class="idx" id="grade-note"></p>
           <div id="alert-slot"></div>
           <div class="cats" id="cats"></div>
           <div class="summary"><h4 data-i18n="score.summary">Podsumowanie</h4><div id="summary"></div></div>

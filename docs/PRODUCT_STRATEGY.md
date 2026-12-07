@@ -18,8 +18,7 @@ The first draft was based on the README, which is out of date. Most of the origi
 - **3D:** LiDAR terrain in three.js on the report map; a 1 m close-up of the plot (512 × 512 m); flyover; 3D image in the PDF.
 
 **Really missing:**
-- road access (physical and legal);
-- general plans (plany ogólne) and zoning-decision context;
+- legal road access (physical access and general plans shipped in Dec 2026);
 - transaction prices;
 - privacy;
 - personal weights;
@@ -140,13 +139,18 @@ Test demand cheaply first:
 Compare prices with what buyers already pay: an official plan extract costs tens of złoty, and a map for design purposes costs thousands.
 
 ## Roadmap
+Order revised on 7 Dec 2026 after the UX analysis: **Data reliability → UX & product experience → Property intelligence → Pro Lite → Commercial validation → Digital twin → Monitoring.** UX comes second because the data is already broad and the limit now is how fast and clearly people get an answer (details in `UX_STRATEGY.md`).
+
 0. **Data reliability:** fetch slow sources early, our own cache (R2), "not checked" in the PDF, an up-to-date README. *Acceptance:* the daily check passes on ≥ 5 of 7 days; repeat opening of an address loads NMPT and NMT from cache in < 3 s.
-1. **Missing core due diligence:** road access (physical), general plan and zoning-decision context (after confirming the source), 1 m slopes on the plot. *Acceptance:* status and evidence for 4 demo addresses plus 10 test addresses in different municipalities; missing data shown as "not checked".
+   **Core due diligence (done, formerly step 1):** road access (physical), general plan and zoning-decision context, 1 m slopes on the plot. *Acceptance:* status and evidence for 4 demo addresses plus 10 test addresses in different municipalities; missing data shown as "not checked".
    *Status (7 Dec 2026, accepted on production):* all three items return a status and evidence on landsight.pl for the 4 demos and 10 test addresses (Potęgowo, Czosnów, Zielonki, Kiełczów, Gdańsk Osowa, Lublin Węglin, Wasilków, Zakopane Gubałówka, Suchy Las, Rzeszów). General plan: Potęgowo in an infill area (good); Warsaw, Gdańsk and Lublin show draft zones. Slopes: Gubałówka is the only steep plot (bad). Road access, read from the weekly OSM index since 7 Dec: 6 good, 5 to check (only an access or internal road at the plot, or a street 58 m away), 3 bad (no road within 150 m at the Kampinos edge in Czosnów, 130 m in Węglin, a footpath 62 m away on Gubałówka); spot checks against the index tiles confirm them. Before the index, 8 of 14 addresses had no road data because public Overpass servers refused or timed out. Missing data shows as "not checked" with a retry button.
-2. **Differentiation:** RCN prices, privacy, personal weights, plot changes over time. *Acceptance:* each indicator has a source, date and limitations in the PDF.
-3. **3D:** buildings and trees from NMPT in the close-up, a simple building block on the plot, mesh export. *Acceptance:* close-up < 8 s cold on a mid-range phone; vertical accuracy compared at 3 surveyed points.
-4. **Pro:** only after interviews with architects (≥ 5); cross-sections, cut and fill, setbacks from the building regulations, exports.
-5. **Land Intelligence:** monitoring and alerts after deciding on accounts and server-side storage.
+1. **UX & product experience** (`UX_STRATEGY.md`). P0: summary at the top, risks and completeness instead of the single 0–100 score, progressive generation with per-source progress, mobile, section hierarchy. P1: entry by intent ("I'm buying" / "I'm planning an investment"), Pro tab, picking on the map, fullscreen Explore mode, the Fit indicator, favourites, choosing PDF sections. P2: placing a house block. *Acceptance:* first useful results < 5 s, basic report < 15 s, main risks found < 30 s and the basic report understood < 2 min in sessions with 5 buyers, 3D ≥ 30 FPS on a mid-range phone, WCAG 2.2 AA.
+   *Status (7 Dec 2026):* P0 done in code: no stale report during generation, 10 of 11 independent sources shown after ~4 s, two indicators (risks, checked) on the page, in the PDF and in the comparison; the 0–100 score kept only as the "satellite environment index". To do: verify on production, usability sessions, P1.
+2. **Property intelligence:** RCN prices, privacy, personal weights (Land Match Score, also the Fit indicator), plot changes over time. *Acceptance:* each indicator has a source, date and limitations in the PDF.
+3. **Pro Lite:** only after interviews with architects (≥ 5); cross-sections, cut and fill, setbacks from the building regulations, exports.
+4. **Commercial validation:** a waitlist, a "detailed PDF / Pro" button with a form, interviews, price tests (see business model), before building accounts and payments.
+5. **Digital twin (3D):** buildings and trees from NMPT in the close-up, a simple building block on the plot, mesh export. *Acceptance:* close-up < 8 s cold on a mid-range phone; vertical accuracy compared at 3 surveyed points.
+6. **Monitoring:** alerts after deciding on accounts and server-side storage.
 
 ## Open items to verify before implementation
 - **RCN:** licence for reuse in reports, WFS limits and data freshness per county.
