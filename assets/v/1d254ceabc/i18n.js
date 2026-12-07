@@ -3,6 +3,14 @@
  * Wartość to tekst z miejscami {nazwa} albo funkcja (dla zdań zależnych od danych). */
 window.LS_I18N = {
   pl: {
+    "demo.reportMeta": "Dane raportu",
+    "br.satellite": "Podgląd satelitarny",
+    "nav.examples": "Przykłady",
+    "demo.mapReadout": "Dane punktu na mapie",
+    "score.details": "Wskaźniki środowiskowe",
+    "br.unavailable": "Zdjęcie chwilowo niedostępne",
+    "br.next": "Najważniejsze ustalenia",
+    "search.results": "Wyniki wyszukiwania",
     "meta.locale": "pl-PL",
     "nav.how": "Jak to działa", "nav.faq": "Pytania", "nav.cta": "Sprawdź adres", "footer.feedback": "Zgłoś uwagę lub błąd",
     "nav.home": "Landsight, strona główna", "nav.lang": "Język",
@@ -10,7 +18,7 @@ window.LS_I18N = {
     "footer.disclaimer": "Raport ma charakter informacyjny i nie zastępuje ekspertyzy.",
     "load.error": "Nie udało się wczytać danych demo. Odśwież stronę.",
 
-    "search.placeholder": "Wpisz adres, miejscowość lub numer działki", "search.label": "Wyszukaj adres",
+    "search.placeholder": "Adres lub numer działki", "search.label": "Wyszukaj adres",
     "search.none": "„{q}”: w prototypie raporty są przeliczone dla 4 lokalizacji demo. Wersja MVP obsłuży każdy adres i numer działki w Polsce.",
     "search.more": "Wersja MVP obsłuży każdy adres i numer działki w Polsce.",
     "demo.report": "Raport", "demo.loading": "Wczytywanie scen…", "demo.layers": "Warstwy", "demo.map": "Mapa warstw satelitarnych",
@@ -18,7 +26,7 @@ window.LS_I18N = {
     "demo.play": "Odtwórz oś czasu", "demo.pause": "Zatrzymaj", "demo.year": "Rok", "demo.compare": "Przed / po", "demo.labels": "Ulice i nazwy",
     "demo.scenes": "scen", "demo.dataTo": "Dane do {d}",
 
-    "score.title": "Ocena lokalizacji", "kpi.risk": "Ryzyka", "kpi.nBad.one": "poważne zastrzeżenie", "kpi.nBad.few": "poważne zastrzeżenia", "kpi.nBad.many": "poważnych zastrzeżeń", "kpi.nBad.other": "poważnych zastrzeżeń", "kpi.noBad": "bez poważnych zastrzeżeń", "kpi.done": "Sprawdzone", "kpi.pct": "Sprawdzono {p}% listy kontrolnej", "kpi.wait": "W toku: {n}", "kpi.na": "Brak danych: {n}", "kpi.all": "Cała lista kontrolna", "score.idx": "Indeks środowiskowy z satelity", "score.idxNote": "Z 5 wskaźników dla punktu i otoczenia w promieniu 500 m (powódź, upał, zieleń, teren, zmiany). Nie obejmuje planu, dojazdu ani otoczenia: te są na liście kontrolnej.",  "score.summary": "Podsumowanie",  "score.noteEvent": "Ograniczona przez udokumentowany zalew w 2024 r.",  
+    "score.title": "Co widać w okolicy", "kpi.risk": "Ryzyka", "kpi.nBad.one": "poważne zastrzeżenie", "kpi.nBad.few": "poważne zastrzeżenia", "kpi.nBad.many": "poważnych zastrzeżeń", "kpi.nBad.other": "poważnych zastrzeżeń", "kpi.noBad": "bez poważnych zastrzeżeń", "kpi.done": "Sprawdzone", "kpi.pct": "Sprawdzono {p}% listy kontrolnej", "kpi.wait": "W toku: {n}", "kpi.na": "Brak danych: {n}", "kpi.all": "Cała lista kontrolna", "score.idx": "Indeks środowiskowy z satelity", "score.idxNote": "Z 5 wskaźników dla punktu i otoczenia w promieniu 500 m (powódź, upał, zieleń, teren, zmiany). Nie obejmuje planu, dojazdu ani otoczenia: te są na liście kontrolnej.",  "score.summary": "Podsumowanie",  "score.noteEvent": "Ograniczona przez udokumentowany zalew w 2024 r.",
     "lvl.low": "Niskie", "lvl.mid": "Umiarkowane", "lvl.high": "Wysokie", "lvl.good": "Dobry", "lvl.avg": "Średni", "lvl.poor": "Słaby",
     "cat.flood": "Ryzyko powodzi", "cat.heat": "Upał latem", "cat.green": "Dostęp do zieleni", "cat.terrain": "Teren i stabilność gruntu", "cat.stability": "Zmiany w okolicy",
     "cat.insar": "Osiadanie gruntu (InSAR)", "cat.air": "Jakość powietrza (Sentinel-5P)", "cat.inMvp": "W MVP", "cat.v11": "Wersja 1.1", "cat.layer": "Warstwa",
@@ -141,6 +149,14 @@ window.LS_I18N = {
   },
 
   en: {
+    "demo.reportMeta": "Report data",
+    "br.satellite": "Satellite preview",
+    "nav.examples": "Examples",
+    "demo.mapReadout": "Data for the selected point",
+    "score.details": "Environmental indicators",
+    "br.unavailable": "Photo temporarily unavailable",
+    "br.next": "Key findings",
+    "search.results": "Search results",
     "meta.locale": "en-GB",
     "nav.how": "How it works", "nav.faq": "FAQ", "nav.cta": "Check an address", "footer.feedback": "Report an issue or idea",
     "nav.home": "Landsight home", "nav.lang": "Language",
@@ -148,7 +164,7 @@ window.LS_I18N = {
     "footer.disclaimer": "The report is for information only and does not replace an expert opinion.",
     "load.error": "The demo data could not be loaded. Refresh the page.",
 
-    "search.placeholder": "Enter an address, town or plot number", "search.label": "Search for an address",
+    "search.placeholder": "Address or plot number", "search.label": "Search for an address",
     "search.none": "“{q}”: the prototype has reports for 4 demo locations. The MVP will cover every address and plot number in Poland.",
     "search.more": "The MVP will cover every address and plot number in Poland.",
     "demo.report": "Report", "demo.loading": "Loading scenes…", "demo.layers": "Layers", "demo.map": "Satellite layer map",
@@ -156,7 +172,7 @@ window.LS_I18N = {
     "demo.play": "Play the timeline", "demo.pause": "Pause", "demo.year": "Year", "demo.compare": "Before / after", "demo.labels": "Streets and names",
     "demo.scenes": "scenes", "demo.dataTo": "Data to {d}",
 
-    "score.title": "Location score", "kpi.risk": "Risks", "kpi.nBad.one": "serious concern", "kpi.nBad.few": "serious concerns", "kpi.nBad.other": "serious concerns", "kpi.nBad.many": "serious concerns", "kpi.noBad": "no serious concerns", "kpi.done": "Checked", "kpi.pct": "{p}% of the checklist checked", "kpi.wait": "In progress: {n}", "kpi.na": "No data: {n}", "kpi.all": "The whole checklist", "score.idx": "Satellite environment index", "score.idxNote": "From 5 indicators for the point and its surroundings within 500 m (flooding, heat, greenery, terrain, change). It does not cover zoning, access or surroundings: those are on the checklist.",  "score.summary": "Summary",  "score.noteEvent": "Capped by a documented flood in 2024.",  
+    "score.title": "What the map shows", "kpi.risk": "Risks", "kpi.nBad.one": "serious concern", "kpi.nBad.few": "serious concerns", "kpi.nBad.other": "serious concerns", "kpi.nBad.many": "serious concerns", "kpi.noBad": "no serious concerns", "kpi.done": "Checked", "kpi.pct": "{p}% of the checklist checked", "kpi.wait": "In progress: {n}", "kpi.na": "No data: {n}", "kpi.all": "The whole checklist", "score.idx": "Satellite environment index", "score.idxNote": "From 5 indicators for the point and its surroundings within 500 m (flooding, heat, greenery, terrain, change). It does not cover zoning, access or surroundings: those are on the checklist.",  "score.summary": "Summary",  "score.noteEvent": "Capped by a documented flood in 2024.",
     "lvl.low": "Low", "lvl.mid": "Moderate", "lvl.high": "High", "lvl.good": "Good", "lvl.avg": "Fair", "lvl.poor": "Poor",
     "cat.flood": "Flood risk", "cat.heat": "Summer heat", "cat.green": "Access to greenery", "cat.terrain": "Terrain and ground stability", "cat.stability": "Changes nearby",
     "cat.insar": "Ground subsidence (InSAR)", "cat.air": "Air quality (Sentinel-5P)", "cat.inMvp": "In MVP", "cat.v11": "Version 1.1", "cat.layer": "Layer",

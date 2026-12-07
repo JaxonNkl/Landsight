@@ -1,9 +1,9 @@
-<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="description" content="Landsight: satellite property risk report. Flood, heat, greenery and nearby change from Sentinel-2 data."><meta property="og:title" content="Landsight — See the land before you sign"><meta property="og:description" content="Check property risks, local zoning and the history of a place in Poland."><meta property="og:image" content="og.jpg"><meta name="twitter:card" content="summary_large_image"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22%3E%3Ccircle cx=%2214%22 cy=%2214%22 r=%2212%22 fill=%22none%22 stroke=%22%234935E8%22 stroke-width=%222.4%22/%3E%3Ccircle cx=%2214%22 cy=%2214%22 r=%223%22 fill=%22%234935E8%22/%3E%3C/svg%3E"><style>:root{color-scheme:light;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body><title>Landsight</title>
+<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="description" content="Landsight: satellite property risk report. Flood, heat, greenery and nearby change from Sentinel-2 data."><meta property="og:title" content="Landsight — See the land before you sign"><meta property="og:description" content="Check property risks, local zoning and the history of a place in Poland."><meta property="og:image" content="og.jpg"><meta name="twitter:card" content="summary_large_image"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22%3E%3Ccircle cx=%2214%22 cy=%2214%22 r=%2212%22 fill=%22none%22 stroke=%22%23A83C23%22 stroke-width=%222.4%22/%3E%3Ccircle cx=%2214%22 cy=%2214%22 r=%223%22 fill=%22%23A83C23%22/%3E%3C/svg%3E"><style>:root{color-scheme:light;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body><title>Landsight</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=Manrope:wght@400..800&amp;family=Space+Grotesk:wght@400..700&amp;display=swap">
-<link rel="stylesheet" href="assets/v/bd19637b30/styles.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=Manrope:wght@400..800&amp;family=Bricolage+Grotesque:wght@400..800&amp;display=swap">
+<link rel="stylesheet" href="assets/v/1d254ceabc/styles.css">
 
 <header class="nav">
   <div class="wrap">
@@ -12,7 +12,7 @@
       <span>LANDSIGHT</span>
     </a>
     <nav class="nav-links" aria-label="Main">
-      <a href="#jak-to-dziala" data-i18n="nav.how">Jak to działa</a>
+      <a href="#przyklady" data-i18n="nav.examples">Przykłady</a>
       <a href="#pytania" data-i18n="nav.faq">Pytania</a>
     </nav>
     <div class="lang" role="group" data-i18n-attr="aria-label:nav.lang"><button type="button" data-lang="pl" aria-pressed="true">PL</button><button type="button" data-lang="en" aria-pressed="false">EN</button></div>
@@ -36,7 +36,7 @@
     <div class="search" id="search">
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <input id="q" type="text" autocomplete="off" data-i18n-attr="placeholder:search.placeholder;aria-label:search.label" role="combobox" aria-expanded="false" aria-controls="sugg">
-      <div class="sugg" id="sugg" hidden></div>
+      <div class="sugg" id="sugg" role="listbox" hidden></div>
     </div>
     <div class="demo-title">
       <div>
@@ -44,7 +44,10 @@
         <h1 id="d-name" style="margin-top:6px">—</h1>
         <div class="addr" id="d-addr"></div>
         <div class="parcel" id="d-parcel" hidden></div>
-        <div class="d-meta mono" id="d-meta"></div>
+        <details class="report-meta">
+          <summary data-i18n="demo.reportMeta">Dane raportu</summary>
+          <div class="d-meta mono" id="d-meta"></div>
+        </details>
       </div>
       <div class="d-side">
         <div class="d-actions">
@@ -56,7 +59,10 @@
         <span class="mono share-url" id="share-url" hidden></span>
       </div>
     </div>
-    <section class="brief" id="brief" hidden data-i18n-attr="aria-label:gx.label"></section>
+    <div class="report-overview" id="report-overview" hidden>
+      <section class="brief" id="brief" hidden data-i18n-attr="aria-label:gx.label"></section>
+      <div class="kpis" id="kpis"></div>
+    </div>
     <section class="panel gen" id="gen" hidden>
       <div class="panel-h"><h3 data-i18n="gen.title">Przygotowuję raport</h3><span class="eyebrow" id="gen-n" role="status" aria-live="polite"></span></div>
       <div class="panel-b" id="gen-b"></div>
@@ -105,18 +111,23 @@
         </div>
         <div class="legend" id="legend"></div>
         <div class="layer-note" id="layer-note"></div>
-        <div class="readout" id="readout"></div>
+        <details class="map-readout">
+          <summary data-i18n="demo.mapReadout">Dane punktu na mapie</summary>
+          <div class="readout" id="readout"></div>
+        </details>
         <div class="lbl-attr" id="lbl-attr">© OpenStreetMap contributors © CARTO</div>
       </section>
 
-      <aside class="panel">
-        <div class="panel-h"><h3 data-i18n="score.title">Ocena lokalizacji</h3><span class="eyebrow" id="d-gen"></span></div>
+      <aside class="panel map-evidence">
+        <div class="panel-h"><h3 data-i18n="score.title">Co widać w okolicy</h3><span class="eyebrow" id="d-gen"></span></div>
         <div class="panel-b">
-          <div class="kpis" id="kpis"></div>
-          <p class="idx" id="grade-note"></p>
           <div id="alert-slot"></div>
-          <div class="cats" id="cats"></div>
-          <div class="summary"><h4 data-i18n="score.summary">Podsumowanie</h4><div id="summary"></div></div>
+          <div class="summary"><div id="summary"></div></div>
+          <details class="map-indices">
+            <summary data-i18n="score.details">Wskaźniki środowiskowe</summary>
+            <p class="idx" id="grade-note"></p>
+            <div class="cats" id="cats"></div>
+          </details>
         </div>
       </aside>
     </div>
@@ -260,6 +271,6 @@
 
 <script src="assets/config.js"></script>
 <script src="assets/vendor/proj4-2.15.0.js"></script>
-<script src="assets/v/bd19637b30/i18n.js"></script>
-<script src="assets/v/bd19637b30/app.js"></script>
+<script src="assets/v/1d254ceabc/i18n.js"></script>
+<script src="assets/v/1d254ceabc/app.js"></script>
 </body></html>
