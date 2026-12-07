@@ -311,7 +311,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
+  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPog(r); loadRoad(r); loadSlope(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
   if (API) setTimeout(() => { if (state.loc === id) (T3MOD = T3MOD || import("./terrain3d.js")).then(m => m.warmTerrain(r), () => { T3MOD = null; }); }, 4000);   // LiDAR do widoku 3D z wyprzedzeniem, gdy reszta raportu już się wczytuje   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
@@ -686,7 +686,7 @@ const skel = txt => `<div class="skel" role="status"><p class="muted">${esc(txt)
 const retryBtn = k => ` <button type="button" class="retry" data-retry="${k}">${esc(t("retry"))}</button>`;
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-retry]"); if (!b) return; e.preventDefault();
-  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm], sun: [SUNS, loadSun], air: [AIR, loadAir] }[b.dataset.retry];
+  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm], sun: [SUNS, loadSun], air: [AIR, loadAir], pog: [POG, loadPog], road: [ROAD, loadRoad], slope: [SLOPE, loadSlope] }[b.dataset.retry];
   if (!r || !d) return; b.disabled = true; delete d[0][r.id]; d[1](r); renderVerdict(r);
 });
 function renderMpzp(r) {
@@ -711,6 +711,230 @@ function renderMpzp(r) {
   h += `<div class="mp-foot"><a href="#" id="mp-map">${esc(t("mp.showMap"))}</a><span>${esc(t("mp.disclaimer"))}</span></div>`;
   b.innerHTML = h; renderVerdict(r);
   $("mp-map").onclick = e => { e.preventDefault(); setLayer("mpzp"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+// ---------- plan ogólny gminy (POG) i kontekst decyzji o warunkach zabudowy ----------
+// usługi GUGiK z danymi z Rejestru Urbanistycznego: uchwalone i projektowane plany ogólne (WMS, GetFeatureInfo w GML, CORS)
+const POG_URL = { on: "https://mapy.geoportal.gov.pl/wss/ext/PlanyOgolneGmin", draft: "https://mapy.geoportal.gov.pl/wss/ext/ProjektowanePlanyOgolneGmin" };
+const POG_LAYERS = "aktPlanowaniaprzestrzennego,strefaPlanistyczna,obszarUzupelnieniaZabudowy,obszarZabSrodmiejskiej";
+const POG_ZONES = ["SW", "SJ", "SZ", "SU", "SH", "SP", "SE", "SR", "SI", "SN", "SC", "SG", "SO", "SK"], POG_NOBUILD = ["SN", "SC", "SG", "SO", "SK"];
+const POG = {};
+// środek działki (albo pinezka) w EPSG:2180
+function plotPt2180(r) {
+  const crs = utmCrs(r), P = def2180(), [b0, b1, b2, b3] = r.bounds, n = r.px, g = (x, y) => [b0 + x * (b2 - b0) / n, b3 - y * (b3 - b1) / n];
+  return proj4(crs, P, g(r.pin[0] * n, r.pin[1] * n));
+}
+async function pogQuery(url, x, y) {
+  // WMS 1.3.0 w EPSG:2180: kolejność osi w BBOX to północ, wschód
+  const q = `${url}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=${POG_LAYERS}&QUERY_LAYERS=${POG_LAYERS}&STYLES=&CRS=EPSG:2180&BBOX=${(y - 10).toFixed(1)},${(x - 10).toFixed(1)},${(y + 10).toFixed(1)},${(x + 10).toFixed(1)}&WIDTH=101&HEIGHT=101&I=50&J=50&INFO_FORMAT=application/vnd.ogc.gml&FEATURE_COUNT=5`;
+  const res = await fetch(q, { signal: AbortSignal.timeout(25000) }); if (!res.ok) throw new Error("pog " + res.status);
+  const doc = new DOMParser().parseFromString(await res.text(), "text/xml"); if (doc.querySelector("ServiceException,parsererror")) throw new Error("pog");
+  const f = tag => doc.getElementsByTagName(tag + "_feature")[0], v = (el, k) => { const e = el && el.getElementsByTagName(k)[0]; return e && e.textContent.trim() || ""; };
+  const a = f("aktPlanowaniaprzestrzennego"), z = f("strefaPlanistyczna");
+  if (!a && !z) return null;
+  const num = (el, k) => { const w = v(el, k).replace(",", "."); return w && isFinite(+w) ? +w : null; };
+  return { title: v(a, "tytul"), from: v(a, "obowiazujeOd").replace(/\//g, "-"), link: /^https?:\/\//.test(v(a, "lacze")) ? v(a, "lacze") : "", status: v(a, "status") || v(z, "status"),
+    zone: z ? { sym: v(z, "symbol").toUpperCase(), code: v(z, "oznaczenie"), name: v(z, "nazwa") || v(z, "nazwaAlternatywna"), height: num(z, "maksWysokoscZabudowy"), hUnit: v(z, "maksWysokoscZabudowy_uom"),
+      cover: num(z, "maksUdzialPowierzchniZabudowy"), bio: num(z, "minUdzialPowierzchniBiologicznieCzynnej"), intens: num(z, "maksNadziemnaIntensywnoscZabudowy") } : null,
+    ouz: !!f("obszarUzupelnieniaZabudowy"), downtown: !!f("obszarZabSrodmiejskiej") };
+}
+async function loadPog(r) {
+  if (!window.proj4 || POG[r.id]) return renderPog(r);
+  const st = POG[r.id] = { busy: true }; renderPog(r);
+  const [x, y] = plotPt2180(r);
+  const [on, dr] = await Promise.allSettled([pogQuery(POG_URL.on, x, y), pogQuery(POG_URL.draft, x, y)]);
+  st.busy = false;
+  if (on.status === "rejected") { st.error = true; setTimeout(() => { if (POG[r.id] === st) delete POG[r.id]; }, 60000); }
+  else { st.ok = true; st.on = on.value; st.draft = dr.status === "fulfilled" ? dr.value : undefined; }
+  if (state.loc === r.id) { renderPog(r); renderVerdict(r); }
+}
+const pogZone = z => z && z.sym ? (POG_ZONES.includes(z.sym) ? t("pog.z." + z.sym) : z.name || z.sym) : "";
+function pogVerdict(r) {
+  // plan miejscowy: true = jest (strefa albo sam plan), false = usługa odpowiedziała, że go nie ma, null = nie wiemy (bez API, błąd gminy)
+  const st = POG[r.id], mp = MPZP[r.id], hasMp = mp && (mp.plan || (mp.zones && mp.zones.length)) ? true : mp && mp.status === "none" ? false : null;
+  if (!st || st.busy) return { k: "pog", st: "wait", txt: t("pog.wait") };
+  if (!st.ok) return { k: "pog", st: "na", txt: t("pog.err"), retry: "pog" };
+  if (API && mp === null) return { k: "pog", st: "wait", txt: t("mp.loading") };
+  const P = st.on, z = P && P.zone, zn = z ? `${z.sym}: ${pogZone(z).toLowerCase()}` : "";
+  if (P && P.ouz) return { k: "pog", st: "good", txt: t("vd.pogOuz", { z: zn }) };
+  if (P) return hasMp ? { k: "pog", st: "good", txt: t("vd.pogMp", { z: zn }) }
+    : { k: "pog", st: hasMp === false && z && POG_NOBUILD.includes(z.sym) ? "bad" : "warn", txt: t(hasMp === false ? "vd.pogOut" : "vd.pogOutU", { z: zn }) };
+  if (hasMp) return { k: "pog", st: "good", txt: t("vd.pogNoneMp") };
+  const d = st.draft && st.draft.zone;
+  return { k: "pog", st: "warn", txt: t(hasMp === false ? "vd.pogNone" : "vd.pogNoneU") + (d ? " " + t("vd.pogDraft", { z: `${d.sym}: ${pogZone(d).toLowerCase()}` }) : "") };
+}
+function renderPog(r) {
+  const el = $("pog"); if (!el || state.loc !== r.id) return;
+  el.hidden = false; const st = POG[r.id], b = $("pog-b");
+  if (!st || st.busy) { b.innerHTML = skel(t("pog.wait")); return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("pog.err"))}${retryBtn("pog")}</p>`; return; }
+  const zoneHtml = (z, draft) => {
+    if (!z) return "";
+    const lim = [z.height != null && t("pog.lim.h", { v: fmt(z.height, z.height % 1 ? 1 : 0) + " " + (z.hUnit || "m") }), z.cover != null && t("pog.lim.cover", { v: fmt0(z.cover) }), z.bio != null && t("pog.lim.bio", { v: fmt0(z.bio) }), z.intens != null && t("pog.lim.int", { v: fmt(z.intens, 1) })].filter(Boolean);
+    const kind = POG_NOBUILD.includes(z.sym) ? "nobuild" : ["SW", "SJ", "SZ"].includes(z.sym) ? "house" : "build";
+    return `<div class="mp-zone"><span class="mp-sym ${kind}">${esc(z.code || z.sym)}</span><div><b>${esc(pogZone(z))}</b>${draft ? `<span class="mp-v road">${esc(t("pog.draftTag"))}</span>` : ""}` +
+      (lim.length ? `<p class="mp-more">${esc(lim.join(" · "))}</p>` : "") + `</div></div>`;
+  };
+  const P = st.on, D = st.draft; let h = "";
+  if (P) {
+    h += zoneHtml(P.zone, false);
+    h += `<ul class="pog-flags"><li class="${P.ouz ? "good" : "warn"}">${esc(t(P.ouz ? "pog.ouzIn" : "pog.ouzOut"))}</li>${P.downtown ? `<li class="good">${esc(t("pog.downtown"))}</li>` : ""}</ul>`;
+    h += `<div class="mp-plan"><span class="k">${esc(t("pog.plan"))}</span><span>${esc(P.title || t("pog.planNoName"))}${P.from ? ` <span class="muted">(${esc(t("pog.since", { d: P.from }))})</span>` : ""}</span></div>`;
+    if (P.link) h += `<div class="mp-links"><a href="${esc(P.link)}" target="_blank" rel="noopener">${esc(t("pog.act"))} ↗</a></div>`;
+  } else {
+    h += `<p class="mp-info"><b>${esc(t("pog.none"))}</b></p>`;
+    if (D) h += zoneHtml(D.zone, true) + (D.title ? `<p class="mp-more">${esc(t("pog.draftOf", { n: D.title }))}${D.ouz ? " " + esc(t("pog.draftOuz")) : ""}</p>` : "");
+    else if (D === null) h += `<p class="mp-more">${esc(t("pog.noDraft"))}</p>`;
+  }
+  h += `<p class="pog-law">${esc(t(P ? "pog.lawOn" : "pog.lawOff"))}</p>`;
+  h += `<div class="mp-foot"><span>${esc(t("pog.src"))}</span><span>${esc(t("mp.disclaimer"))}</span></div>`;
+  b.innerHTML = h;
+}
+// ---------- dojazd: drogi z OpenStreetMap przy granicy działki (fizycznie; status prawny do sprawdzenia w KW i EGiB) ----------
+// to samo zapytanie zapasowo wysyła Worker (worker/src/index.js, roadQuery): zmieniając je, zmień w obu miejscach
+const RD_TYPES = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|track|road|pedestrian|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link";
+const roadQuery = (lat, lon, rad) => `[out:json][timeout:20];way(around:${rad},${(+lat).toFixed(5)},${(+lon).toFixed(5)})["highway"~"^(${RD_TYPES})$"];out tags geom;`;
+const ROAD = {}, RD_ADJ = 12, RD_NEAR = 60;   // oś drogi do 12 m od granicy = droga przy działce (pół jezdni i pobocze)
+const rdKind = h => /^(motorway|motorway_link)$/.test(h) ? "motorway" : h === "service" ? "service" : h === "track" ? "track" : h === "pedestrian" ? "pedestrian" : "street";
+const RD_PAVED = /^(asphalt|paved|concrete|concrete:plates|concrete:lanes|paving_stones|sett|cobblestone|chipseal|metal|wood)$/, RD_UNPAVED = /^(unpaved|gravel|fine_gravel|compacted|dirt|earth|ground|grass|sand|mud|pebblestone|grass_paver)$/;
+const rdSurf = tg => RD_PAVED.test(tg.surface || "") || tg.tracktype === "grade1" ? "paved" : RD_UNPAVED.test(tg.surface || "") || (tg.highway === "track" && !tg.surface) ? "unpaved" : "";
+function plotRingM(r) {   // granica działki w metrach UTM siatki raportu (albo sama pinezka)
+  const [b0, b1, b2, b3] = r.bounds, n = r.px, g = (x, y) => [b0 + x * (b2 - b0) / n, b3 - y * (b3 - b1) / n], ring = r.parcel && r.parcel.ring;
+  return { pin: g(r.pin[0] * n, r.pin[1] * n), ring: ring && ring.length > 2 ? ring.map(([x, y]) => g(x, y)) : null };
+}
+const segPt = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, u = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0; return Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dy); };
+const segX = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])); return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b); };
+const inPoly = (p, ring) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > p[1]) !== (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) c = !c; } return c; };
+function lineToPlot(line, G) {   // odległość linii od granicy działki (0 = przecina albo leży w środku)
+  if (!G.ring) return Math.min(...line.slice(1).map((b, i) => segPt(G.pin, line[i], b)));
+  if (line.some(p => inPoly(p, G.ring))) return 0;
+  let d = Infinity; const R = G.ring;
+  for (let i = 1; i < line.length; i++) for (let j = 0; j < R.length; j++) { const a = line[i - 1], b = line[i], c = R[j], e = R[(j + 1) % R.length];
+    if (segX(a, b, c, e)) return 0; d = Math.min(d, segPt(c, a, b), segPt(e, a, b), segPt(a, c, e), segPt(b, c, e)); }
+  return d;
+}
+async function loadRoad(r) {
+  if (!window.proj4 || ROAD[r.id]) return renderRoad(r);
+  const st = ROAD[r.id] = { busy: true }; renderRoad(r);
+  const G = plotRingM(r), crs = utmCrs(r), [lon, lat] = proj4(crs, "EPSG:4326", G.pin);
+  const far = G.ring ? Math.max(...G.ring.map(p => Math.hypot(p[0] - G.pin[0], p[1] - G.pin[1]))) : 0, rad = Math.min(600, Math.ceil((far + 150) / 50) * 50);
+  let j = null;
+  try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: roadQuery(lat, lon, rad) }), signal: AbortSignal.timeout(15000) });
+    if (res.ok) { const x = await res.json(); if (x && Array.isArray(x.elements) && !(x.remark && /runtime error|timed out/i.test(x.remark))) j = { t: x.osm3s && x.osm3s.timestamp_osm_base, elements: x.elements }; } } catch (e) {}
+  if (!j && API) try { const res = await fetch(`api/osm?kind=road&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&r=${rad}`); if (res.ok) j = await res.json(); } catch (e) {}
+  st.busy = false;
+  if (!j) { st.error = true; setTimeout(() => { if (ROAD[r.id] === st) delete ROAD[r.id]; }, 60000); }
+  else {
+    const toM = proj4("EPSG:4326", crs);
+    st.ok = true; st.t = j.t; st.rad = rad; st.plot = !!G.ring;
+    st.roads = j.elements.filter(e => e.type === "way" && e.tags && e.tags.highway && e.geometry && e.geometry.length > 1).map(e => { const tg = e.tags;
+      return { id: e.id, kind: rdKind(tg.highway), hw: tg.highway, name: tg.name || tg.ref || "", surf: rdSurf(tg), priv: /^(private|no)$/.test(tg.access || "") || /^(private|no)$/.test(tg["motor_vehicle"] || ""),
+        d: lineToPlot(e.geometry.map(q => toM.forward([q.lon, q.lat])), G) }; }).filter(q => q.kind !== "motorway").sort((a, b) => a.d - b.d);
+  }
+  if (state.loc === r.id) { renderRoad(r); renderVerdict(r); }
+}
+const rdLabel = q => `${q.name ? q.name + " · " : ""}${t("rd.k." + q.kind)}${q.surf ? ", " + t("rd.s." + q.surf) : ""}${q.priv ? ", " + t("rd.priv") : ""}`;
+function roadVerdict(r) {
+  const st = ROAD[r.id];
+  if (!st || st.busy) return { k: "access", st: "wait", txt: t("rd.wait") };
+  if (!st.ok) return { k: "access", st: "na", txt: t("rd.err"), retry: "road" };
+  const adj = st.plot ? RD_ADJ : 30, R = st.roads, pub = R.find(q => q.kind === "street" && !q.priv && q.d <= adj), any = R.find(q => q.d <= adj), near = R[0];
+  const m = q => fmt0(Math.max(0, q.d));
+  if (pub) return { k: "access", st: "good", txt: t(st.plot ? "vd.rdAdj" : "vd.rdAdjPt", { r: rdLabel(pub), d: m(pub) }) };
+  if (any) return { k: "access", st: "warn", txt: t("vd.rdOther", { r: rdLabel(any) }) };
+  if (near && near.d <= RD_NEAR) return { k: "access", st: "warn", txt: t("vd.rdNear", { r: rdLabel(near), d: m(near) }) };
+  return near ? { k: "access", st: "bad", txt: t("vd.rdFar", { r: rdLabel(near), d: m(near) }) } : { k: "access", st: "bad", txt: t("vd.rdNone", { d: st.rad }) };
+}
+function renderRoad(r) {
+  const el = $("road"); if (!el || state.loc !== r.id) return;
+  el.hidden = false; const st = ROAD[r.id], b = $("road-b");
+  if (!st || st.busy) { b.innerHTML = skel(t("rd.wait")); return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("rd.err"))}${retryBtn("road")}</p>`; return; }
+  const v = roadVerdict(r), seen = new Set(), list = st.roads.filter(q => { const k = q.name + "|" + q.kind; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 5);
+  let h = `<p class="vw-head"><b>${esc(v.txt)}</b> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></p>`;
+  if (list.length) h += `<table class="rd-tab"><tbody>${list.map(q => `<tr><td>${esc(q.name || t("rd.noName"))}</td><td>${esc([t("rd.k." + q.kind), q.surf && t("rd.s." + q.surf), q.priv && t("rd.priv")].filter(Boolean).join(", "))}</td><td class="r">${q.d < 0.5 ? esc(t("rd.cross")) : fmt0(q.d) + " m"}</td></tr>`).join("")}</tbody></table>`;
+  h += `<p class="pog-law">${esc(t("rd.law"))}</p><div class="mp-foot"><span>${esc(t(st.plot ? "rd.srcPlot" : "rd.srcPt", { d: st.t ? dateFmt(st.t.slice(0, 10)) : "—" }))}</span></div>`;
+  b.innerHTML = h;
+}
+// ---------- ukształtowanie działki: spadki z LiDAR NMT 1 m (to samo okno co zbliżenie 3D, więc wspólny cache) ----------
+const SLOPE = {}, SL_PT = 20, SL_COL = ["#2E9E6B", "#C9B23A", "#E07A2E", "#C0342B"], SL_CUT = [5, 10, 20];   // klasy spadku w %
+const slCls = v => v < SL_CUT[0] ? 0 : v < SL_CUT[1] ? 1 : v < SL_CUT[2] ? 2 : 3;
+async function loadSlope(r) {
+  if (!API || !window.proj4 || SLOPE[r.id]) return renderSlope(r);
+  const st = SLOPE[r.id] = { busy: true }; renderSlope(r);
+  try { let m; try { m = await (T3MOD = T3MOD || import("./terrain3d.js")); } catch (e) { T3MOD = null; throw e; }
+    Object.assign(st, slopeStats(r, await m.plotDem(r))); st.ok = st.n >= 4; if (!st.ok) st.error = true; }
+  catch (e) { st.error = true; }
+  st.busy = false;
+  if (st.error) setTimeout(() => { if (SLOPE[r.id] === st) delete SLOPE[r.id]; }, 60000);
+  if (state.loc === r.id) { renderSlope(r); renderVerdict(r); }
+}
+function slopeStats(r, D) {
+  const tr = proj4(utmCrs(r), def2180()), G = plotRingM(r), pin = tr.forward(G.pin);
+  const ring = G.ring ? G.ring.map(p => tr.forward(p)) : Array.from({ length: 32 }, (_, k) => [pin[0] + SL_PT * Math.cos(k * Math.PI / 16), pin[1] + SL_PT * Math.sin(k * Math.PI / 16)]);
+  const [x0, y0, x1, y1] = D.bb, w = D.w, h = D.h, cw = (x1 - x0) / w, ch = (y1 - y0) / h, Z = (i, j) => D.z[j * w + i];
+  const xs = ring.map(p => p[0]), ys = ring.map(p => p[1]), rx0 = Math.min(...xs), rx1 = Math.max(...xs), ry0 = Math.min(...ys), ry1 = Math.max(...ys);
+  const partial = rx0 < x0 + cw || rx1 > x1 - cw || ry0 < y0 + ch || ry1 > y1 - ch;
+  // okno obrazka: działka z zapasem 15 m (żeby było widać sąsiedztwo)
+  const m = 15, i0 = Math.max(1, Math.floor((rx0 - m - x0) / cw)), i1 = Math.min(w - 2, Math.ceil((rx1 + m - x0) / cw)), j0 = Math.max(1, Math.floor((y1 - ry1 - m) / ch)), j1 = Math.min(h - 2, Math.ceil((y1 - ry0 + m) / ch));
+  const W = Math.max(0, i1 - i0 + 1), H = Math.max(0, j1 - j0 + 1), slope = new Float32Array(W * H).fill(NaN), mask = new Uint8Array(W * H), zs = [], ss = [];
+  // spadek na odcinku ~5 m z terenu wygładzonego oknem ~5 × 5 m: przy siatce 1 m krawężniki, rowy i szum skanowania (±0,1 m) dawałyby fałszywe „strome” komórki
+  const R = Math.max(1, Math.round(2 / Math.max(cw, ch))), K = Math.max(1, Math.round(2.5 / Math.max(cw, ch))), bi0 = Math.max(0, i0 - K - R), bi1 = Math.min(w - 1, i1 + K + R), bj0 = Math.max(0, j0 - K - R), bj1 = Math.min(h - 1, j1 + K + R);
+  const BW = bi1 - bi0 + 1, BH = bj1 - bj0 + 1, tmpS = new Float32Array(BW * BH), tmpN = new Uint16Array(BW * BH), sm = new Float32Array(BW * BH).fill(NaN);
+  for (let j = 0; j < BH; j++) for (let i = 0; i < BW; i++) { let a = 0, c = 0; for (let d = -R; d <= R; d++) { const x = i + d; if (x < 0 || x >= BW) continue; const v = Z(bi0 + x, bj0 + j); if (Number.isFinite(v)) { a += v; c++; } } tmpS[j * BW + i] = a; tmpN[j * BW + i] = c; }
+  for (let j = 0; j < BH; j++) for (let i = 0; i < BW; i++) { let a = 0, c = 0; for (let d = -R; d <= R; d++) { const y = j + d; if (y < 0 || y >= BH) continue; a += tmpS[y * BW + i]; c += tmpN[y * BW + i]; } if (c >= (2 * R + 1) ** 2 / 2 && Number.isFinite(Z(bi0 + i, bj0 + j))) sm[j * BW + i] = a / c; }
+  const ZS = (i, j) => i < bi0 || i > bi1 || j < bj0 || j > bj1 ? NaN : sm[(j - bj0) * BW + (i - bi0)];
+  let n = 0, miss = 0, S = [0, 0, 0, 0, 0, 0, 0, 0, 0];   // sumy do płaszczyzny z = a·x + b·y + c (x, y względem pinezki)
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const k = (j - j0) * W + (i - i0), cx = x0 + (i + 0.5) * cw, cy = y1 - (j + 0.5) * ch, inside = inPoly([cx, cy], ring);
+    const wv = ZS(i - K, j), ev = ZS(i + K, j), nv = ZS(i, j - K), sv = ZS(i, j + K), e = Z(i, j);
+    if (![wv, ev, nv, sv, e].every(Number.isFinite)) { if (inside) miss++; continue; }
+    const gx = (ev - wv) / (2 * K * cw), gy = (nv - sv) / (2 * K * ch);   // gy na północ
+    slope[k] = Math.hypot(gx, gy) * 100;
+    if (!inside) continue;
+    mask[k] = 1; n++; zs.push(e); ss.push(slope[k]);
+    const X = cx - pin[0], Y = cy - pin[1]; S[0] += X * X; S[1] += X * Y; S[2] += X; S[3] += Y * Y; S[4] += Y; S[5] += 1; S[6] += X * e; S[7] += Y * e; S[8] += e;
+  }
+  if (n < 4) return { n };
+  zs.sort((p, q) => p - q); ss.sort((p, q) => p - q);
+  const pc = (A, f) => A[Math.min(A.length - 1, Math.max(0, Math.round(f * (A.length - 1))))];
+  // płaszczyzna najlepiej dopasowana: ogólne nachylenie i kierunek spadku
+  const M = [[S[0], S[1], S[2]], [S[1], S[3], S[4]], [S[2], S[4], S[5]]], v = [S[6], S[7], S[8]], det3 = A => A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0]) + A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
+  const dt = det3(M), col = (A, c) => A.map((row, i) => row.map((x, j) => j === c ? v[i] : x)), pa = dt ? det3(col(M, 0)) / dt : 0, pb = dt ? det3(col(M, 1)) / dt : 0;
+  const tilt = Math.hypot(pa, pb) * 100, dir = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((Math.atan2(-pa, -pb) * 180 / Math.PI) + 360) % 360 / 45) % 8];
+  return { n, plot: !!G.ring, partial, miss: miss / (n + miss), area: n * cw * ch, cell: (cw + ch) / 2, zmin: pc(zs, 0.01), zmax: pc(zs, 0.99), p50: pc(ss, 0.5), p90: pc(ss, 0.9), smax: pc(ss, 0.98),
+    steep: ss.filter(x => x >= SL_CUT[2]).length / n, tilt, dir, img: { W, H, slope, mask, ring: ring.map(([x, y]) => [(x - x0) / cw - i0, (y1 - y) / ch - j0]) } };
+}
+function slopeVerdict(r) {
+  const st = SLOPE[r.id]; if (!st || st.busy) return null; if (!st.ok) return null;
+  // ocena: ogólne nachylenie (płaszczyzna) i udział stromych miejsc (> 20% na odcinku ~5 m), nie pojedyncze komórki
+  const g = Math.round(st.tilt * 10) / 10, sp = Math.round(st.steep * 100), txt = t(st.plot ? "vd.slope" : "vd.slopePt", { dh: fmt(st.zmax - st.zmin, 1), g: fmt(g, 1), dir: t("dir." + st.dir), s: fmt0(sp), r: SL_PT });
+  return { k: "terrain", st: g > 15 || sp > 30 ? "bad" : g > 5 || sp > 15 ? "warn" : "good", txt };
+}
+function drawSlope(cv, st) {
+  const { W, H, slope, mask, ring } = st.img, k = Math.max(1, Math.floor(Math.min(560 / W, 400 / H) * (window.devicePixelRatio || 1)));
+  cv.width = W * k; cv.height = H * k; const g = cv.getContext("2d"), im = g.createImageData(W, H), rgb = SL_COL.map(hex);
+  for (let p = 0; p < W * H; p++) { const v = slope[p]; if (!Number.isFinite(v)) continue; const c = rgb[slCls(v)], o = p * 4;
+    if (mask[p]) { im.data[o] = c[0]; im.data[o + 1] = c[1]; im.data[o + 2] = c[2]; im.data[o + 3] = 255; } else { const gr = 200 - Math.min(120, v * 3); im.data[o] = im.data[o + 1] = im.data[o + 2] = gr; im.data[o + 3] = 255; } }
+  const tmp = document.createElement("canvas"); tmp.width = W; tmp.height = H; tmp.getContext("2d").putImageData(im, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(tmp, 0, 0, W * k, H * k);
+  g.beginPath(); ring.forEach(([x, y], i) => (i ? g.lineTo : g.moveTo).call(g, x * k, y * k)); g.closePath(); g.lineJoin = "round"; g.lineWidth = 3 * k / 2; g.strokeStyle = "rgba(0,0,0,.6)"; g.stroke(); g.lineWidth = 1.6 * k / 2 + 0.6; g.strokeStyle = "#FFD60A"; g.stroke();
+}
+function renderSlope(r) {
+  const el = $("slope"); if (!el || state.loc !== r.id) return;
+  if (!API) { el.hidden = true; return; }
+  el.hidden = false; const st = SLOPE[r.id], b = $("slope-b");
+  if (!st || st.busy) { b.innerHTML = skel(t("sl.wait")); return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("sl.err"))}${retryBtn("slope")}</p>`; return; }
+  const v = slopeVerdict(r), ha = st.area >= 10000 ? fmt(st.area / 10000, 2) + " ha" : fmt0(st.area) + " m²";
+  let h = `<p class="vw-head"><b>${esc(v.txt)}</b> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></p>`;
+  h += `<div class="sl-wrap"><figure class="sl-fig"><canvas id="sl-cv" role="img" aria-label="${esc(t("sl.alt"))}"></canvas><figcaption class="sl-leg">${SL_COL.map((c, i) => `<span><i style="background:${c}"></i>${esc(t("sl.c." + i))}</span>`).join("")}</figcaption></figure>`;
+  h += `<dl class="tp-stats sl-stats"><div><dt>${esc(t("sl.dh"))}</dt><dd>${fmt(st.zmax - st.zmin, 1)} m</dd><span>${fmt(st.zmin, 1)}–${fmt(st.zmax, 1)} ${esc(t("ro.asl"))}</span></div>` +
+    `<div><dt>${esc(t("sl.p90"))}</dt><dd>${fmt0(st.p90)}%</dd><span>${esc(t("sl.med", { v: fmt0(st.p50), m: fmt0(st.smax) }))}</span></div>` +
+    `<div><dt>${esc(t("sl.tilt"))}</dt><dd>${fmt(st.tilt, 1)}%</dd><span>${esc(t("sl.dir", { d: t("dir." + st.dir) }))}</span></div>` +
+    `<div><dt>${esc(t("sl.steep"))}</dt><dd>${fmt0(st.steep * 100)}%</dd><span>${esc(t(st.plot ? "sl.area" : "sl.areaPt", { a: ha, r: SL_PT }))}</span></div></dl></div>`;
+  const notes = [st.partial && t("sl.partial"), st.miss > 0.1 && t("sl.miss", { p: fmt0(st.miss * 100) })].filter(Boolean);
+  if (notes.length) h += `<p class="mp-more">${esc(notes.join(" "))}</p>`;
+  h += `<p class="pog-law">${esc(t("sl.note"))}</p><div class="mp-foot"><span>${esc(t("sl.src", { c: fmt(st.cell, 1) }))}</span></div>`;
+  b.innerHTML = h; drawSlope($("sl-cv"), st);
 }
 // ---------- budowy w okolicy: rejestr wniosków, decyzji i zgłoszeń GUNB ----------
 // indeks /permits (scripts/permits_index.py, odświeżany codziennie przy wdrożeniu) trzyma sprawy według jednostki i obrębu;
@@ -1872,12 +2096,14 @@ function verdictItems(r) {
     : sl.evD <= 250 || sl.hzD <= 100 ? { k: "slide", st: "warn", txt: t("vd.slideNear", { d: fmt0(Math.min(sl.evD, sl.hzD)), n: sl.near }), go: "slide" }
     : sl.near ? { k: "slide", st: "good", txt: t("vd.slideFar", { n: sl.near, d: fmt0(sl.evD) }), go: "slide" }
     : { k: "slide", st: "good", txt: t("vd.slideNone") });
+  I.push(roadVerdict(r));
   if (API) {
     const mp = MPZP[r.id], z = mp && mp.zones && mp.zones[0], c = z && mpClass(z.symbol);
     I.push(!mp ? { k: "mpzp", st: "wait", txt: t("mp.loading") }
       : c ? { k: "mpzp", st: c.kind === "house" ? "good" : c.kind === "nobuild" ? "bad" : "warn", txt: `${z.symbol}: ${t("mp.v." + c.kind)}`, go: "mpzp" }
       : mp.plan ? { k: "mpzp", st: "warn", txt: t("vd.mpPlan"), go: "mpzp" }
       : mp.status === "none" ? { k: "mpzp", st: "warn", txt: t("vd.mpNone") } : { k: "mpzp", st: "na", txt: t("vd.mpNa"), retry: mp.status === "no_service" ? "" : "mpzp" });
+    I.push(pogVerdict(r));
     const P = PERMITS[r.id];
     if (!P || P.busy) I.push({ k: "permits", st: "wait", txt: t("pm.wait") });
     else if (P.items && !P.error && !P.none) {
@@ -1887,8 +2113,10 @@ function verdictItems(r) {
     } else I.push({ k: "permits", st: "na", txt: t("pm.error"), retry: P.none ? "" : "permits" });
     I.push(mediaVerdict(r), ...osmVerdicts(r)); const sv = sunVerdict(r); if (sv) I.push(sv);
   }
+  if (!API) I.push(pogVerdict(r));
   I.push(airVerdict(r));
-  const te = cat("terrain"); I.push({ k: "terrain", st: lv(s.terrain), txt: te.why, go: "relief" });
+  const te = cat("terrain"), SL = SLOPE[r.id];   // z API: spadki na działce z LiDAR 1 m; bez niego (albo po błędzie) ocena silnika wokół punktu
+  I.push(API && (!SL || SL.busy) ? { k: "terrain", st: "wait", txt: t("sl.wait") } : { ...(slopeVerdict(r) || { k: "terrain", st: lv(s.terrain), txt: te.why }), go: "relief" });
   const L = LST[r.id];
   I.push(L && L.busy ? { k: "heat", st: "wait", txt: t("tp.loading") } :   // bez Landsata (wczytywany leniwie) ocena z silnika
     L && L.ok ? { k: "heat", st: L.pt - L.aoi > 4 ? "warn" : "good", txt: t("vd.heat", { v: degC(L.pt), d: sgnC(L.pt - L.aoi) }), go: "heat" }
@@ -1899,7 +2127,7 @@ function verdictItems(r) {
   return I;
 }
 // panel ze szczegółami pozycji listy kontrolnej (tylko gdy jest na stronie)
-const DETAIL = { mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green" };
+const DETAIL = { access: "road", terrain: "slope", pog: "pog", mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green" };
 function detailOf(k) { const id = DETAIL[k], el = id && $(id); return el && !el.hidden && el.offsetParent !== null ? id : ""; }
 const tn = (key, n) => { const c = new Intl.PluralRules(loc()).select(n), v = DICT[LANG][key + "." + c] ? c : "many"; return t(key + "." + v, { n: fmt0(n) }); };
 function goSec(id) { const el = $(id); if (el) el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); }
@@ -2758,7 +2986,7 @@ async function renderCmp() {
   const ids = cmpList.get(), reps = (await Promise.all(ids.map(cmpReport)));
   if (!window.proj4) await loadScript("assets/vendor/proj4-2.15.0.js").catch(() => {});
   // dane asynchroniczne dla każdego adresu (te same co w raporcie, bez map GESUT powiatów i LST); wyniki zostają w pamięci strony
-  reps.forEach(r => { if (!r) return; loadSlide(r); loadAir(r); if (API) { loadMpzp(r); loadPermits(r); loadOsm(r); loadSun(r); loadView(r); } });
+  reps.forEach(r => { if (!r) return; loadSlide(r); loadAir(r); loadPog(r); loadRoad(r); if (API) { loadMpzp(r); loadPermits(r); loadOsm(r); loadSun(r); loadView(r); loadSlope(r); } });
   const ok = reps.filter(Boolean);
   // propozycje do dodania: demo i ostatnie raporty spoza porównania
   const sug = [...LOCS, ...recent.get().filter(x => /^r-\d+-\d+$/.test(x.id)).map(x => x.id)].filter((x, i, a) => a.indexOf(x) === i && !ids.includes(x)).slice(0, 8);

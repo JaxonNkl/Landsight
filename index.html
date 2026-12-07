@@ -3,7 +3,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="assets/v/672c18dfb6/styles.css">
+<link rel="stylesheet" href="assets/v/f5c286121b/styles.css">
 
 <header class="nav">
   <div class="wrap">
@@ -62,6 +62,7 @@
     <nav class="wrap rnav" id="rnav" data-i18n-attr="aria-label:rn.label">
       <a href="#v-demo-map" data-i18n="rn.map">Mapa</a>
       <a href="#verdict" data-i18n="rn.list">Lista kontrolna</a>
+      <a href="#g-plot" data-i18n="rn.plot">Działka</a>
       <a href="#g-law" data-i18n="rn.law">Plan i budowy</a>
       <a href="#g-env" data-i18n="rn.env">Otoczenie</a>
       <a href="#g-sun" data-i18n="rn.sun">Słońce i widok</a>
@@ -123,11 +124,29 @@
       <div class="panel-b" id="verdict-b"></div>
     </section>
 
+    <div class="rgroup" id="g-plot">
+      <div class="rg-h"><h2 data-i18n="rg.plot"></h2><p data-i18n="rg.plotSub"></p></div>
+      <section class="panel mpzp" id="road" hidden>
+        <div class="panel-h"><h3 data-i18n="rd.title">Dojazd do działki</h3><span class="eyebrow">OpenStreetMap</span></div>
+        <div class="panel-b" id="road-b"></div>
+      </section>
+
+      <section class="panel mpzp" id="slope" hidden>
+        <div class="panel-h"><h3 data-i18n="sl.title">Ukształtowanie działki</h3><span class="eyebrow" data-i18n="sl.sub">LiDAR GUGiK · 1 m</span></div>
+        <div class="panel-b" id="slope-b"></div>
+      </section>
+    </div>
+
     <div class="rgroup" id="g-law">
       <div class="rg-h"><h2 data-i18n="rg.law"></h2><p data-i18n="rg.lawSub"></p></div>
       <section class="panel mpzp" id="mpzp" hidden>
         <div class="panel-h"><h3 data-i18n="mp.title">Plan miejscowy</h3><span class="eyebrow" data-i18n="mp.sub">MPZP · GUGiK</span></div>
         <div class="panel-b" id="mpzp-b"></div>
+      </section>
+
+      <section class="panel mpzp" id="pog" hidden>
+        <div class="panel-h"><h3 data-i18n="pog.title">Plan ogólny i warunki zabudowy</h3><span class="eyebrow" data-i18n="pog.sub">Rejestr Urbanistyczny · GUGiK</span></div>
+        <div class="panel-b" id="pog-b"></div>
       </section>
 
       <section class="panel mpzp" id="permits" hidden>
@@ -239,6 +258,6 @@
 
 <script src="assets/config.js"></script>
 <script src="assets/vendor/proj4-2.15.0.js"></script>
-<script src="assets/v/672c18dfb6/i18n.js"></script>
-<script src="assets/v/672c18dfb6/app.js"></script>
+<script src="assets/v/f5c286121b/i18n.js"></script>
+<script src="assets/v/f5c286121b/app.js"></script>
 </body></html>

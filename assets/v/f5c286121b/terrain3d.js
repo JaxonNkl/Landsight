@@ -676,10 +676,23 @@ async function start(host, r, o, S, off) {
 // ---------------------------------------------------------------- zamówienie z wyprzedzeniem
 // Worker pobiera LiDAR obu zakresów widoku 3D (okolica i zbliżenie działki) do cache, zanim ktoś kliknie „3D”:
 // nowy obszar GUGiK liczy ~5–15 s. Te same bbox i px co w elevLidar, więc klucze cache się zgadzają. Tylko z API.
+// surowy NMT zbliżenia działki (to samo okno i ten sam klucz cache co widok 3D i warmTerrain): dla analizy spadków w app.js
+export async function plotDem(r) {
+  if (!window.proj4 || !r || !r.bounds || !r.epsg) throw new Error("no proj4");
+  if (!proj4.defs(PL1992)) proj4.defs(PL1992, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
+  if (!window.GeoTIFF) await loadScript("assets/vendor/geotiff-2.1.3.js");
+  const a = makeAoi(r, "plot"), res = await fetch(`api/nmt?bbox=${a.bb.join(",")}&px=${nmtPx(a)}`);
+  if (!res.ok) throw new Error("nmt " + res.status);
+  const img = await (await GeoTIFF.fromArrayBuffer(await res.arrayBuffer())).getImage();
+  const [raw] = await img.readRasters(), w = img.getWidth(), h = img.getHeight(), bb = img.getBoundingBox();
+  const z = new Float32Array(w * h); for (let k = 0; k < w * h; k++) { const v = raw[k]; z[k] = v !== 0 && v > -100 && v < 3000 ? v : NaN; }   // 0 = brak danych GUGiK
+  return { z, w, h, bb };
+}
+
 export function warmTerrain(r) {
   if (!window.proj4 || !r || !r.bounds || !r.epsg) return;
   if (!proj4.defs(PL1992)) proj4.defs(PL1992, "+proj=tmerc +lat_0=0 +lon_0=19 +k=0.9993 +x_0=500000 +y_0=-5300000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
-  for (const scope of ["area", "plot"]) {
+  for (const scope of ["area"]) {   // zbliżenie działki pobiera już analiza spadków w raporcie (plotDem), z tym samym kluczem cache
     const a = makeAoi(r, scope);
     fetch(`api/nmt?bbox=${a.bb.join(",")}&px=${nmtPx(a)}&warm=1`).catch(() => {});
   }
