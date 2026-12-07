@@ -13,15 +13,7 @@ jobs:
           persist-credentials: false
       - name: Check translations
         run: python3 scripts/check_i18n.py
-      - name: Build API-enabled site
-        run: LANDSIGHT_API=1 ./scripts/build_pages.sh
       - name: Build static site
         run: ./scripts/build_pages.sh
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-      - name: Test the Living Atlas in Chromium
-        run: |
-          npm install --prefix "$RUNNER_TEMP/landsight-browser" --no-audit --no-fund playwright@1.65.2
-          "$RUNNER_TEMP/landsight-browser/node_modules/.bin/playwright" install --with-deps chromium
-          NODE_PATH="$RUNNER_TEMP/landsight-browser/node_modules" node scripts/atlas_e2e.js
+      - name: Build API-enabled site
+        run: LANDSIGHT_API=1 ./scripts/build_pages.sh

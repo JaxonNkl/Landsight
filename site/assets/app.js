@@ -63,17 +63,12 @@ async function loadContent() {
 }
 async function setLang(l) {
   if (!DICT[l] || l === LANG) return; LANG = l; ls.set("landsight.lang", l);
-  applyStatic(); await loadContent(); atlasSession?.scene?.refresh();
+  applyStatic(); await loadContent();
   if (mapReady) { renderChips(); bindAskChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); if (state.t3) set3d(true); }
   if ($("v-porownaj").classList.contains("on")) renderCmp();
 }
 document.addEventListener("click", e => {
   const b = e.target.closest(".lang button"); if (b) setLang(b.dataset.lang);
-  const atlasDemo = e.target.closest("[data-atlas-demo]");
-  if (atlasDemo && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-    atlasJump = true;
-    if (location.hash === atlasDemo.hash) { e.preventDefault(); route(); }
-  }
   const searchLink = e.target.closest('a[href="#szukaj"]');
   if (searchLink && location.hash === "#szukaj" && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
     e.preventDefault();
@@ -91,21 +86,14 @@ function route() {
   let view = "start";
   if (VIEWS.includes(h)) view = h;
   else if (LOCS.includes(h)) { view = "demo"; if (GEN.on) cancelDyn(); if (state.loc !== h) selectLoc(h); }
-  else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (state.loc !== h) closeAtlas(); if (mapReady) openDynamic(h); }
-  else if (SHARE_RE.test(h)) { view = "demo"; if (R[state.loc]?.shared !== h.slice(2)) closeAtlas(); if (mapReady) openShared(h); }
+  else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (mapReady) openDynamic(h); }
+  else if (SHARE_RE.test(h)) { view = "demo"; if (mapReady) openShared(h); }
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
   document.querySelectorAll(".nav-links a").forEach(a => { if (a.dataset.route === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   const anchor = document.getElementById(h);
   if (h === "szukaj") { window.scrollTo({ top: 0, behavior: "instant" }); setTimeout(() => { const q = $("hq"); if (q) q.focus(); }, 30); }
   else if (anchor && !anchor.classList.contains("view")) setTimeout(() => anchor.scrollIntoView({ block: "start" }), 30); else window.scrollTo({ top: 0, behavior: "instant" });
-  if (view === "demo") {
-    if (!mapReady) initDemo(); else resizeMap();
-    if (!GEN.on && R[state.loc] && !atlasSession) updateAtlas(R[state.loc]);
-    if (atlasJump) {
-      atlasJump = false;
-      requestAnimationFrame(() => goSec("living-atlas"));
-    }
-  } else closeAtlas();
+  if (view === "demo") { if (!mapReady) initDemo(); else resizeMap(); }
   if (view === "porownaj") { renderCmp.t0 = 0; renderCmp(); }
 }
 window.addEventListener("hashchange", route);
@@ -711,7 +699,6 @@ function renderMpzp(r) {
   const el = $("mpzp"); if (!el || state.loc !== r.id) return;
   if (!API) { el.hidden = true; return; }
   el.hidden = false; const d = MPZP[r.id], b = $("mpzp-b");
-  if (atlasSession?.report === r) atlasSession.scene?.refresh();
   if (!d) { b.innerHTML = skel(t("mp.loading")); return; }
   let h = ""; const z = d.zones && d.zones[0], c = z && mpClass(z.symbol);
   if (z) {
@@ -2724,89 +2711,8 @@ function updateReadout(d) {
   $("readout").innerHTML = cells.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("");
 }
 
-// The atlas reuses the current report rasters and keeps its presentation state local.
-let atlasJump = false, atlasSession, atlasModule;
-const atlasToday = () => new Date(Date.now() + sunOff(Date.now()) * 6e4).toISOString().slice(0, 10);
-function closeAtlas() {
-  atlasSession?.observer?.disconnect();
-  atlasSession?.scene?.destroy();
-  atlasSession = null;
-  const host = $("living-atlas");
-  if (host) host.parentElement.hidden = true;
-}
-function atlasSolar(r, value, minutes) {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : atlasToday();
-  const wall = Date.parse(date + "T00:00:00Z") + minutes * 6e4;
-  const time = wall - sunOff(wall - 60 * 6e4) * 6e4;
-  return sunPos(time, r.lat, r.lon);
-}
-function atlasLayerNote(mode, r) {
-  if (mode === "water") return { text: isokWhy(r), open: true };
-  if (mode === "planning") return { text: API ? mpzpVerdict(r).txt : "", open: true };
-  return { open: mode === "history" || mode === "sun" && API };
-}
-function atlasDetails(mode, r, yearIndex) {
-  if ((mode === "water" && r.isok) || mode === "history") {
-    if (state.t3) set3d(false);
-    setLayer(mode === "water" ? "isok" : "rgb");
-    if (mode === "history" && Number.isInteger(yearIndex)) setYi(yearIndex);
-    goSec("v-demo-map");
-  } else {
-    goSec(mode === "planning" ? "g-law" : mode === "sun" ? "g-sun" : "verdict");
-  }
-}
-function updateAtlas(r) {
-  if (atlasSession?.report === r) { atlasSession.scene?.refresh(); return; }
-  closeAtlas();
-  const hash = location.hash.slice(1);
-  if (!$("v-demo").classList.contains("on")) return;
-  if ((/^r-/.test(hash) && r.id !== hash) || (SHARE_RE.test(hash) && r.shared !== hash.slice(2))) return;
-  if (!r.dem || !r.years?.length) return;
-  const host = $("living-atlas"), status = $("atlas-status"), session = { report: r };
-  atlasSession = session;
-  $("atlas-location").textContent = locName(r.id);
-  $("atlas-water-legend").hidden = true;
-  $("atlas-clock").hidden = $("atlas-history").hidden = $("atlas-sound").hidden = $("atlas-detail").hidden = true;
-  $("atlas-note-title").textContent = t("atlas.landTitle");
-  $("atlas-note-text").textContent = t("atlas.landNote");
-  host.querySelectorAll("[data-atlas]").forEach(button => {
-    button.disabled = true;
-    button.setAttribute("aria-pressed", button.dataset.atlas === "land");
-  });
-  status.hidden = false;
-  status.textContent = t("atlas.loading");
-  host.parentElement.hidden = false;
-  const open = async () => {
-    session.observer?.disconnect();
-    try {
-      atlasModule ||= import("./living-atlas.js");
-      const module = await atlasModule;
-      if (atlasSession !== session) return;
-      session.scene = module.mount(host, r, {
-        t, locale: loc, today: atlasToday, name: () => locName(r.id),
-        gray: filename => loadGray(AK(r, filename), asset(r, filename)),
-        photo: filename => loadImg(AK(r, filename), asset(r, filename)),
-        solar: (d, m) => atlasSolar(r, d, m),
-        openDetails: (mode, yearIndex) => atlasDetails(mode, r, yearIndex),
-        layerNote: mode => atlasLayerNote(mode, r)
-      });
-    } catch (error) {
-      console.warn("Living Atlas", error);
-      atlasModule = null;
-      if (atlasSession === session) status.textContent = t("atlas.failed");
-    }
-  };
-  if ("IntersectionObserver" in window) {
-    session.observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) open();
-    }, { rootMargin: "180px" });
-    session.observer.observe(host);
-  } else open();
-}
-
 // ---------- raport ----------
 function renderReport(r) {
-  updateAtlas(r);
   const v = r.scores.total;
   $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share"); cmpButton(r);
   $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr ? fmtAddr(r.addr) : `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
@@ -3064,7 +2970,7 @@ function genStub(lat, lon, label) {
   return r;
 }
 function genStart(lat, lon, label) {
-  closeAtlas(); genStop(); Object.assign(GEN, { on: true, eng: { stage: "list", pct: 0.01 }, err: "", html: "" });
+  genStop(); Object.assign(GEN, { on: true, eng: { stage: "list", pct: 0.01 }, err: "", html: "" });
   $("v-demo").classList.add("gen"); $("gen").hidden = false;
   const r = GEN.r = window.proj4 ? genStub(lat, lon, label) : null;
   if (r) {
