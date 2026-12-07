@@ -792,7 +792,7 @@ function renderPog(r) {
 // ---------- dojazd: drogi z OpenStreetMap przy granicy działki (fizycznie; status prawny do sprawdzenia w KW i EGiB) ----------
 // to samo zapytanie zapasowo wysyła Worker (worker/src/index.js, roadQuery): zmieniając je, zmień w obu miejscach
 const RD_TYPES = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|track|road|pedestrian|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link";
-const roadQuery = (lat, lon, rad) => `[out:json][timeout:20];way(around:${rad},${(+lat).toFixed(5)},${(+lon).toFixed(5)})["highway"~"^(${RD_TYPES})$"];out tags geom;`;
+const roadQuery = (lat, lon, rad) => `[out:json][timeout:20];way(around:${rad},${(+lat).toFixed(5)},${(+lon).toFixed(5)})["highway"~"^(${RD_TYPES})$"]["service"!~"^(parking_aisle|drive-through)$"];out tags geom;`;
 const ROAD = {}, RD_ADJ = 12, RD_NEAR = 60;   // oś drogi do 12 m od granicy = droga przy działce (pół jezdni i pobocze)
 const rdKind = h => /^(motorway|motorway_link)$/.test(h) ? "motorway" : h === "service" ? "service" : h === "track" ? "track" : h === "pedestrian" ? "pedestrian" : "street";
 const RD_PAVED = /^(asphalt|paved|concrete|concrete:plates|concrete:lanes|paving_stones|sett|cobblestone|chipseal|metal|wood)$/, RD_UNPAVED = /^(unpaved|gravel|fine_gravel|compacted|dirt|earth|ground|grass|sand|mud|pebblestone|grass_paver)$/;
@@ -818,7 +818,8 @@ async function loadRoad(r) {
   const G = plotRingM(r), crs = utmCrs(r), [lon, lat] = proj4(crs, "EPSG:4326", G.pin);
   const far = G.ring ? Math.max(...G.ring.map(p => Math.hypot(p[0] - G.pin[0], p[1] - G.pin[1]))) : 0, rad = Math.min(600, Math.ceil((far + 150) / 50) * 50);
   let j = null;
-  try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: roadQuery(lat, lon, rad) }), signal: AbortSignal.timeout(15000) });
+  if (API) try { j = await osmRoads(lat, lon); } catch (e) {}   // indeks z wyciągu Geofabrik (co tydzień); Overpass tylko zapasowo
+  if (!j) try { const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: roadQuery(lat, lon, rad) }), signal: AbortSignal.timeout(15000) });
     if (res.ok) { const x = await res.json(); if (x && Array.isArray(x.elements) && !(x.remark && /runtime error|timed out/i.test(x.remark))) j = { t: x.osm3s && x.osm3s.timestamp_osm_base, elements: x.elements }; } } catch (e) {}
   if (!j && API) try { const res = await fetch(`api/osm?kind=road&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&r=${rad}`); if (res.ok) j = await res.json(); } catch (e) {}
   st.busy = false;
@@ -828,7 +829,7 @@ async function loadRoad(r) {
     st.ok = true; st.t = j.t; st.rad = rad; st.plot = !!G.ring;
     st.roads = j.elements.filter(e => e.type === "way" && e.tags && e.tags.highway && e.geometry && e.geometry.length > 1).map(e => { const tg = e.tags;
       return { id: e.id, kind: rdKind(tg.highway), hw: tg.highway, name: tg.name || tg.ref || "", surf: rdSurf(tg), priv: /^(private|no)$/.test(tg.access || "") || /^(private|no)$/.test(tg["motor_vehicle"] || ""),
-        d: lineToPlot(e.geometry.map(q => toM.forward([q.lon, q.lat])), G) }; }).filter(q => q.kind !== "motorway").sort((a, b) => a.d - b.d);
+        d: lineToPlot(e.geometry.map(q => toM.forward([q.lon, q.lat])), G) }; }).filter(q => q.kind !== "motorway" && q.d <= rad).sort((a, b) => a.d - b.d);
   }
   if (state.loc === r.id) { renderRoad(r); renderVerdict(r); }
 }
@@ -1757,13 +1758,29 @@ function osmNature(tg) {                          // rodzaj formy ochrony z tag�
 // null = brak indeksu (wtedy Overpass). Promienie jak w osmQuery: linie 700 m, przystanki i parki 1 km, reszta usług 1,5 km, ochrona 2 km.
 let osmMeta = null;
 const OSM_R = { "highway=bus_stop": 1000, "leisure=park": 1000, "leisure=playground": 1000 };
-async function osmTile(lat, lon) {
-  const meta = osmMeta || (osmMeta = fetch("osm/meta.json?v=3").then(r => r.ok ? r.json() : null).catch(() => null));
-  const m = await meta; if (!m || !m.dy || !Array.isArray(m.c) || !(m.v >= 2)) return null;   // v2: ze źródłami hałasu
+const osmTiles = {};
+// surowy kafel {m: meta, d: treść} albo null (brak indeksu); jeden fetch na kafel dla panelu „Okolica” i dojazdu
+async function osmRaw(lat, lon) {
+  const meta = osmMeta || (osmMeta = fetch("osm/meta.json?v=4").then(r => r.ok ? r.json() : null).catch(() => null));
+  const m = await meta; if (!m || !m.dy || !Array.isArray(m.c) || !(m.v >= 2)) return null;   // v2: ze źródłami hałasu, v3: z drogami (D)
   const key = `${Math.floor(lat / m.dy)}_${Math.floor(lon / m.dx)}`;
-  if (!(m.set || (m.set = new Set(m.c))).has(key)) return { t: m.t, elements: [] };
-  const res = await fetch(`osm/${key}.json?v=3`);   // ?v=: kafle są w pamięci przeglądarek przez dobę, nowy format nie może trafić na stary kafel if (!res.ok) return null;
-  const d = await res.json(), E = [];
+  if (!(m.set || (m.set = new Set(m.c))).has(key)) return { m, d: {} };
+  // ?v=: kafle są w pamięci przeglądarek przez dobę, nowy format nie może trafić na stary kafel
+  const p = osmTiles[key] || (osmTiles[key] = fetch(`osm/${key}.json?v=4`).then(r => r.ok ? r.json() : null).catch(() => null));
+  const d = await p; if (!d) { delete osmTiles[key]; return null; }
+  return { m, d };
+}
+// drogi z indeksu w kształcie odpowiedzi Overpass (tagi, które czyta loadRoad); null = indeks bez dróg albo go nie ma
+async function osmRoads(lat, lon) {
+  const x = await osmRaw(lat, lon); if (!x || !(x.m.v >= 3)) return null;
+  const E = (x.d.D || []).map(([highway, name, sf, priv, c]) => { const g = []; let px = 0, py = 0;
+    for (let i = 0; i + 1 < c.length; i += 2) { px += c[i]; py += c[i + 1]; g.push({ lon: px / 1e5, lat: py / 1e5 }); }
+    return { type: "way", tags: { highway, name, surface: sf === "p" ? "paved" : sf === "u" ? "unpaved" : "", access: priv ? "private" : "" }, geometry: g }; });
+  return { t: x.m.t, elements: E };
+}
+async function osmTile(lat, lon) {
+  const x = await osmRaw(lat, lon); if (!x) return null;
+  const m = x.m, d = x.d, E = [];
   const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, dist = ([x, y]) => Math.hypot((x - lon) * kx, (y - lat) * ky);
   (d.L || []).forEach(([voltage, power, name, g]) => E.push({ type: "way", tags: { power, voltage, name }, geometry: g.map(([x, y]) => ({ lat: y, lon: x })) }));
   (d.R || []).forEach(([k, ref, g]) => E.push({ type: "way", tags: k === "runway" ? { aeroway: k } : k === "rail" || k === "tram" ? { railway: k, ref } : { highway: k, ref }, geometry: g.map(([x, y]) => ({ lat: y, lon: x })) }));
