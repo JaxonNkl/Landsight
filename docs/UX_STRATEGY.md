@@ -31,7 +31,7 @@ Problems found in the audit:
 | A single 0–100 score contradicted the checklist: "Excellent location, 87" next to "3 things to check before deciding" | report for Cianowice (Skała) | **fixed** (risks and completeness, below) |
 | No entry by intent ("I'm buying" / "I'm planning an investment") | home page | done (12 Dec 2026): "plot to build on" / "house or flat" |
 | No Pro level (exports, cross-sections) and no fullscreen map | report | fullscreen map done (12 Dec 2026); Pro open, P1 |
-| No fit to personal needs | — | open, P1 (needs personal weights) |
+| No fit to personal needs | — | done (12 Dec 2026): Fit indicator from personal weights |
 
 ## Report levels
 - **Summary:** title and plot line, the brief, the two indicators, the checklist. Answers "is there a deal-breaker?" in under 30 s.
@@ -79,7 +79,7 @@ Constraints: no new libraries, animate only transform and opacity, everything st
 | P1 | Pro tab (exports, cross-sections, methodology) | open, after interviews |
 | P1 | Picking a point or plot on the map (not only by search) | done in the report map: a crosshair button above the zoom controls, a click shows the ULDK plot and "Check this place" (new `#r-…` report); within the report area, with the API only |
 | P1 | "Explore": fullscreen map and 3D on desktop, with layers and the checklist in a side drawer | done: a full-screen button in the map toolbar (2D and 3D); the drawer holds the checklist in the intent order with "Show" buttons that switch the layer, plus the layer legend; on phones the drawer sits under the map; Esc closes |
-| P1 | Personalisation: the Fit indicator from personal weights | open |
+| P1 | Personalisation: the Fit indicator from personal weights | done: a "Fit" tile next to the brief with a weights panel (six criteria, 0–3, `landsight.weights`), weighted mean of checklist ratings with coverage, missing data left out, flood/landslides/legal blockers listed as "not offset"; also in the comparison header and the PDF |
 | P1 | Favourites and report history beyond the current browser | open; needs accounts (see business model) |
 | P1 | Choosing sections for the PDF / export | open |
 | P2 | Placing a simple house block on the plot in 3D (setbacks, shadow) | open |

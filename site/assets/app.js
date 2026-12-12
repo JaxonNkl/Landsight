@@ -2420,7 +2420,54 @@ function kpiOf(I) {
 function renderKpis(I) {
   const el = $("kpis"); if (!el) return; const k = kpiOf(I);
   const sub = k.wait ? t("kpi.wait", { n: fmt0(k.wait) }) : k.na ? t("kpi.na", { n: fmt0(k.na) }) : t("kpi.all");
-  el.innerHTML = `<div class="kpi"><small>${esc(t("kpi.done"))}</small><b class="num">${fmt0(k.d)}<i>/${fmt0(k.n)}</i></b><div class="kpi-bar" role="img" aria-label="${esc(t("kpi.pct", { p: fmt0(k.pct) }))}"><i style="width:${k.pct}%"></i></div><span>${esc(sub)}</span></div>`;
+  el.innerHTML = `<div class="kpi"><small>${esc(t("kpi.done"))}</small><b class="num">${fmt0(k.d)}<i>/${fmt0(k.n)}</i></b><div class="kpi-bar" role="img" aria-label="${esc(t("kpi.pct", { p: fmt0(k.pct) }))}"><i style="width:${k.pct}%"></i></div><span>${esc(sub)}</span></div>` + fitTile(fitOf(I));
+  const b = $("fit-open"); if (b) b.onclick = () => { FITW.open = !FITW.open; renderFitW(); };
+  renderFitW();
+}
+// „Dopasowanie” (P1, Land Match Score z PRODUCT_STRATEGY): średnia ważona kryteriów osobistych z pozycji listy kontrolnej (dobrze 100, uwaga 50, źle 0).
+// Brak danych nie liczy się jako zero (kryterium bez wyniku wypada ze średniej i obniża pokrycie); powódź, osuwiska i blokady prawne
+// stoją osobno: dopasowanie ich nie równoważy, tylko wymienia je pod wynikiem
+const FIT = [["quiet", ["noise", "power"]], ["sun", ["sun", "view"]], ["green", ["green", "heat", "air", "nature"]], ["services", ["amen"]], ["infra", ["access", "media"]], ["build", ["mpzp", "pog", "terrain", "permits"]]];
+const FIT_V = { good: 100, warn: 50, bad: 0 }, FITW = { open: false };
+const fitW = () => { try { const w = JSON.parse(ls.get("landsight.weights") || "null"); return w && typeof w === "object" ? w : null; } catch (e) { return null; } };
+function fitOf(I) {
+  const W = fitW(); if (!W) return null; let sw = 0, sv = 0, used = 0, tot = 0, wait = false;
+  FIT.forEach(([c, ks]) => { const w = +W[c] || 0; if (!w) return; tot++;
+    const xs = I.filter(i => ks.includes(i.k)); if (xs.some(i => i.st === "wait")) wait = true;
+    const ok = xs.filter(i => i.st in FIT_V); if (!ok.length) return;
+    sw += w; sv += w * ok.reduce((a, i) => a + FIT_V[i.st], 0) / ok.length; used++; });
+  const block = I.filter(i => i.st === "bad" && ["flood", "slide", "mpzp", "pog"].includes(i.k));
+  return { v: sw ? Math.round(sv / sw) : null, used, tot, wait, block };
+}
+function fitTile(F) {
+  if (!F) return `<div class="kpi kpi-fit"><small>${esc(t("fit.title"))}</small><span>${esc(t("fit.cta"))}</span><button type="button" class="btn fit-btn" id="fit-open" aria-expanded="${FITW.open}" aria-controls="fit-w">${esc(t("fit.set"))}</button></div>`;
+  const sub = !F.tot ? t("fit.none") : F.v === null ? t(F.wait ? "fit.wait" : "fit.noData") : t("fit.cov", { a: fmt0(F.used), b: fmt0(F.tot) });
+  return `<div class="kpi kpi-fit"><small>${esc(t("fit.title"))}</small><b class="num">${F.v === null ? "–" : fmt0(F.v) + "<i>%</i>"}</b>` +
+    (F.v !== null ? `<div class="kpi-bar" role="img" aria-label="${esc(t("fit.title") + ": " + F.v + "%")}"><i style="width:${F.v}%"></i></div>` : "") + `<span>${esc(sub)}</span>` +
+    (F.block.length ? `<span class="fit-block">${esc(t("fit.block", { v: F.block.map(i => t("vd.k." + i.k)).join(", ") }))}</span>` : "") +
+    `<button type="button" class="link fit-btn" id="fit-open" aria-expanded="${FITW.open}" aria-controls="fit-w">${esc(t("fit.edit"))}</button></div>`;
+}
+// panel wag pod kartą „W skrócie” (cała szerokość): sześć kryteriów, każde 0–3; zapis przy każdej zmianie, „Wyczyść” wraca do braku wag
+function renderFitW() {
+  const host = $("report-overview"); if (!host) return; let el = $("fit-w");
+  if (!FITW.open) { if (el) el.remove(); return; }
+  if (el) return;   // otwarty panel nie jest przebudowywany przy odświeżaniu raportu (suwak nie traci fokusu)
+  el = document.createElement("section"); el.id = "fit-w"; el.className = "fit-w"; host.appendChild(el);
+  const W = fitW() || {}, val = c => W[c] === undefined ? 2 : +W[c];
+  el.setAttribute("aria-label", t("fit.wTitle"));
+  el.innerHTML = `<div class="fit-wh"><h3>${esc(t("fit.wTitle"))}</h3><p>${esc(t("fit.wSub"))}</p></div><div class="fit-grid">` +
+    FIT.map(([c]) => `<label class="fit-row"><span>${esc(t("fit.c." + c))}<small>${esc(t("fit.d." + c))}</small></span><input type="range" min="0" max="3" step="1" value="${val(c)}" data-fit="${c}" aria-valuetext="${esc(t("fit.lv." + val(c)))}"><output>${esc(t("fit.lv." + val(c)))}</output></label>`).join("") +
+    `</div><div class="fit-wa"><button type="button" class="btn btn-primary" data-fitw="ok">${esc(t("fit.done"))}</button>${fitW() ? `<button type="button" class="btn" data-fitw="clear">${esc(t("fit.clear"))}</button>` : ""}<span class="muted">${esc(t("fit.note"))}</span></div>`;
+  const save = () => { const o = {}; el.querySelectorAll("[data-fit]").forEach(x => o[x.dataset.fit] = +x.value); ls.set("landsight.weights", JSON.stringify(o)); };
+  el.querySelectorAll("[data-fit]").forEach(x => x.oninput = () => { const l = t("fit.lv." + x.value); x.setAttribute("aria-valuetext", l); x.nextElementSibling.textContent = l; save(); fitRefresh(); });
+  el.querySelector('[data-fitw="ok"]').onclick = () => { if (!fitW()) save(); FITW.open = false; fitRefresh(); $("fit-open")?.focus({ preventScroll: true }); };
+  const cl = el.querySelector('[data-fitw="clear"]'); if (cl) cl.onclick = () => { try { localStorage.removeItem("landsight.weights"); } catch (e) {} FITW.open = false; fitRefresh(); };
+}
+function fitRefresh() {   // przelicza kafel bez przebudowy panelu wag (suwak nie traci fokusu)
+  const r = R[state.loc]; if (!r || !$("kpis")) return; const I = verdictItems(r), k = $("kpis");
+  const old = k.querySelector(".kpi-fit"); if (old) old.outerHTML = fitTile(fitOf(I));
+  const b = $("fit-open"); if (b) b.onclick = () => { FITW.open = !FITW.open; renderFitW(); };
+  if (!FITW.open) renderFitW();
 }
 function renderVerdict(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
@@ -3355,9 +3402,11 @@ async function renderCmp() {
   if (!ok.length) { el.innerHTML = h + `<p class="mp-info">${esc(t("cmp.empty"))}</p>`; cmpBind(el); return; }
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, rows = [], items = ok.map(r => verdictItems(r).filter(i => i.k !== "media"));
   items.forEach(I => I.forEach(i => { if (!rows.includes(i.k)) rows.push(i.k); }));
+  const F = ok.map((r, j) => fitOf(verdictItems(r)));   // dopasowanie z pełnej listy (z mediami), tak jak w raporcie
   const head = ok.map((r, j) => { const K = kpiOf(items[j]);
     return `<th scope="col"><a href="#${esc(r.id)}" class="cmp-name">${esc(locName(r.id))}</a><span class="muted">${esc(r.dynamic ? t("dyn.kind") : t(`loc.${r.id}.kind`))}</span>` +
       `<span class="cmp-sum"><span class="bad">${esc(t("cmp.nBad", { n: K.nb }))}</span> · <span class="warn">${esc(t("cmp.nWarn", { n: K.nw }))}</span> · ${esc(t("cmp.done", { d: K.d, n: K.n }))}</span>` +
+      (F[j] && F[j].v !== null ? `<span class="cmp-fit">${esc(t("fit.title"))}: <b>${fmt0(F[j].v)}%</b>${F[j].block.length ? ` <span class="bad">· ${esc(t("fit.blockShort", { n: F[j].block.length }))}</span>` : ""}</span>` : "") +
       `<button type="button" class="cmp-x" data-cmp-del="${esc(r.id)}" aria-label="${esc(t("cmp.remove", { n: locName(r.id) }))}">×</button></th>`; }).join("");
   const body = rows.map(k => `<tr><th scope="row">${esc(t("vd.k." + k))}</th>${items.map(I => { const i = I.find(x => x.k === k);
     return i ? `<td class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><span class="sr">${esc(t("vd.s." + i.st))}: </span>${esc(i.txt)}</td>` : `<td class="na"><span class="muted">—</span></td>`; }).join("")}</tr>`).join("");
@@ -3477,6 +3526,8 @@ async function exportPdf() {
       font(7.3, "normal", C.ink2); doc.text(doc.splitTextToSize(sub, kw - 6).slice(0, 3), kx + 3, y + 18.5);
     });
     y = top + kh + 1; font(8, "normal", C.ink2);
+    const fx = fitOf(vdx); if (fx && fx.v !== null) { const ft = `${t("fit.title")}: ${fx.v}% (${t("fit.cov", { a: fx.used, b: fx.tot })})${fx.block.length ? ". " + t("fit.block", { v: fx.block.map(i => t("vd.k." + i.k)).join(", ") }) : ""}`;
+      const fl = doc.splitTextToSize(ft, CW); font(8, "bold", C.ink); doc.text(fl, X, y + 4); y += fl.length * lh(8) + 1; font(8, "normal", C.ink2); }
     const note = `${t("score.idx")}: ${v}/100. ${t("score.idxNote")}${r.event && r.scores.flood < 40 ? " " + t("score.noteEvent") : ""}`;
     const nl = doc.splitTextToSize(note, CW); doc.text(nl, X, y + 3); y += nl.length * lh(8) + 3;
     if (r.event) {
