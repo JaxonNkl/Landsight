@@ -61,7 +61,7 @@ window.LS_I18N = {
     "search.none": "„{q}”: w prototypie raporty są przeliczone dla 4 lokalizacji demo. Wersja MVP obsłuży każdy adres i numer działki w Polsce.",
     "search.more": "Wersja MVP obsłuży każdy adres i numer działki w Polsce.",
     "demo.report": "Raport", "demo.loading": "Wczytywanie scen…", "demo.layers": "Warstwy", "demo.map": "Mapa warstw satelitarnych",
-    "demo.cmpFrom": "Lewa strona:", "demo.strip": "Zdjęcia lotnicze z kolejnych lat", "demo.split": "Linia podziału przed / po", "demo.zoomIn": "Przybliż", "demo.zoomOut": "Oddal", "demo.zoomReset": "Pokaż cały obszar",
+    "demo.cmpFrom": "Lewa strona:", "demo.strip": "Zdjęcia lotnicze z kolejnych lat", "demo.split": "Linia podziału przed / po", "demo.zoomIn": "Przybliż", "demo.zoomOut": "Oddal", "demo.zoomPlot": "Pokaż działkę", "demo.zoomReset": "Pokaż cały obszar",
     "demo.play": "Odtwórz oś czasu", "demo.pause": "Zatrzymaj", "demo.year": "Rok", "demo.compare": "Przed / po", "demo.labels": "Ulice i nazwy",
     "demo.scenes": "scen", "demo.dataTo": "Dane do {d}",
 
@@ -271,7 +271,7 @@ window.LS_I18N = {
     "search.none": "“{q}”: the prototype has reports for 4 demo locations. The MVP will cover every address and plot number in Poland.",
     "search.more": "The MVP will cover every address and plot number in Poland.",
     "demo.report": "Report", "demo.loading": "Loading scenes…", "demo.layers": "Layers", "demo.map": "Satellite layer map",
-    "demo.cmpFrom": "Left side:", "demo.strip": "Aerial photos from successive years", "demo.split": "Before / after divider", "demo.zoomIn": "Zoom in", "demo.zoomOut": "Zoom out", "demo.zoomReset": "Show the whole area",
+    "demo.cmpFrom": "Left side:", "demo.strip": "Aerial photos from successive years", "demo.split": "Before / after divider", "demo.zoomIn": "Zoom in", "demo.zoomOut": "Zoom out", "demo.zoomPlot": "Show the plot", "demo.zoomReset": "Show the whole area",
     "demo.play": "Play the timeline", "demo.pause": "Pause", "demo.year": "Year", "demo.compare": "Before / after", "demo.labels": "Streets and names",
     "demo.scenes": "scenes", "demo.dataTo": "Data to {d}",
 
