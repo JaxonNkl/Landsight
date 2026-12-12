@@ -875,3 +875,20 @@ a.kpi:hover{box-shadow:inset 0 0 0 1px var(--line)}
 .btn-primary,.nav-cta{transition:transform var(--t-fast) var(--ease-in),box-shadow var(--t-fast) var(--ease-in)}
 .btn-primary:hover,.nav-cta:hover{transform:translateY(-1px);box-shadow:0 8px 22px -10px var(--accent)}
 @media (prefers-reduced-motion: reduce){.home-topo path{stroke-dashoffset:0}.rv{opacity:1;transform:none}}
+
+/* ---- etap 3 „Warstwice”: składanie raportu, wyniki źródeł i przejścia między widokami ---- */
+#v-demo.asm :is(.demo-title,.d-side,.report-overview,#v-demo-map>*){animation:rise var(--t-enter) var(--ease-in) both}
+#v-demo.asm .d-side{animation-delay:90ms}
+#v-demo.asm .report-overview{animation-delay:160ms}
+#v-demo.asm #v-demo-map>:first-child{animation-delay:260ms}
+#v-demo.asm #v-demo-map>:nth-child(n+2){animation-delay:340ms}
+@keyframes pop{0%{transform:scale(.6);opacity:.3}60%{transform:scale(1.18)}100%{transform:none;opacity:1}}
+@keyframes pop-in{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+.vd-list li.pop .vd-ic{animation:pop 520ms var(--ease-in) both}
+.vd-list li.pop>div{animation:pop-in 420ms var(--ease-in) both}
+#gen:not([hidden]){animation:rise var(--t-enter) var(--ease-in) both}
+.nav{view-transition-name:nav}
+::view-transition-old(root){animation:vt-out 200ms var(--ease-in) both}
+::view-transition-new(root){animation:vt-in 460ms var(--ease-in) both}
+@keyframes vt-out{to{opacity:0}}
+@keyframes vt-in{from{opacity:0;transform:translateY(14px)}}
