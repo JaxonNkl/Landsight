@@ -82,7 +82,7 @@ Constraints: no new libraries, animate only transform and opacity, everything st
 | P1 | Personalisation: the Fit indicator from personal weights | done: a "Fit" tile next to the brief with a weights panel (six criteria, 0–3, `landsight.weights`), weighted mean of checklist ratings with coverage, missing data left out, flood/landslides/legal blockers listed as "not offset"; also in the comparison header and the PDF |
 | P1 | Favourites and report history beyond the current browser | open; needs accounts (see business model) |
 | P1 | Choosing sections for the PDF / export | done: a split "Save report" button with six optional sections (`landsight.pdfsec`); the cover with the checklist and the sources are always included, and skipped sections are not fetched |
-| P2 | Placing a simple house block on the plot in 3D (setbacks, shadow) | done except the shadow: a gable-roof block in real metres on the plot zoom (width, depth, ridge height, rotation, click to move), footprint area, terrain difference under it and distance to the ULDK boundary against the 3 m / 4 m rule; the block's own shadow on the terrain is not drawn yet |
+| P2 | Placing a simple house block on the plot in 3D (setbacks, shadow) | done: a gable-roof block in real metres on the plot zoom (width, depth, ridge height, rotation, click to move), footprint area, terrain difference under it and distance to the ULDK boundary against the 3 m / 4 m rule; its shadow on 21 March / June / December at a chosen hour (sun position from the NOAA approximation, draped on the terrain as a flat-ground sketch) |
 
 ## UX metrics
 

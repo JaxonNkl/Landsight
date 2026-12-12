@@ -245,6 +245,25 @@ function segDist(a, b, c, d) {
   if (cr(a, b, c) * cr(a, b, d) < 0 && cr(c, d, a) * cr(c, d, b) < 0) return 0;
   return Math.min(ptSeg(a, c, d), ptSeg(b, c, d), ptSeg(c, a, b), ptSeg(d, a, b));
 }
+// otoczka wypukła (łańcuch monotoniczny), punkty [x, z]
+function convexHull(P) {
+  const p = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], hi = [];
+  for (const q of p) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.reverse()) { while (hi.length > 1 && cr(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+  return lo.slice(0, -1).concat(hi.slice(0, -1));
+}
+// położenie Słońca (wysokość h i azymut od północy az, radiany) w dniu „MMDD” o godzinie czasu polskiego (CET, latem CEST);
+// przybliżenie NOAA z równaniem czasu, dokładność ~0,5°, wystarczy do szkicu cienia
+function sunAt(lat, lon, mmdd, hour) {
+  const mo = +mmdd.slice(0, 2), dd = +mmdd.slice(2), n = Math.round((Date.UTC(2026, mo - 1, dd) - Date.UTC(2026, 0, 0)) / 864e5);
+  const off = mo > 3 && mo < 10 ? 2 : 1, R = Math.PI / 180, B = 360 / 365 * (n - 81) * R;
+  const dec = 23.44 * R * Math.sin(360 / 365 * (284 + n) * R), eot = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B);
+  const ha = ((hour - off) + lon / 15 + eot / 60 - 12) * 15 * R, la = lat * R;
+  const h = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha));
+  const az = Math.atan2(Math.sin(ha), Math.cos(ha) * Math.sin(la) - Math.tan(dec) * Math.cos(la)) + Math.PI;
+  return { h, az };
+}
 function parcelTexture(r, a) {
   const n = 1024, cv = document.createElement("canvas"); cv.width = cv.height = n;
   const ring = r.parcel && r.parcel.ring;
@@ -293,6 +312,11 @@ function markup(embed, api) {
         ${[["hw", 6, 30, 0.5], ["hd", 6, 30, 0.5], ["hh", 3, 15, 0.5], ["hr", 0, 179, 1]].map(([k, a, b, st]) =>
           `<label class="t3-row"><span class="t3-lbl"><span data-i18n="t3d.${k}"></span><output id="t3-${k}-v" class="mono"></output></span><input id="t3-${k}" type="range" min="${a}" max="${b}" step="${st}"></label>`).join("")}
         <p class="t3-note t3-wide" data-i18n="t3d.house.hint"></p>
+        <label class="t3-wide t3-chk"><input id="t3-h-sh" type="checkbox"> <span data-i18n="t3d.hsh"></span></label>
+        <div class="t3-hgrid t3-wide" id="t3-h-shc" hidden>
+          <div class="t3-seg t3-wide" role="group" data-i18n-attr="aria-label:t3d.hday">${["0321", "0621", "1221"].map(k => `<button type="button" data-hday="${k}" data-i18n="t3d.hday.${k}"></button>`).join("")}</div>
+          <label class="t3-row t3-wide"><span class="t3-lbl"><span data-i18n="t3d.hs"></span><output id="t3-hs-v" class="mono"></output></span><input id="t3-hs" type="range" min="5" max="21" step="0.25"></label>
+        </div>
       </div>
       <p id="t3-h-v" class="t3-note t3-hv" aria-live="polite"></p>
     </fieldset>` : ""}
@@ -677,13 +701,16 @@ async function start(host, r, o, S, off) {
       for (let k = 0; k < ring.length; k++) { const [x0, z0] = ring[k], [x1, z1] = ring[(k + 1) % ring.length], f = x0 * z1 - x1 * z0; A += f; cx += (x0 + x1) * f; cz += (z0 + z1) * f; }
       if (Math.abs(A) > 1e-6 && inPoly([cx / (3 * A), cz / (3 * A)], ring)) c0 = [cx / (3 * A), cz / (3 * A)];
     }
-    const H = S.house = Object.assign({ on: false, w: 12, d: 10, h: 8.5, rot: Math.round(rot0), c: c0 }, S.keep.house || {});
+    const H = S.house = Object.assign({ on: false, w: 12, d: 10, h: 8.5, rot: Math.round(rot0), c: c0, sh: false, day: "0321", hr: 12 }, S.keep.house || {});
     const on = $("t3-h-on"), ctl = $("t3-h-ctl"), info = $("t3-h-v"), sl = { hw: "w", hd: "d", hh: "h", hr: "rot" };
     for (const [id, k] of Object.entries(sl)) $("t3-" + id).value = H[k];
     on.checked = H.on;
     const light = new THREE.DirectionalLight(0xffffff, 2.2); light.position.set(-0.6, 1, 0.35);
     scene.add(light, new THREE.AmbientLight(0xffffff, 1.1));
     const g = new THREE.Group(); g.visible = false; scene.add(g);
+    const sg = new THREE.Group(); scene.add(sg);        // cień bryły (poza grupą domu: nie obraca się z nim)
+    const mShade = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    off.push(() => { sg.traverse(m => m.geometry && m.geometry.dispose()); mShade.dispose(); });
     // kolory papieru i atramentu z palety strony (ramka 3D jest ciemna, więc jasne ściany)
     const mWall = new THREE.MeshLambertMaterial({ color: col("--bg", "#EDE9DF") }), mRoof = new THREE.MeshLambertMaterial({ color: new THREE.Color("#8C4A33") }),
       mBase = new THREE.MeshLambertMaterial({ color: new THREE.Color("#6B665C") }), mEdge = new THREE.LineBasicMaterial({ color: col("--frame-base", "#0D1210") });
@@ -694,6 +721,10 @@ async function start(host, r, o, S, off) {
       for (const [id, k] of Object.entries(sl)) $("t3-" + id + "-v").textContent = k === "rot" ? `${fmt(H.rot)}°` : `${fmt(H[k], H[k] % 1 ? 1 : 0)} m`;
       ctl.hidden = !H.on; g.visible = H.on; S.pin.visible = !H.on;
       g.traverse(m => m.geometry && m.geometry.dispose()); g.clear();
+      sg.traverse(m => m.geometry && m.geometry.dispose()); sg.clear();
+      $("t3-h-shc").hidden = !H.sh; $("t3-h-sh").checked = H.sh;
+      $("t3-hs-v").textContent = `${Math.floor(H.hr)}:${String(Math.round(H.hr % 1 * 60)).padStart(2, "0")}`;
+      for (const b of $("t3-h-shc").querySelectorAll("[data-hday]")) b.setAttribute("aria-pressed", String(b.dataset.hday === H.day));
       if (!H.on) { info.textContent = ""; S.dirty = true; return; }
       // teren pod obrysem: siatka 9 × 9 punktów
       const C = corners(); let lo = Infinity, hi = -Infinity;
@@ -727,6 +758,39 @@ async function start(host, r, o, S, off) {
         H.dist = outside ? 0 : dmin; H.out = outside;
       }
       H.area = H.w * H.d; H.dh = hi - lo;
+      // cień bryły w wybranym dniu i godzinie (czas polski): rzut wierzchołków wzdłuż promieni Słońca na płaszczyznę podłogi,
+      // otoczka wypukła, potem siatka co ~0,4 m „położona” na terenie. Na stoku to przybliżenie (bez wydłużenia w dół stoku).
+      H.shLen = null; light.position.set(-0.6, 1, 0.35);
+      if (H.sh) {
+        const sun = sunAt(r.lat, r.lon, H.day, H.hr);
+        if (sun.h < Math.PI / 180) { parts.push(t("t3d.hsh.night")); }
+        else {
+          const f = H.rot * Math.PI / 180, cs = Math.cos(f), sn = Math.sin(f), w2 = (x, z) => [H.c[0] + x * cs + z * sn, H.c[1] - x * sn + z * cs];
+          const sx = Math.sin(sun.az), sz = -Math.cos(sun.az), k = 1 / Math.tan(sun.h);     // kierunek do Słońca w płaszczyźnie (x wschód, z południe)
+          light.position.set(sx * Math.cos(sun.h), Math.sin(sun.h), sz * Math.cos(sun.h));
+          const pts = C.slice(), up = [];
+          C.forEach(p => up.push([p, eave]));
+          (ridgeX ? [[-H.w / 2, 0], [H.w / 2, 0]] : [[0, -H.d / 2], [0, H.d / 2]]).forEach(([x, z]) => up.push([w2(x, z), H.h]));
+          for (const [p, z] of up) pts.push([p[0] - sx * z * k, p[1] - sz * z * k]);
+          const hull = convexHull(pts);
+          // wachlarz trójkątów od środka otoczki, każdy podzielony na drobne trójkąty (krawędź cienia dokładna, wnętrze leży na terenie)
+          let cx = 0, cz = 0; hull.forEach(([x, z]) => { cx += x; cz += z; }); cx /= hull.length; cz /= hull.length;
+          const vp = [], vi = [], put = (x, z) => { const hh = hAt(x, z); vp.push(x, ((hh == null ? lo : hh) - S.base) * e + 0.12, z); return vp.length / 3 - 1; };
+          for (let q = 0; q < hull.length; q++) {
+            const [ax, az] = hull[q], [bx, bz] = hull[(q + 1) % hull.length];
+            const n = Math.min(60, Math.max(1, Math.ceil(Math.max(Math.hypot(ax - cx, az - cz), Math.hypot(bx - cx, bz - cz), Math.hypot(bx - ax, bz - az)) / 0.6)));
+            const row = [];       // row[i][j]: punkt c + (i·(a − c) + j·(b − c)) / n, i + j ≤ n
+            for (let i = 0; i <= n; i++) { row.push([]); for (let j = 0; j <= n - i; j++) row[i].push(put(cx + (i * (ax - cx) + j * (bx - cx)) / n, cz + (i * (az - cz) + j * (bz - cz)) / n)); }
+            for (let i = 0; i < n; i++) for (let j = 0; j < n - i; j++) {
+              vi.push(row[i][j], row[i + 1][j], row[i][j + 1]);
+              if (j < n - i - 1) vi.push(row[i + 1][j], row[i + 1][j + 1], row[i][j + 1]);
+            }
+          }
+          if (vi.length) { const sgeo = new THREE.BufferGeometry(); sgeo.setAttribute("position", new THREE.Float32BufferAttribute(vp, 3)); sgeo.setIndex(vi); sg.add(new THREE.Mesh(sgeo, mShade)); }
+          H.shLen = H.h * k;
+          parts.push(t("t3d.hsh.v", { d: t("t3d.hday." + H.day), t: $("t3-hs-v").textContent, h: fmt(sun.h * 180 / Math.PI), l: fmt(H.shLen, H.shLen < 10 ? 1 : 0) }));
+        }
+      }
       info.textContent = parts.join(" "); info.dataset.st = cls;
       S.dirty = true;
     };
@@ -741,6 +805,10 @@ async function start(host, r, o, S, off) {
     S.houseFrame = frame;
     on.onchange = () => { H.on = on.checked; update(); if (H.on) frame(); };
     for (const [id, k] of Object.entries(sl)) $("t3-" + id).oninput = e => { H[k] = +e.target.value; update(); };
+    $("t3-hs").value = H.hr;
+    $("t3-h-sh").onchange = e => { H.sh = e.target.checked; update(); };
+    $("t3-hs").oninput = e => { H.hr = +e.target.value; update(); };
+    $("t3-h-shc").addEventListener("click", e => { const b = e.target.closest("[data-hday]"); if (b) { H.day = b.dataset.hday; update(); } });
     // kliknięcie terenu (bez przeciągania) przestawia bryłę
     let down = null;
     canvas.addEventListener("pointerdown", e => { down = [e.clientX, e.clientY, performance.now()]; });
