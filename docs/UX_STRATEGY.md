@@ -54,6 +54,18 @@ Done (7 Dec 2026). While the browser engine analyses Sentinel-2 scenes (~11–19
 
 Measured locally on `wrangler dev` (3 addresses): the first rows within ~1.5–2 s, 10 of 11 sources after ~4 s, full report after 11–19 s; each source requested once per address.
 
+## Premium direction: "Warstwice" (Dec 2026)
+
+Prototype and visual language: Claude design canvas "Landsight — kierunek premium". Contour lines are the brand motif: cartography at night (ink #0D1210, lichen #D9F26B) and paper by day (#EDE9DF, moss #3E5C12). Type: Bricolage Grotesque (light display, semibold accent), Inter, JetBrains Mono on dark frames only.
+
+Rollout:
+1. Tokens and typography (done): new palette for light and dark, frame tokens for map controls, motion tokens, PDF palette, removed stale `.kpis` rules.
+2. Home: hero with drawing contour lines, scroll reveals.
+3. Report: live assembly of sources, map fly-in, transitions between addresses (View Transitions with fallback).
+4. Per-plot contour mark from the DTM: loading state, PDF cover, share preview.
+
+Constraints: no new libraries, animate only transform and opacity, everything static under `prefers-reduced-motion`, WCAG AA, PL and EN text.
+
 ## Backlog
 
 | Priority | Item | Status |

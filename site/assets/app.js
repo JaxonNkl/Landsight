@@ -1008,7 +1008,7 @@ function drawPermits(g, r, ox, oy, s) {
   for (const it of [...P.items].reverse()) {
     const x = ox + it.x * s, y = oy + it.y * s, col = PM_GROUPS.find(q => q[0] === pmGroup(it))[1];
     g.beginPath(); g.arc(x, y, 10, 0, 7); g.fillStyle = col; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
-    g.fillStyle = "#fff"; g.font = "600 10px 'IBM Plex Mono', monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(it.n, x, y + .5);
+    g.fillStyle = "#fff"; g.font = "600 10px 'JetBrains Mono', monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(it.n, x, y + .5);
   }
 }
 function renderPermits(r) {
@@ -1420,7 +1420,7 @@ function drawView(g, r, ox, oy, s) {              // klin w kierunku widocznych 
   }
   const pv = vwPermits(r, st);
   for (const x of pv) { const px = ox + x.it.x * s, py = oy + x.it.y * s; g.beginPath(); g.arc(px, py, 10, 0, 7); g.fillStyle = x.risk === "full" ? "#D6336C" : x.risk === "part" ? "#E8590C" : "#8B95A7"; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
-    g.fillStyle = "#fff"; g.font = "600 10px 'IBM Plex Mono', monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(x.it.n, px, py + .5); }
+    g.fillStyle = "#fff"; g.font = "600 10px 'JetBrains Mono', monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(x.it.n, px, py + .5); }
   g.restore();
 }
 // ---------- osuwiska: System Osłony Przeciwosuwiskowej PIG-PIB (OGC API Features INSPIRE „Zagrożenia geologiczne”, CORS) ----------
@@ -2286,12 +2286,12 @@ function draw() {
   drawParcel(r, ox, oy, s);
   const px = ox + r.pin[0] * n * s, py = oy + r.pin[1] * n * s, rad = 50 * s;
   ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
-  ctx.font = "500 10.5px 'IBM Plex Mono', monospace"; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText("500 m", px + rad * 0.72 + 4, py - rad * 0.72);
+  ctx.font = "500 10.5px 'JetBrains Mono', monospace"; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText("500 m", px + rad * 0.72 + 4, py - rad * 0.72);
   ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fillStyle = "rgba(36,64,214,.35)"; ctx.fill();
-  ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = "#2440D6"; ctx.stroke();
+  ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = "#0D1210"; ctx.stroke();
   if (layer === "change") r.patches.forEach((p, i) => { const x = ox + p.x * n * s, y = oy + p.y * n * s;
     ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fillStyle = "#FF4D3D"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
-    ctx.fillStyle = "#fff"; ctx.font = "600 10.5px 'IBM Plex Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5); });
+    ctx.fillStyle = "#fff"; ctx.font = "600 10.5px 'JetBrains Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5); });
   if (gl) glApply();   // nazwy ulic: nad zdjęciem z MapLibre ostre na każdym przybliżeniu, nad obrazem z Sentinel-2 rysowane na nakładce
   if (!gl || GL.opaque) drawLabels(ox, oy, s);
   const L = layerDef(layer);
@@ -3162,7 +3162,7 @@ function mapImage(r, layer, yi, px, labels = false, zoom = 1) {   // obraz warst
   if (labels && LBL.key === r.id) drawLabels(ox, oy, s, x, 1);
   if (zoom === 1) { x.lineWidth = px / 160; x.strokeStyle = "rgba(0,0,0,.45)"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke();
     x.setLineDash([px / 70, px / 90]); x.lineWidth = px / 260; x.strokeStyle = "#fff"; x.beginPath(); x.arc(cx, cy, 50 * s, 0, 7); x.stroke(); x.setLineDash([]); }
-  x.beginPath(); x.arc(cx, cy, px / 70, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = px / 200; x.strokeStyle = "#2440D6"; x.stroke();
+  x.beginPath(); x.arc(cx, cy, px / 70, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = px / 200; x.strokeStyle = "#0D1210"; x.stroke();
   try { return c.toDataURL("image/jpeg", 0.9); } catch (e) { return labels ? mapImage(r, layer, yi, px, false) : ""; }
 }
 async function exportPdf() {
@@ -3181,8 +3181,8 @@ async function exportPdf() {
     const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
     doc.addFileToVFS("Inter-Regular.ttf", reg); doc.addFont("Inter-Regular.ttf", "Inter", "normal");
     doc.addFileToVFS("Inter-Bold.ttf", bold); doc.addFont("Inter-Bold.ttf", "Inter", "bold");
-    const C = { ink: [13, 21, 36], ink2: [75, 86, 106], ink3: [123, 133, 152], line: [220, 226, 235], sunk: [241, 243, 246], accent: [36, 64, 214],
-      good: [22, 131, 79], warn: [168, 100, 0], bad: [192, 52, 43], goodBg: [227, 243, 234], warnBg: [251, 240, 220], badBg: [251, 230, 228] };
+    const C = { ink: [13, 18, 16], ink2: [61, 70, 63], ink3: [83, 92, 84], line: [211, 205, 191], sunk: [237, 233, 223], accent: [62, 92, 18],
+      good: [63, 106, 34], warn: [143, 82, 0], bad: [176, 46, 28], goodBg: [226, 235, 207], warnBg: [244, 230, 204], badBg: [245, 222, 214] };
     const M = 14, W = 210 - 2 * M; let y = 0;
     const font = (size, w = "normal", col = C.ink) => { doc.setFont("Inter", w); doc.setFontSize(size); doc.setTextColor(...col); };
     const lh = size => size * 0.3528 * 1.4;
