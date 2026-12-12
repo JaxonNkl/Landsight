@@ -481,6 +481,8 @@ async function start(host, r, o, S, off) {
   const stem = new THREE.Mesh(new THREE.CylinderGeometry(a.w * 0.0018, a.w * 0.0018, 1, 8), pinMat); stem.position.y = 0.5;
   const head = new THREE.Mesh(new THREE.SphereGeometry(a.w * 0.0075, 20, 14), pinMat);
   S.pin.add(stem, head); S.pinStem = stem; S.pinHead = head; scene.add(S.pin);
+  S.pinOff = !!(r.parcel && r.parcel.ring && r.parcel.ring.length > 2);   // działkę zaznacza obrys na terenie: pinezka zasłaniałaby widok
+  S.pin.visible = !S.pinOff;
   S.pinIJ = [M / 2, M / 2];
   if (r.pin && !plot) S.pinIJ = [r.pin[0] * M, r.pin[1] * M];     // w zbliżeniu pinezka jest w środku okna
 
@@ -719,7 +721,7 @@ async function start(host, r, o, S, off) {
       return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => { const lx = u * H.w / 2, lz = v * H.d / 2; return [H.c[0] + lx * cs + lz * sn, H.c[1] - lx * sn + lz * cs]; }); };
     const update = () => {
       for (const [id, k] of Object.entries(sl)) $("t3-" + id + "-v").textContent = k === "rot" ? `${fmt(H.rot)}°` : `${fmt(H[k], H[k] % 1 ? 1 : 0)} m`;
-      ctl.hidden = !H.on; g.visible = H.on; S.pin.visible = !H.on;
+      ctl.hidden = !H.on; g.visible = H.on; S.pin.visible = !H.on && !S.pinOff;
       g.traverse(m => m.geometry && m.geometry.dispose()); g.clear();
       sg.traverse(m => m.geometry && m.geometry.dispose()); sg.clear();
       $("t3-h-shc").hidden = !H.sh; $("t3-h-sh").checked = H.sh;
