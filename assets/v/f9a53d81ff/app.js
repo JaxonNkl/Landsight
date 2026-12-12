@@ -96,7 +96,7 @@ function route() {
     const anchor = document.getElementById(h);
     if (h === "szukaj") { window.scrollTo({ top: 0, behavior: "instant" }); setTimeout(() => { const q = $("hq"); if (q) q.focus(); }, 30); }
     else if (anchor && !anchor.classList.contains("view")) setTimeout(() => anchor.scrollIntoView({ block: "start" }), 30); else window.scrollTo({ top: 0, behavior: "instant" });
-    if (view === "demo") { if (!mapReady) initDemo(); else resizeMap(); }
+    if (view === "demo") { if (!mapReady) initDemo(); else resizeMap(); } else setExplore(false);
     if (view === "porownaj") { renderCmp.t0 = 0; renderCmp(); }
   };
   // zmiana widoku (strona główna, raport, porównanie) z płynnym przejściem View Transitions; bez wsparcia albo przy ograniczeniu ruchu od razu
@@ -335,6 +335,38 @@ function bindIntent(root) {
       pick(n.dataset.int); }); });
   applyIntent();
 }
+// tryb „Eksploruj”: mapa (albo widok 3D) na cały ekran, obok szuflada z listą kontrolną i legendą warstwy (na telefonie pod mapą)
+const XPL = { on: false }, XPL_IC = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M1.5 5V1.5H5M9 1.5h3.5V5M12.5 9v3.5H9M5 12.5H1.5V9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function setExplore(on) {
+  const map = document.querySelector("#v-demo .map"); if (!map || on === XPL.on) return; XPL.on = on;
+  map.classList.toggle("explore", on); document.documentElement.classList.toggle("xpl-on", on);
+  let d = $("xpl-d");
+  if (on) {
+    if (!d) { d = document.createElement("aside"); d.id = "xpl-d"; d.className = "xpl-d"; map.appendChild(d); }
+    XPL.back = document.activeElement; d.hidden = false;
+    d.innerHTML = `<div class="xpl-h"><b>${esc(t("xpl.title"))}</b><button type="button" class="xpl-x" id="xpl-x">${esc(t("xpl.close"))} <kbd>Esc</kbd></button></div><p class="xpl-head" id="xpl-head"></p><ul class="xpl-list" id="xpl-list"></ul><div class="xpl-lg" id="xpl-lg"></div>`;
+    $("xpl-lg").append($("legend"), $("layer-note"));   // legenda warstwy przechodzi do szuflady (te same węzły, więc rysowanie warstw dalej je aktualizuje)
+    $("xpl-x").onclick = () => setExplore(false);
+    $("xpl-list").addEventListener("click", e => { const b = e.target.closest("[data-xgo]"); if (!b) return; stopPlay(); if (state.t3) set3d(false); setLayer(b.dataset.xgo); renderXpl(R[state.loc]); });
+    if (!XPL.key) { XPL.key = true; addEventListener("keydown", e => { if (e.key === "Escape" && XPL.on && !e.defaultPrevented && !document.querySelector("#layers .lyr-pop:not([hidden])")) setExplore(false); }); }
+    renderXpl(R[state.loc]); $("xpl-x").focus({ preventScroll: true });
+  } else {
+    const at = map.querySelector(".map-readout"); map.insertBefore($("legend"), at); map.insertBefore($("layer-note"), at);
+    if (d) { d.hidden = true; d.innerHTML = ""; }
+    if (XPL.back && XPL.back.isConnected) XPL.back.focus({ preventScroll: true });
+    requestAnimationFrame(() => map.scrollIntoView({ block: "nearest" }));
+  }
+  document.querySelectorAll("[data-xpl]").forEach(b => b.setAttribute("aria-pressed", on));
+  resizeMap();
+}
+function renderXpl(r, I, head) {
+  if (!XPL.on || !r || state.loc !== r.id || !$("xpl-list")) return;
+  I = I || byIntent(verdictItems(r)); const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, has = id => !!document.querySelector(`#layers [data-layer="${id}"]`);
+  if (head) { $("xpl-head").className = "xpl-head " + head[0]; $("xpl-head").textContent = head[1]; }
+  $("xpl-list").innerHTML = I.map(i => { const go = i.go && has(i.go) ? i.go : "";
+    return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small></div>` +
+      (go ? `<button type="button" class="xpl-go" data-xgo="${go}" aria-pressed="${state.layer === go && !state.t3}" aria-label="${esc(t("vd.onMap") + ": " + t("vd.k." + i.k))}">${esc(t("xpl.show"))}</button>` : "") + `</li>`; }).join("");
+}
 // ---------- start ----------
 // ruch na stronie głównej: warstwice terenu w hero (assets/img/topo.svg, scripts/hero_contours.py) i odsłanianie przy przewijaniu
 let topoSvg = null, rvObs = null;
@@ -417,7 +449,7 @@ const ISOK_LAYER = { id: "isok", sw: "linear-gradient(90deg,#9ED8F5,#1F4FD1)" };
 const layerDef = id => id === "isok" ? ISOK_LAYER : id === "event" ? EVENT_LAYER : LAYERS.find(l => l.id === id);
 
 // ---------- demo ----------
-let mapReady = false, cv, ctx, dpr = 1, size = 600, comp = {}, playing = null, hover = null;
+let mapReady = false, cv, ctx, dpr = 1, size = 600, sizeH = 600, comp = {}, playing = null, hover = null;
 function renderChips() {
   if (!$("loc-chips")) return;
   $("loc-chips").innerHTML = LOCS.map(id => `<button class="chip" data-loc="${id}" aria-pressed="${state.loc === id}"><span class="dot" style="background:${gradeColor(R[id].scores.total)}"></span>${esc(locName(id))}</button>`).join("");
@@ -435,12 +467,12 @@ function initDemo() {
   else selectLoc(LOCS.includes(h) ? h : (LOCS.includes(saved) ? saved : state.loc), true);
 }
 function resizeMap() {
-  if (!cv) return; const b = $("stage").getBoundingClientRect(); if (!b.width) return;
-  dpr = Math.min(window.devicePixelRatio || 1, 2); size = b.width; cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.width * dpr); glResize(); draw();
+  if (!cv) return; const st = $("stage"), b = { width: st.clientWidth, height: st.clientHeight }; if (!b.width) return;   // bez transform animacji wejścia (getBoundingClientRect je wlicza)
+  dpr = Math.min(window.devicePixelRatio || 1, 2); size = b.width; sizeH = b.height || b.width; cv.width = Math.round(size * dpr); cv.height = Math.round(sizeH * dpr); glResize(); draw();   // w trybie „Eksploruj” kadr nie jest kwadratem
 }
 async function selectLoc(id, force) {
   if (!R[id]) return; if (!force && state.loc === id && mapReady && comp.id === id) return;
-  if (state.loc !== id) { state.layer = "aerial"; if (state.t3) set3d(false); }   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego (i mapy 2D)
+  if (state.loc !== id) { state.layer = "aerial"; if (state.t3) set3d(false); setExplore(false); }   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego (i mapy 2D)
   state.loc = id; if (!isDyn(id)) ls.set("landsight.loc", id); const r = R[id];
   if (!mapReady) return;
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) { glSetLoc(r); glFlyIn(); }
@@ -518,7 +550,8 @@ function renderLayers(r) {
     `<div class="lyr-dd"><button class="lyr lyr-menu" data-more="1" aria-haspopup="true" aria-expanded="${!!state.moreLayers}"></button>` +
     `<div class="lyr-pop" role="menu"${state.moreLayers ? "" : " hidden"}>` + groups.map(([g, a]) => `<div class="lyr-g"><p>${esc(t("lyg." + g))}</p>` +
       a.map(l => `<button class="lyr-i" role="menuitemradio" data-layer="${l.id}" aria-pressed="${state.layer === l.id}" aria-checked="${state.layer === l.id}">${lySw(l)}<span>${esc(t("ly." + l.id))}</span></button>`).join("") + `</div>`).join("") + `</div></div>` +
-    `<button class="lyr lyr-3d" data-t3d="1" aria-pressed="${!!state.t3}" title="${esc(t("ly.3dLabel"))}" aria-label="${esc(t("ly.3dLabel"))}">${esc(t("ly.3d"))}</button>`;
+    `<button class="lyr lyr-3d" data-t3d="1" aria-pressed="${!!state.t3}" title="${esc(t("ly.3dLabel"))}" aria-label="${esc(t("ly.3dLabel"))}">${esc(t("ly.3d"))}</button>` +
+    `<button class="lyr lyr-xpl" data-xpl="1" aria-pressed="${XPL.on}" title="${esc(t("xpl.btn"))}" aria-label="${esc(t("xpl.btn"))}">${XPL_IC}</button>`;
   setLayer(state.layer);
 }
 // przycisk menu pokazuje nazwę wybranej warstwy z menu (albo „Więcej warstw”)
@@ -552,6 +585,7 @@ function setLayer(id) {
   if (!cmpOK) { $("cmp").checked = false; state.cmp = false; }
   const r = R[state.loc];
   $("layer-note").textContent = id === "event" && r.event ? t("ln.event", { d: dateFmt(r.event.date), p: evPre(r) }) : t("ln." + id); renderLegend(id); draw();
+  if (XPL.on) document.querySelectorAll("#xpl-list [data-xgo]").forEach(b => b.setAttribute("aria-pressed", b.dataset.xgo === id && !state.t3));
 }
 function renderLegend(id) {
   const g = (lut, a = 0, b = 255) => { const s = []; for (let i = a; i <= b; i += (b - a) / 8) { const k = Math.round(i) * 4; s.push(`rgb(${LUT[lut][k]},${LUT[lut][k + 1]},${LUT[lut][k + 2]})`); } return `linear-gradient(90deg,${s.join(",")})`; };
@@ -1539,10 +1573,10 @@ function drawView(g, r, ox, oy, s) {              // klin w kierunku widocznych 
     const a = st.main.top.az + st.conv, sx = Math.sin(a), sy = -Math.cos(a);
     g.setLineDash([6, 5]); g.lineWidth = 2; g.strokeStyle = "#fff"; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + sx * R, cy + sy * R); g.stroke(); g.setLineDash([]);
     g.font = "600 11px Inter, sans-serif"; g.textBaseline = "middle";
-    for (const b of st.main.block) { if (b.d < 100) continue; const x = cx + sx * b.d / 10 * s, y = cy + sy * b.d / 10 * s; if (x < 0 || y < 0 || x > size || y > size) continue;
+    for (const b of st.main.block) { if (b.d < 100) continue; const x = cx + sx * b.d / 10 * s, y = cy + sy * b.d / 10 * s; if (x < 0 || y < 0 || x > size || y > sizeH) continue;
       g.beginPath(); g.arc(x, y, 4, 0, 7); g.fillStyle = "#fff"; g.fill();
       const txt = `${b.d} m: ≥ ${fmt(b.top, 0)} m`, w = g.measureText(txt).width + 12; g.fillStyle = "rgba(13,21,36,.82)"; g.fillRect(x + 8, y - 10, w, 20); g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(txt, x + 14, y + 0.5); }
-    const lx = Math.max(60, Math.min(size - 60, cx + sx * Math.min(R, size * 0.42))), ly = Math.max(24, Math.min(size - 24, cy + sy * Math.min(R, size * 0.42)));
+    const lx = Math.max(60, Math.min(size - 60, cx + sx * Math.min(R, size * 0.42))), ly = Math.max(24, Math.min(sizeH - 24, cy + sy * Math.min(R, size * 0.42)));
     const lab = `${st.main.top.name} · ${fmt(st.main.top.d / 1000, 0)} km`; g.font = "600 12.5px Inter, sans-serif"; const w = g.measureText(lab).width + 16;
     g.fillStyle = "rgba(36,64,214,.92)"; g.fillRect(lx - w / 2, ly - 12, w, 24); g.fillStyle = "#fff"; g.textAlign = "center"; g.fillText(lab, lx, ly + 0.5);
   }
@@ -2369,7 +2403,7 @@ function renderVerdict(r) {
   $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
     I.map(i => { const d = detailOf(i.k); return `<li class="${i.st}${popOf(r.id, i.k, i.st)}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small>${d || i.go || i.retry ? `<span class="vd-go">${d ? `<a href="#${d}" data-sec="${d}">${esc(t("vd.more"))}</a>` : ""}${i.go ? `<a href="#" data-goto="${i.go}">${esc(t("vd.onMap"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</span>` : ""}</div></li>`; }).join("") +
     `</ul><p class="vd-foot">${esc(t("vd.foot"))}</p>`;
-  renderBrief(r, I, head, wait); renderKpis(I); syncRnav();
+  renderBrief(r, I, head, wait); renderKpis(I); syncRnav(); renderXpl(r, I, head);
   $("verdict-b").querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
   $("verdict-b").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); const g = a.dataset.goto;
     if (g === "mpzp" || g === "permits") { const sec = $(g); if (g === "mpzp" && sec) return sec.scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -2380,7 +2414,7 @@ function view() {
     const n = R[state.loc].px, m = GL.map, c = m.getCenter(), [gx, gy] = GL.toGrid(c.lng, c.lat), d = n / 2 ** (m.getZoom() - GL.fit) / 4;
     const p0 = m.project(GL.toLL(gx - d, gy - d)), p1 = m.project(GL.toLL(gx + d, gy + d)), sx = (p1.x - p0.x) / (2 * d), sy = (p1.y - p0.y) / (2 * d);
     const s = (sx + sy) / 2; return { s, ox: (p0.x + p1.x) / 2 - gx * s, oy: (p0.y + p1.y) / 2 - gy * s, n }; }
-  const n = R[state.loc].px, s = size / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: size / 2 - state.cy * s, n }; }
+  const n = R[state.loc].px, s = Math.min(size, sizeH) / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: sizeH / 2 - state.cy * s, n }; }
 function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
 const yearOK = (r, yi) => !!(IMGS[`${r.id}/rgb_${r.years[yi].year}.jpg`] && ARRV[`${r.id}/ndvi_${r.years[yi].year}.png`]);
 function draw() {
@@ -2392,14 +2426,14 @@ function draw() {
   const waitAer = (layer === "aerial" || OVL[layer]) && (gl ? (!GL.ok[r.id] || GL.aerBusy) && !glBad(r) : !aerBest(r) && !(AER.id === r.id && AER.failed));
   const waitDet = (layer === "relief" && RELHI[r.id] && RELHI[r.id].busy) || (layer === "isok" && ISOKHI[r.id] && ISOKHI[r.id].busy) || (layer === "mpzp" && MPT[r.id] && MPT[r.id].busy) || (layer === "permits" && PERMITS[r.id] && PERMITS[r.id].busy) || (layer === "heat" && LST[r.id] && LST[r.id].busy) || (layer === "view" && VIEW[r.id] && VIEW[r.id].busy) || (layer === "slide" && SLIDE[r.id] && SLIDE[r.id].busy) || (layer === "media" && MEDIA[r.id] && MEDIA[r.id].busy) || (layer === "sun" && SUNS[r.id] && SUNS[r.id].busy) || (layer === "noise" && OSM[r.id] && OSM[r.id].busy) || (layer === "osm" && OSM[r.id] && OSM[r.id].busy);
   $("aer-load").hidden = !(waitAer || waitDet); $("aer-load-t").textContent = t(waitDet ? ({ mpzp: "lg.mpzpWait", permits: "pm.wait", heat: "lg.lstWait", view: "vw.wait", slide: "vd.slideWait", media: "md.wait", osm: "osm.wait", noise: "osm.wait", sun: "sun.loading" }[layer] || "lg.detailWait") : "lg.aerialWait");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, size); GL.dim = null; GL.opaque = false; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (gl) { ctx.clearRect(0, 0, size, sizeH); GL.dim = null; GL.opaque = false; } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, sizeH); }
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = state.zoom > 2.5 ? "low" : "high";
   let left = "", right = "";
   const yi = yearOK(r, state.yi) ? state.yi : r.years.length - 1;   // rok jeszcze się wczytuje: na chwilę ostatni
   if (state.cmp && (layer === "rgb" || layer === "ndvi" || layer === "event")) {
     paintLayer(ctx, dpr, r, layer === "event" ? "event-pre" : layer, 0, ox, oy, s);
-    const sx = size * state.split; ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, size - sx, size); ctx.clip(); paintLayer(ctx, dpr, r, layer, yi, ox, oy, s); ctx.restore();
-    ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, size); ctx.beginPath(); ctx.arc(sx, size / 2, 14, 0, Math.PI * 2); ctx.fill();
+    const sx = size * state.split; ctx.save(); ctx.beginPath(); ctx.rect(sx, 0, size - sx, sizeH); ctx.clip(); paintLayer(ctx, dpr, r, layer, yi, ox, oy, s); ctx.restore();
+    ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, sizeH); ctx.beginPath(); ctx.arc(sx, sizeH / 2, 14, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
     left = layer === "event" ? evPre(r) : String(r.years[0].year); right = layer === "event" ? dateFmt(r.event.date) : String(r.years[state.yi].year);
   } else paintLayer(ctx, dpr, r, layer, yi, ox, oy, s);
@@ -2408,7 +2442,7 @@ function draw() {
   if (!sh.hidden) { sh.style.left = (size * state.split) + "px"; sh.setAttribute("aria-valuenow", Math.round(state.split * 100)); }
   if (CA) {   // linia podziału nad dwiema mapami ze zdjęciami lotniczymi
     const sx = size * state.split;
-    ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, size); ctx.beginPath(); ctx.arc(sx, size / 2, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.fillRect(sx - 1, 0, 2, sizeH); ctx.beginPath(); ctx.arc(sx, sizeH / 2, 14, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#0D1524"; ctx.font = "600 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⟷", sx, size / 2 + 1);
     left = String(CA.list[CA.l || 0].y); right = String(CA.list[CA.i].y);
   }
@@ -2701,7 +2735,7 @@ function glSetLoc(r) {
   const toLL = (gx, gy) => inv.forward([b0 + gx * kx, b3 - gy * ky]);
   map.jumpTo({ center: toLL(n / 2, n / 2), zoom: 12, bearing });
   const a = map.project(toLL(0, 0)), b = map.project(toLL(n, 0));
-  Object.assign(GL, { n, fit: 12 + Math.log2(size / Math.hypot(b.x - a.x, b.y - a.y)), ll0: toLL(0, 0), ll1: toLL(n, 0), toLL,
+  Object.assign(GL, { n, fit: 12 + Math.log2(Math.min(size, sizeH) / Math.hypot(b.x - a.x, b.y - a.y)), ll0: toLL(0, 0), ll1: toLL(n, 0), toLL,
     toGrid: (lng, lat) => { const [X, Y] = fwd.forward([lng, lat]); return [(X - b0) / kx, (b3 - Y) / ky]; } });
   map.setMinZoom(GL.fit - 0.01); map.setMaxZoom(GL.fit + 4);
   GL.id = r.id; map.jumpTo({ zoom: GL.fit }); state.zoom = 1;
@@ -2808,6 +2842,7 @@ function bindMap() {
   $("lbl").addEventListener("change", e => { LBL.on = e.target.checked; ls.set("landsight.labels", LBL.on ? "1" : "0"); $("lbl-attr").hidden = !LBL.on; draw(); });
   $("layers").addEventListener("click", e => {
     if (e.target.closest("[data-more]")) { state.moreLayers = !state.moreLayers; syncLayerMenu(); if (state.moreLayers) document.querySelector("#layers .lyr-i")?.focus({ preventScroll: true }); return; }
+    if (e.target.closest("[data-xpl]")) { state.moreLayers = false; syncLayerMenu(); setExplore(!XPL.on); return; }
     if (e.target.closest("[data-t3d]")) { state.moreLayers = false; syncLayerMenu(); stopPlay(); set3d(!state.t3); return; }
     const b = e.target.closest("[data-layer]"); if (b) { stopPlay(); state.moreLayers = false; if (state.t3) set3d(false); setLayer(b.dataset.layer); } });
   const closeMenu = f => { if (!state.moreLayers) return; state.moreLayers = false; syncLayerMenu(); if (f) document.querySelector("#layers .lyr-menu")?.focus(); };
@@ -2816,11 +2851,11 @@ function bindMap() {
   $("year").addEventListener("input", e => { stopPlay(); setYi(+e.target.value); updateReadout(hover); });
   $("cmp").addEventListener("change", e => { state.cmp = e.target.checked; state.split = 0.5; draw(); });
   $("play").addEventListener("click", () => playing ? stopPlay() : startPlay());
-  const zoomAt = (f, sx = size / 2, sy = size / 2) => {
+  const zoomAt = (f, sx = size / 2, sy = sizeH / 2) => {
     if (GLON()) return GL.map.easeTo({ zoom: GL.map.getZoom() + Math.log2(f), around: GL.map.unproject([sx, sy]), duration: 250 });
     const { s, ox, oy } = view(), dx = (sx - ox) / s, dy = (sy - oy) / s;
-    state.zoom = Math.max(1, Math.min(state.layer === "media" ? 10 : 6, state.zoom * f)); const s2 = size / R[state.loc].px * state.zoom;
-    state.cx = dx - (sx - size / 2) / s2; state.cy = dy - (sy - size / 2) / s2; draw(); };
+    state.zoom = Math.max(1, Math.min(state.layer === "media" ? 10 : 6, state.zoom * f)); const s2 = Math.min(size, sizeH) / R[state.loc].px * state.zoom;
+    state.cx = dx - (sx - size / 2) / s2; state.cy = dy - (sy - sizeH / 2) / s2; draw(); };
   $("z-in").onclick = () => zoomAt(1.6); $("z-out").onclick = () => zoomAt(1 / 1.6);
   $("z-0").onclick = () => { const n = R[state.loc].px; if (GLON()) return zoomTo(n / 2, n / 2, 1, true); state.zoom = 1; draw(); };
   cv.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const b = cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
@@ -2841,7 +2876,7 @@ function bindMap() {
   $("stage").addEventListener("pointermove", e => { if (e.target !== cv && !e.target.closest(".gl")) { hover = null; pending.d = null; return schedule(); }   // przyciski i podpisy na mapie
     const d = toData(e);
     if (drag && drag.split) state.split = Math.max(0.02, Math.min(0.98, d.sx / size));
-    else if (drag) { const s = size / R[state.loc].px * state.zoom; state.cx = drag.cx - (e.clientX - drag.x) / s; state.cy = drag.cy - (e.clientY - drag.y) / s; }
+    else if (drag) { const s = Math.min(size, sizeH) / R[state.loc].px * state.zoom; state.cx = drag.cx - (e.clientX - drag.x) / s; state.cy = drag.cy - (e.clientY - drag.y) / s; }
     hover = e.pointerType === "mouse" || !drag ? d : null; pending.d = d; pending.redraw ||= !!drag; schedule(); });
   const end = () => { drag = null; $("stage").classList.remove("dragging"); };
   cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
