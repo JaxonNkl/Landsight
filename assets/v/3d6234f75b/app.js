@@ -2797,7 +2797,7 @@ async function loadAerTime(r) {
   await apiReady;
   const crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, ll = proj4(crs, "EPSG:4326", [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)]);
   const m = proj4("EPSG:4326", "EPSG:3857").forward(ll), h = 250 / Math.cos(ll[1] * Math.PI / 180), bb = [m[0] - h, m[1] - h, m[0] + h, m[1] + h];
-  const done = () => { S.i = Math.max(0, S.list.length - 1); S.busy = false; if (state.loc === r.id && state.layer === "aerial") setLayer("aerial"); };
+  const done = () => { S.i = Math.max(0, S.list.length - 1); S.busy = false; if (state.loc === r.id && state.layer === "aerial") setLayer("aerial"); loadHist(r); };
   // lista roczników zapamiętana w tej przeglądarce (30 dni): pasek od razu, miniatury z cache Workera / przeglądarki
   try { const c = JSON.parse(ls.get(AERT_KEY(r.id)) || "null");
     if (c && Date.now() - c.t < AERT_TTL && Array.isArray(c.y) && c.y.length > 1 && c.y.every(Number.isInteger)) {
@@ -2817,6 +2817,44 @@ async function loadAerTime(r) {
     if (!prev || d > 4) { S.list.push({ y: e.y, th: URL.createObjectURL(e.b) }); prev = e; } }   // miniatura zostaje na pasku roczników
   if (S.list.length > 1) ls.set(AERT_KEY(r.id), JSON.stringify({ t: Date.now(), y: S.list.map(e => e.y) }));
   done();
+}
+// ---------- historia działki: te same roczniki ortofotomapy, wycinek samej działki (z zapasem 12 m) ----------
+// Bez automatycznego wykrywania zmian: naloty z różnych pór roku i kamer dawały fałszywe „zmiany” (zieleń skakała 89 → 9 → 84%),
+// więc pokazujemy same wycinki z obrysem; kliknięcie otwiera ten rocznik na mapie (warstwa „Zdjęcie lotnicze”, suwak lat).
+const HIST = window.LS_HIST = {}, HI_PX = 128;
+async function loadHist(r) {
+  const A = AERT[r.id]; if (HIST[r.id] || !A || A.busy || A.list.length < 2 || !window.proj4) { if (state.loc === r.id) renderHist(r); return; }
+  const st = HIST[r.id] = { busy: true }; if (state.loc === r.id) renderHist(r);
+  try {
+    const G = plotRingM(r), crs = utmCrs(r), to = p => proj4("EPSG:4326", "EPSG:3857").forward(proj4(crs, "EPSG:4326", p));
+    const ring = (G.ring || Array.from({ length: 24 }, (_, k) => [G.pin[0] + 15 * Math.cos(k * Math.PI / 12), G.pin[1] + 15 * Math.sin(k * Math.PI / 12)])).map(to);
+    const xs = ring.map(p => p[0]), ys = ring.map(p => p[1]), k = 1 / Math.cos(proj4(crs, "EPSG:4326", G.pin)[1] * D2R);      // metry Merkatora na metr w terenie
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, h = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 12 * k;
+    const bb = [cx - h, cy - h, cx + h, cy + h], P = ring.map(([x, y]) => [(x - bb[0]) / (2 * h) * HI_PX, (bb[3] - y) / (2 * h) * HI_PX]);
+    const Y = (await Promise.all(A.list.map(async (e, i) => { try { return { y: e.y, i, url: URL.createObjectURL(await aerFetch(aerialUrl(bb, HI_PX, e.y), null, API ? 1 : 3)) }; } catch (x) { return null; } }))).filter(Boolean);
+    if (Y.length < 2) throw new Error("few years");
+    Object.assign(st, { ok: true, years: Y, P, plot: !!G.ring, side: Math.round(2 * h / k) });
+  } catch (e) { st.failed = true; }
+  st.busy = false; if (state.loc === r.id) renderHist(r);
+}
+function renderHist(r) {
+  const el = $("hist"); if (!el || state.loc !== r.id) return;
+  const A = AERT[r.id], st = HIST[r.id], b = $("hist-b");
+  if (A && !A.busy && A.list.length < 2) { el.hidden = true; return; }   // brak archiwum (albo jeden nalot): panelu nie ma
+  el.hidden = false;
+  if (!st || st.busy) { b.innerHTML = skel(t("hi.wait")); return; }
+  if (!st.ok) { el.hidden = true; return; }
+  const ring = `<svg viewBox="0 0 ${HI_PX} ${HI_PX}" aria-hidden="true"><polygon points="${st.P.map(p => p.map(v => v.toFixed(1)).join(",")).join(" ")}"/></svg>`, Y = st.years;
+  let h = `<p class="vw-head"><b>${esc(t("hi.head", { n: Y.length, a: Y[0].y, b: Y[Y.length - 1].y }))}</b></p>`;
+  h += `<div class="hi-strip">${Y.map(e => `<button type="button" data-hyi="${e.i}" aria-label="${esc(t("hi.alt", { y: e.y }))}"><span class="hi-img"><img src="${e.url}" alt="" width="${HI_PX}" height="${HI_PX}" loading="lazy">${ring}</span><span class="hi-y">${e.y}</span></button>`).join("")}</div>`;
+  h += `<p class="pog-law">${esc(t(st.plot ? "hi.note" : "hi.notePt", { m: st.side }))}</p><div class="mp-foot"><span>${esc(t("hi.src"))}</span></div>`;
+  b.innerHTML = h;
+}
+function bindHist() {
+  $("hist").addEventListener("click", e => { const btn = e.target.closest("[data-hyi]"), r = R[state.loc]; if (!btn || !r) return;
+    if (state.layer !== "aerial") setLayer("aerial");
+    goSec("v-demo-map");
+    if (aerT(r)) { stopPlay(); setYi(+btn.dataset.hyi); } });
 }
 const aerT = r => (GLON() && r && state.layer === "aerial" && AERT[r.id] && AERT[r.id].list.length > 1 ? AERT[r.id] : null);
 // suwak lat: lata zdjęć lotniczych albo lata scen Sentinel-2
@@ -3143,7 +3181,7 @@ function renderReport(r) {
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
-  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderAir(r); renderNoise(r); renderPriv(r); renderView(r); renderVerdict(r);
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderAir(r); renderNoise(r); renderPriv(r); renderHist(r); renderView(r); renderVerdict(r);
   $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
@@ -3800,7 +3838,7 @@ function bindPdf() {
   $("pdf-wrap").addEventListener("keydown", e => { if (e.key === "Escape" && !$("pdf-sec").hidden) { e.stopPropagation(); pdfSecOpen(false); $("pdf-opt").focus(); } });
 }
 function bindDynamic() {
-  bindPdf();
+  bindPdf(); bindHist();
   $("dyn-retry").addEventListener("click", () => lastReq && startDynamic(lastReq.lat, lastReq.lon, lastReq.label));
   $("gen").addEventListener("click", e => { const b = e.target.closest("[data-gen]"); if (b) $(b.dataset.gen === "retry" ? "dyn-retry" : "dyn-close").click(); });
   $("dyn-close").addEventListener("click", () => { cancelDyn(); if (/^r-/.test(location.hash.slice(1)) && !R[location.hash.slice(1)]) location.hash = state.loc; });
