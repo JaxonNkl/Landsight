@@ -3444,13 +3444,29 @@ function mapImage(r, layer, yi, px, labels = false, zoom = 1) {   // obraz warst
   x.beginPath(); x.arc(cx, cy, px / 70, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = px / 200; x.strokeStyle = "#0D1210"; x.stroke();
   try { return c.toDataURL("image/jpeg", 0.9); } catch (e) { return labels ? mapImage(r, layer, yi, px, false) : ""; }
 }
+// wybór sekcji PDF: okładka z listą kontrolną i źródła są zawsze; pozostałe sekcje można wyłączyć (localStorage, lista wyłączonych)
+const PDF_SEC = ["map", "summary", "layers", "official", "t3d", "charts"];
+const pdfOff = () => { try { const a = JSON.parse(localStorage.getItem("landsight.pdfsec") || "[]"); return Array.isArray(a) ? a.filter(k => PDF_SEC.includes(k)) : []; } catch (e) { return []; } };
+const pdfOn = k => !pdfOff().includes(k);
+function renderPdfSec() {
+  const box = $("pdf-sec"), off = pdfOff();
+  box.innerHTML = `<p class="pdf-sec-h" id="pdf-sec-h">${t("pdf.sec.title")}</p>` +
+    PDF_SEC.map(k => `<label class="pdf-sec-i"><input type="checkbox" data-psec="${k}"${off.includes(k) ? "" : " checked"}${k === "t3d" && !window.WebGL2RenderingContext ? " disabled" : ""}><span>${t("pdf.sec." + k)}</span></label>`).join("") +
+    `<p class="pdf-sec-n">${t("pdf.sec.always")}</p>`;
+}
+function pdfSecOpen(on) {
+  const box = $("pdf-sec"), b = $("pdf-opt"); if (on === box.hidden) { if (on) renderPdfSec(); box.hidden = !on; b.setAttribute("aria-expanded", String(on)); }
+  if (on) { const f = box.querySelector("input:not(:disabled)"); if (f) f.focus(); }
+}
 async function exportPdf() {
   const btn = $("pdf"), r = R[state.loc]; if (!r || comp.id !== r.id) return;
   btn.disabled = true; btn.textContent = t("pdf.busy");
-  const t3p = t3Snapshot(r).catch(e => { console.warn("3D:", e); return null; });   // równolegle z resztą oczekiwania
-  if (!aerBest(r)) { loadAerial(r, 1024);   // z MapLibre zdjęcie lotnicze jako jeden obraz wczytujemy dopiero do PDF
+  pdfSecOpen(false);
+  const on = Object.fromEntries(PDF_SEC.map(k => [k, pdfOn(k)]));
+  const t3p = on.t3d ? t3Snapshot(r).catch(e => { console.warn("3D:", e); return null; }) : Promise.resolve(null);   // równolegle z resztą oczekiwania
+  if (on.map && !aerBest(r)) { loadAerial(r, 1024);   // z MapLibre zdjęcie lotnicze jako jeden obraz wczytujemy dopiero do PDF
     for (let i = 0; i < 60 && !aerBest(r) && !(AER.id === r.id && AER.failed); i++) await new Promise(f => setTimeout(f, 250)); }
-  loadLst(r); if (API) { loadMpzpMap(r); if (r.isok) loadIsokHi(r); }
+  loadLst(r); if (API && on.official) { loadMpzpMap(r); if (r.isok) loadIsokHi(r); }
   for (let i = 0; i < 80 && [MPT[r.id], ISOKHI[r.id], MEDIA[r.id], LST[r.id]].some(q => q && q.busy); i++) await new Promise(f => setTimeout(f, 250));
   // lista kontrolna: do ~20 s na źródła, które jeszcze odpowiadają (NMPT GUGiK potrafi liczyć ponad minutę); co nie zdąży, w PDF jako „nie sprawdzono”
   for (let i = 0; i < 80 && verdictItems(r).some(x => x.st === "wait"); i++) await new Promise(f => setTimeout(f, 250));
@@ -3510,6 +3526,7 @@ async function exportPdf() {
     y += 3;
 
     // mapa + ocena (mapa z podpisem musi zmieścić się na stronie)
+    if (on.map) {
     need(92 + 7); const top = y, S = 92;
     const aerialOk = !!aerBest(r);
     doc.addImage(mapImage(r, aerialOk ? "aerial" : "rgb", r.years.length - 1, 1400, true), "JPEG", M, top, S, S);
@@ -3547,24 +3564,27 @@ async function exportPdf() {
       if (moved || y < top + S + 30) { font(7.3, "normal", C.ink2); const wl = doc.splitTextToSize(c.why, CW); doc.text(wl, X, y + 2.4); y += wl.length * lh(7.3) + 1.6; } else y += 1;
     }
     y = moved ? y + 4 : Math.max(y, top + S + 8);
+    }
 
     // podsumowanie
-    heading(t("score.summary"));
-    for (const p of summaryFor(r)) { para(p, M, W, 9.5, C.ink); y += 1.5; }
+    if (on.summary) { heading(t("score.summary"));
+      for (const p of summaryFor(r)) { para(p, M, W, 9.5, C.ink); y += 1.5; } }
 
     // warstwy
     const tw = (W - 3 * 4) / 4;
+    if (on.layers) {
     heading(t("pdf.layers"), tw + 8);
     const thumbs = [["rgb", 0, `${t("ly.rgb")} ${r.years[0].year}`], ["rgb", r.years.length - 1, `${t("ly.rgb")} ${r.last}`], ["change", r.years.length - 1, `${t("ly.change")} ${r.first}→${r.last}`],
       r.event ? ["event", r.years.length - 1, t("ly.event")] : ["heat", r.years.length - 1, t("ly.heat")]];
     thumbs.forEach(([l, yi, cap], i) => { const x = M + i * (tw + 4); doc.addImage(mapImage(r, l, yi, 520), "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
     y += tw + 8;
+    }
     // mapy z rejestrów urzędowych: tylko te, które są już wczytane
     const md = MEDIA[r.id], sl = SLIDE[r.id], mt = MPT[r.id];
     const off = [r.isok && ["isok", 1, t("ly.isok")], API && mt && !mt.busy && !mt.empty && mt.tiles.length && ["mpzp", 1, t("ly.mpzp")], sl && sl.ok && ["slide", 1, t("ly.slide")],
       md && md.ok && md.img && ["media", 10, `${t("ly.media")} · 200 × 200 m`], API && OSM[r.id] && OSM[r.id].ok && ["osm", 1, t("ly.osm")]].filter(Boolean)
       .map(([l, z, cap]) => [mapImage(r, l, r.years.length - 1, 520, false, z), cap]).filter(([im]) => im);
-    if (off.length) {
+    if (on.official && off.length) {
       heading(t("pdf.official"), tw + 8);
       for (let k = 0; k < off.length; k += 4) {       // po 4 miniatury w rzędzie
         if (k) need(tw + 10);
@@ -3580,7 +3600,8 @@ async function exportPdf() {
       para(t3i.cap, M, W, 7.5, C.ink2); y += 3;
     }
 
-    // wykres NDVI
+    // wykresy: NDVI, utrata zieleni, pokrycie terenu, zmiany
+    if (on.charts) {
     heading(t("ch.ndviTitle"), 48);
     const gx0 = M + 8, gy0 = y, gw2 = W - 8, gh = 38, t0 = Date.parse(`${r.years[0].year}-01-01`), t1 = Date.parse(`${r.last + 1}-01-01`);
     const PX = tt => gx0 + (tt - t0) / (t1 - t0) * gw2, PY = vv => gy0 + gh - Math.max(0, Math.min(0.9, vv)) / 0.9 * gh;
@@ -3617,6 +3638,7 @@ async function exportPdf() {
       r.patches.slice(0, 6).forEach((p, i) => { need(6); font(8.5, "normal"); doc.text(`${i + 1}. ${t("chg.item", { ha: fmt(p.ha) })} · ${t("chg.from", { d: dirTo(r, p) })}`, M, y + 3.5); y += 5.2; });
       para(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) }), M, W, 8, C.ink2);
     }
+    }
 
     // źródła i zastrzeżenia
     heading(t("prov.title"), 20);
@@ -3639,8 +3661,14 @@ async function exportPdf() {
 function bindPdf() {
   // pobieranie pliku działa poza podglądem Claude (tam pobrania są zablokowane); build ustawia LS_CONFIG.print
   if (!(window.LS_CONFIG && window.LS_CONFIG.print)) return;
-  $("pdf").hidden = false;
+  $("pdf-wrap").hidden = false;
   $("pdf").addEventListener("click", exportPdf);
+  $("pdf-opt").addEventListener("click", () => pdfSecOpen($("pdf-sec").hidden));
+  $("pdf-sec").addEventListener("change", e => { const k = e.target.dataset.psec; if (!k) return;
+    const off = new Set(pdfOff()); e.target.checked ? off.delete(k) : off.add(k);
+    try { localStorage.setItem("landsight.pdfsec", JSON.stringify([...off])); } catch (x) {} });
+  document.addEventListener("click", e => { if (!$("pdf-sec").hidden && !e.target.closest("#pdf-wrap")) pdfSecOpen(false); });
+  $("pdf-wrap").addEventListener("keydown", e => { if (e.key === "Escape" && !$("pdf-sec").hidden) { e.stopPropagation(); pdfSecOpen(false); $("pdf-opt").focus(); } });
 }
 function bindDynamic() {
   bindPdf();
