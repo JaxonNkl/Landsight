@@ -2821,7 +2821,7 @@ async function loadAerTime(r) {
 // ---------- historia działki: te same roczniki ortofotomapy, wycinek samej działki (z zapasem 12 m) ----------
 // Bez automatycznego wykrywania zmian: naloty z różnych pór roku i kamer dawały fałszywe „zmiany” (zieleń skakała 89 → 9 → 84%),
 // więc pokazujemy same wycinki z obrysem; kliknięcie otwiera ten rocznik na mapie (warstwa „Zdjęcie lotnicze”, suwak lat).
-const HIST = window.LS_HIST = {}, HI_PX = 128;
+const HIST = window.LS_HIST = {}, HI_PX = 256;   // rozmiar z listy dozwolonych w Workerze /api/ortho (96, 256, …)
 async function loadHist(r) {
   const A = AERT[r.id]; if (HIST[r.id] || !A || A.busy || A.list.length < 2 || !window.proj4) { if (state.loc === r.id) renderHist(r); return; }
   const st = HIST[r.id] = { busy: true }; if (state.loc === r.id) renderHist(r);
