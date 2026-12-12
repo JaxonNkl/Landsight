@@ -81,7 +81,7 @@ Constraints: no new libraries, animate only transform and opacity, everything st
 | P1 | "Explore": fullscreen map and 3D on desktop, with layers and the checklist in a side drawer | done: a full-screen button in the map toolbar (2D and 3D); the drawer holds the checklist in the intent order with "Show" buttons that switch the layer, plus the layer legend; on phones the drawer sits under the map; Esc closes |
 | P1 | Personalisation: the Fit indicator from personal weights | done: a "Fit" tile next to the brief with a weights panel (six criteria, 0–3, `landsight.weights`), weighted mean of checklist ratings with coverage, missing data left out, flood/landslides/legal blockers listed as "not offset"; also in the comparison header and the PDF |
 | P1 | Favourites and report history beyond the current browser | open; needs accounts (see business model) |
-| P1 | Choosing sections for the PDF / export | open |
+| P1 | Choosing sections for the PDF / export | done: a split "Save report" button with six optional sections (`landsight.pdfsec`); the cover with the checklist and the sources are always included, and skipped sections are not fetched |
 | P2 | Placing a simple house block on the plot in 3D (setbacks, shadow) | open |
 
 ## UX metrics
