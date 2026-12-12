@@ -62,7 +62,7 @@ Rollout:
 1. Tokens and typography (done): new palette for light and dark, frame tokens for map controls, motion tokens, PDF palette, removed stale `.kpis` rules.
 2. Home (done): hero with contour lines drawn from the Szczyrk DTM, staggered hero entrance, scroll reveals for sections, example cards, topics and FAQ.
 3. Report (done): view transitions between home, report and comparison; report sections assemble in sequence on every address; checklist and generation items pop when their source answers; short camera settle over the plot (a far zoom-out was dropped: GUGiK tiles outside the report area arrive too slowly).
-4. Per-plot contour mark from the DTM: loading state, PDF cover, share preview.
+4. Per-plot contour mark from the DTM (done): computed in the browser from the report `dem.png` (wider window on flat terrain), shown as a seal in the report header and on the PDF cover; the generation panel loops the hero contours while the engine works. A share preview image (Open Graph) would need server-side rendering in the Worker and is not done.
 
 Constraints: no new libraries, animate only transform and opacity, everything static under `prefers-reduced-motion`, WCAG AA, PL and EN text.
 

@@ -892,3 +892,20 @@ a.kpi:hover{box-shadow:inset 0 0 0 1px var(--line)}
 ::view-transition-new(root){animation:vt-in 460ms var(--ease-in) both}
 @keyframes vt-out{to{opacity:0}}
 @keyframes vt-in{from{opacity:0;transform:translateY(14px)}}
+
+/* ---- etap 4 „Warstwice”: znak działki z warstwic terenu (plotMark, markSvg) ---- */
+.d-mark{display:flex;align-items:center;gap:10px;color:var(--ink-3);font-size:12px}
+.d-mark[hidden]{display:none}
+.mk{width:78px;height:78px;flex:none;overflow:visible}
+.mk .mk-ring{fill:var(--surface);stroke:var(--line-2);stroke-width:1;vector-effect:non-scaling-stroke}
+.mk path{fill:none;stroke:var(--ink-2);stroke-width:1;vector-effect:non-scaling-stroke;opacity:.55;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1;animation:topo-draw 1.8s var(--ease-draw) forwards;animation-delay:calc(var(--i,0) * 20ms)}
+.mk path.ix{stroke:var(--accent);stroke-width:1.4;opacity:1}
+.mk .mk-pin{fill:var(--accent);stroke:var(--surface);stroke-width:1.5;vector-effect:non-scaling-stroke}
+@media (max-width:720px){.d-mark{justify-content:flex-start}.mk{width:60px;height:60px}}
+.gen-seal{width:44px;height:44px;flex:none;border-radius:50%;overflow:hidden;border:1px solid var(--line-2);background:var(--surface)}
+.gen-seal svg{width:100%;height:100%;display:block}
+.gen-seal path{fill:none;stroke:var(--line-2);stroke-width:1;vector-effect:non-scaling-stroke;stroke-dasharray:1;stroke-dashoffset:1;animation:seal-loop 3.2s var(--ease-draw) infinite;animation-delay:calc(var(--i,0) * 30ms)}
+.gen-seal path.ix{stroke:var(--accent)}
+@keyframes seal-loop{0%{stroke-dashoffset:1}55%,70%{stroke-dashoffset:0}100%{stroke-dashoffset:-1}}
+.gen-lead-row{display:flex;align-items:center;gap:12px}
+@media (prefers-reduced-motion: reduce){.mk path,.gen-seal path{stroke-dashoffset:0}}
