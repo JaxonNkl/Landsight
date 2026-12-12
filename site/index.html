@@ -55,7 +55,11 @@
           <button type="button" class="btn btn-ghost share" id="cmpadd" hidden aria-pressed="false" data-i18n="cmp.add">Dodaj do porównania</button>
           <a class="btn btn-ghost share" id="cmpgo" href="#porownaj" hidden>Porównaj</a>
           <button type="button" class="btn btn-ghost share" id="share" hidden data-i18n="dyn.share">Kopiuj link do raportu</button>
-          <button type="button" class="btn btn-primary share" id="pdf" hidden data-i18n="pdf.btn">Zapisz raport</button>
+          <span class="pdf-split" id="pdf-wrap" hidden>
+            <button type="button" class="btn btn-primary share" id="pdf" data-i18n="pdf.btn">Zapisz raport</button>
+            <button type="button" class="btn btn-primary share pdf-opt" id="pdf-opt" aria-expanded="false" aria-controls="pdf-sec" data-i18n-attr="aria-label:pdf.sec.btn;title:pdf.sec.btn"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <div class="pdf-sec" id="pdf-sec" role="group" aria-labelledby="pdf-sec-h" hidden></div>
+          </span>
         </div>
         <span class="mono share-url" id="share-url" hidden></span>
       </div>
