@@ -60,7 +60,7 @@ Prototype and visual language: Claude design canvas "Landsight — kierunek prem
 
 Rollout:
 1. Tokens and typography (done): new palette for light and dark, frame tokens for map controls, motion tokens, PDF palette, removed stale `.kpis` rules.
-2. Home: hero with drawing contour lines, scroll reveals.
+2. Home (done): hero with contour lines drawn from the Szczyrk DTM, staggered hero entrance, scroll reveals for sections, example cards, topics and FAQ.
 3. Report: live assembly of sources, map fly-in, transitions between addresses (View Transitions with fallback).
 4. Per-plot contour mark from the DTM: loading state, PDF cover, share preview.
 
