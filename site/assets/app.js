@@ -529,7 +529,8 @@ async function selectLoc(id, force) {
   ]);
   if (state.loc !== id) return;
   grays.forEach((n, i) => comp[n] = g[i]);
-  yrs(r.years.slice(1, -1)).then(() => { if (state.loc === id) { draw(); updateReadout(hover); } }, () => {});
+  // pozostałe lata (~1 MB) dopiero, gdy są potrzebne: warstwa Satelita/NDVI albo suwak lat (domyślna warstwa to zdjęcie lotnicze)
+  YRS[id] = () => { YRS[id] = null; yrs(r.years.slice(1, -1)).then(() => { if (state.loc === id) { draw(); updateReadout(hover); } }, () => {}); };
   comp.hill = hillshade(comp.dem, r);
   if (isDyn(id) && !(r.isok && r.parcel !== undefined)) ensureGov(r).then(async ok => {
     if (!ok || state.loc !== id) return;
@@ -706,12 +707,18 @@ function upsample(a, n, cls = false) {           // dwuliniowo (wartości) albo 
   UPS.set(a, out); return out;
 }
 function upscaleRGB(src, n, k = 3) {             // dwusześcienne powiększenie (Catmull-Rom) zdjęć Sentinel-2: ostrzej niż skalowanie przeglądarki
-  const x0 = src.getContext("2d").getImageData(0, 0, n, n).data, N = n * k, tmp = new Float32Array(N * n * 3), out = new ImageData(N, N);
+  // wagi i indeksy w tablicach typowanych (dawniej tablica par na każdy piksel: na tanim telefonie ~2 s dla 1200 × 1200 px)
+  const x0 = src.getContext("2d").getImageData(0, 0, n, n).data, N = n * k, tmp = new Float32Array(N * n * 3), out = new ImageData(N, N), p = out.data;
   const cr = t => { const a = Math.abs(t); return a <= 1 ? 1.5 * a ** 3 - 2.5 * a ** 2 + 1 : a < 2 ? -0.5 * a ** 3 + 2.5 * a ** 2 - 4 * a + 2 : 0; };
-  const taps = []; for (let X = 0; X < N; X++) { const f = (X + 0.5) / k - 0.5, b = Math.floor(f); taps.push([-1, 0, 1, 2].map(j => [Math.min(n - 1, Math.max(0, b + j)), cr(f - (b + j))])); }
-  for (let y = 0; y < n; y++) for (let X = 0; X < N; X++) for (let ch = 0; ch < 3; ch++) { let v = 0; for (const [i, w] of taps[X]) v += x0[(y * n + i) * 4 + ch] * w; tmp[(y * N + X) * 3 + ch] = v; }
-  const p = out.data;
-  for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) { const o = (Y * N + X) * 4; for (let ch = 0; ch < 3; ch++) { let v = 0; for (const [i, w] of taps[Y]) v += tmp[(i * N + X) * 3 + ch] * w; p[o + ch] = v; } p[o + 3] = 255; }
+  const ti = new Int32Array(N * 4), tw = new Float64Array(N * 4);
+  for (let X = 0; X < N; X++) { const f = (X + 0.5) / k - 0.5, b = Math.floor(f); for (let j = 0; j < 4; j++) { ti[X * 4 + j] = Math.min(n - 1, Math.max(0, b + j - 1)); tw[X * 4 + j] = cr(f - (b + j - 1)); } }
+  for (let y = 0; y < n; y++) { const row = y * n;
+    for (let X = 0; X < N; X++) { const a = X * 4, i0 = (row + ti[a]) * 4, i1 = (row + ti[a + 1]) * 4, i2 = (row + ti[a + 2]) * 4, i3 = (row + ti[a + 3]) * 4, w0 = tw[a], w1 = tw[a + 1], w2 = tw[a + 2], w3 = tw[a + 3], o = (y * N + X) * 3;
+      for (let ch = 0; ch < 3; ch++) tmp[o + ch] = x0[i0 + ch] * w0 + x0[i1 + ch] * w1 + x0[i2 + ch] * w2 + x0[i3 + ch] * w3; } }
+  for (let Y = 0; Y < N; Y++) { const a = Y * 4, r0 = ti[a] * N, r1 = ti[a + 1] * N, r2 = ti[a + 2] * N, r3 = ti[a + 3] * N, w0 = tw[a], w1 = tw[a + 1], w2 = tw[a + 2], w3 = tw[a + 3];
+    for (let X = 0; X < N; X++) { const o = (Y * N + X) * 4, q0 = (r0 + X) * 3, q1 = (r1 + X) * 3, q2 = (r2 + X) * 3, q3 = (r3 + X) * 3;
+      for (let ch = 0; ch < 3; ch++) { const v = tmp[q0 + ch] * w0 + tmp[q1 + ch] * w1 + tmp[q2 + ch] * w2 + tmp[q3 + ch] * w3; p[o + ch] = v < 0 ? 0 : v > 255 ? 255 : v; }
+      p[o + 3] = 255; } }
   const c = canvasN(N); c.getContext("2d").putImageData(out, 0, 0); return c;
 }
 const cput = (key, c) => { cache.set(key, c); if (cache.size > 32) cache.delete(cache.keys().next().value); return c; };
@@ -774,8 +781,11 @@ function composite(layer, yi) {                  // pełny obraz warstwy na podk
   let c;
   if (OVL[layer]) { c = base(get(layer === "ndvi" ? yr : r.last), ...OVL[layer]); c.getContext("2d").drawImage(overlay(layer, yi), 0, 0); }
   else switch (layer) {
-    case "rgb": c = upscaleRGB(sharpen(get(yr), n), n); break;
-    case "aerial": c = upscaleRGB(sharpen(get(r.years[r.years.length - 1].year), n), n); break;
+    case "rgb": case "aerial": {   // od razu skalowanie przeglądarki, ostre powiększenie (upscaleRGB) w wolnej chwili i podmiana w cache
+      const sh = sharpen(get(layer === "rgb" ? yr : r.years[r.years.length - 1].year), n), x = (c = canvasN(n * 3)).getContext("2d");
+      x.imageSmoothingQuality = "high"; x.drawImage(sh, 0, 0, n * 3, n * 3);
+      const lo = c; (window.requestIdleCallback || (f => setTimeout(f, 200)))(() => { if (cache.get(key) !== lo) return; cput(key, upscaleRGB(sh, n)); if (state.loc === id) draw(); }, { timeout: 2000 });
+      break; }
     case "relief": c = reliefCanvas(r); break;
     case "event": c = base(get("event")); c.getContext("2d").drawImage(overlay("event", yi), 0, 0); break;
     case "event-pre": c = canvasN(n); c.getContext("2d").drawImage(IMGS[`${id}/rgb_event_pre.jpg`] || get(2024), 0, 0, n, n); break;
@@ -1032,7 +1042,10 @@ async function loadRoad(r) {
   else {
     const toM = proj4("EPSG:4326", crs);
     st.ok = true; st.t = j.t; st.rad = rad; st.plot = !!G.ring;
-    st.roads = j.elements.filter(e => e.type === "way" && e.tags && e.tags.highway && e.geometry && e.geometry.length > 1).map(e => { const tg = e.tags;
+    // kafel indeksu ma tysiące dróg: najpierw tani test prostokąta otaczającego (drogi, których obwiednia nie sięga koła rad + działka, odpadają)
+    const far2 = far + rad + 30, dLa = far2 / 111320, dLo = dLa / Math.cos(lat * D2R);
+    const near = g => { let a = 90, b = -90, c = 180, d = -180; for (const q of g) { if (q.lat < a) a = q.lat; if (q.lat > b) b = q.lat; if (q.lon < c) c = q.lon; if (q.lon > d) d = q.lon; } return b > lat - dLa && a < lat + dLa && d > lon - dLo && c < lon + dLo; };
+    st.roads = j.elements.filter(e => e.type === "way" && e.tags && e.tags.highway && e.geometry && e.geometry.length > 1 && near(e.geometry)).map(e => { const tg = e.tags;
       return { id: e.id, kind: rdKind(tg.highway), hw: tg.highway, name: tg.name || tg.ref || "", surf: rdSurf(tg), priv: /^(private|no)$/.test(tg.access || "") || /^(private|no)$/.test(tg["motor_vehicle"] || ""),
         d: lineToPlot(e.geometry.map(q => toM.forward([q.lon, q.lat])), G) }; }).filter(q => q.kind !== "motorway" && q.d <= rad).sort((a, b) => a.d - b.d);
   }
@@ -2481,7 +2494,10 @@ function verdictItems(r) {
 }
 // panel ze szczegółami pozycji listy kontrolnej (tylko gdy jest na stronie)
 const DETAIL = { privacy: "priv", access: "road", terrain: "slope", pog: "pog", mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green" };
-function detailOf(k) { const id = DETAIL[k], el = id && $(id); return el && !el.hidden && el.offsetParent !== null ? id : ""; }
+// widoczność bez czytania układu (offsetParent wymuszał reflow przy każdej pozycji listy): atrybut hidden w górę drzewa do raportu
+const shown = el => { for (let e = el; e && e.id !== "v-demo"; e = e.parentElement) if (e.hidden) return false; return !!el; };
+const grpShown = g => !g.classList.contains("rgroup") || [...g.children].some(c => (c.classList.contains("panel") || c.classList.contains("row2")) && !c.hidden);   // jak reguła .rgroup:not(:has(…)) w CSS
+function detailOf(k) { const id = DETAIL[k], el = id && $(id); return el && shown(el) ? id : ""; }
 const tn = (key, n) => { const c = new Intl.PluralRules(loc()).select(n), v = DICT[LANG][key + "." + c] ? c : "many"; return t(key + "." + v, { n: fmt0(n) }); };
 function goSec(id) { const el = $(id); if (el) el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); }
 // pasek sekcji raportu: linki do grup, które są na stronie, i podświetlenie bieżącej
@@ -2489,12 +2505,12 @@ const RN = { on: false, raf: 0 };
 function rnTargets() { return [...$("rnav").querySelectorAll("a")].map(a => [a, $(a.getAttribute("href").slice(1))]); }
 function syncRnav() {
   const bar = $("rnav-bar"); if (!bar) return; bar.hidden = false;
-  rnTargets().forEach(([a, el]) => { a.hidden = !el || el.hidden || (el.closest(".rgroup") || el).offsetParent === null; });
+  rnTargets().forEach(([a, el]) => { const g = el && (el.closest(".rgroup") || el); a.hidden = !el || !shown(el) || !grpShown(g); });
   if (!RN.on) { RN.on = true;
     $("rnav").addEventListener("click", e => { const a = e.target.closest("a"); if (!a) return; e.preventDefault(); const id = a.getAttribute("href").slice(1);
       if (id === "prov-d") $("prov-d").open = true; goSec(id); });
     addEventListener("scroll", () => { if (!RN.raf) RN.raf = requestAnimationFrame(rnSpy); }, { passive: true }); addEventListener("resize", rnSpy); }
-  rnSpy();
+  if (!RN.raf) RN.raf = requestAnimationFrame(rnSpy);   // pomiar położeń w następnej klatce, razem z jej układem (bez dodatkowego wymuszonego przeliczenia)
 }
 function rnSpy() {
   RN.raf = 0; const bar = $("rnav-bar"); if (!bar || bar.hidden || !$("v-demo").classList.contains("on")) return;
@@ -2606,7 +2622,14 @@ function fitRefresh() {   // przelicza kafel bez przebudowy panelu wag (suwak ni
   const b = $("fit-open"); if (b) b.onclick = () => { FITW.open = !FITW.open; renderFitW(); };
   if (!FITW.open) renderFitW();
 }
+// wiele źródeł kończy się w tej samej chwili (każde woła renderVerdict): składamy listę raz na klatkę,
+// bo każde przebudowanie listy, karty „W skrócie” i paska sekcji wymusza przeliczenie układu (na tanich telefonach 100+ ms)
+let RVQ = 0;
 function renderVerdict(r) {
+  if (!r || state.loc !== r.id || RVQ) return;
+  RVQ = (document.hidden ? f => setTimeout(f, 60) : requestAnimationFrame)(() => { RVQ = 0; renderVerdictNow(R[state.loc]); });
+}
+function renderVerdictNow(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
   el.hidden = false; const I = byIntent(verdictItems(r)), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
   const head = nb ? ["bad", t("vd.headBad", { a: tn("vd.nBad", nb) + (nw ? t("vd.and") + tn("vd.nWarn", nw) : "") })] : nw ? ["warn", t("vd.headWarn", { a: tn("vd.nWarn", nw) })] : ["good", t("vd.headOk")];
@@ -2627,10 +2650,13 @@ function view() {
     const s = (sx + sy) / 2; return { s, ox: (p0.x + p1.x) / 2 - gx * s, oy: (p0.y + p1.y) / 2 - gy * s, n }; }
   const n = R[state.loc].px, s = Math.min(size, sizeH) / n * state.zoom; return { s, ox: size / 2 - state.cx * s, oy: sizeH / 2 - state.cy * s, n }; }
 function clampCenter() { const n = R[state.loc].px, half = n / 2 / state.zoom; state.cx = Math.max(half, Math.min(n - half, state.cx)); state.cy = Math.max(half, Math.min(n - half, state.cy)); }
+const YRS = {};   // id → funkcja dociągająca środkowe lata (null, gdy już zamówione)
+const moreYears = r => { const f = YRS[r.id]; if (f) f(); };
 const yearOK = (r, yi) => !!(IMGS[`${r.id}/rgb_${r.years[yi].year}.jpg`] && ARRV[`${r.id}/ndvi_${r.years[yi].year}.png`]);
 function draw() {
   if (!ctx || comp.id !== state.loc || !comp.dem) return;
   const r = R[state.loc], gl = GLON(); if (!gl) clampCenter(); const { s, ox, oy, n } = view(), layer = state.layer;
+  if (YRS[r.id] && (layer === "rgb" || layer === "ndvi" || (state.yi > 0 && state.yi < r.years.length - 1))) moreYears(r);
   $("stage").classList.toggle("zoomed", state.zoom > 1.001); $("stage").classList.toggle("gl", gl); $("stage").classList.toggle("cmp", !!state.cmp);
   if (layer === "relief") loadReliefHi(r); else if (layer === "isok") loadIsokHi(r); else if (layer === "mpzp") loadMpzpMap(r);
   else if (layer === "permits") loadPermits(r); else if (layer === "heat") loadLst(r); else if (layer === "view") loadView(r); else if (layer === "slide") loadSlide(r); else if (layer === "media") loadMedia(r); else if (layer === "osm" || layer === "noise") loadOsm(r); else if (layer === "sun") loadSun(r);
@@ -3411,6 +3437,7 @@ const recent = {
   add(r) { const l = recent.get().filter(x => x.id !== r.id); l.unshift({ id: r.id, name: r.name, total: r.scores.total }); ls.set("landsight.recent", JSON.stringify(l.slice(0, 8))); },
 };
 function useBundle(b) { const r = b.report; r.layers = b.layers; applyGov(r); R[r.id] = r; recent.add(r); return r; }
+let DYN_AUTO = null;   // id raportu, który już raz sam wystartował ponownie po błędzie sieci
 async function startDynamic(lat, lon, label) {
   await apiReady;
   lastReq = { lat, lon, label };
@@ -3432,7 +3459,15 @@ async function startDynamic(lat, lon, label) {
     if (token !== dynToken) return;
     const m = e.data;
     if (m.type === "progress") showProgress(disp, m);
-    else if (m.type === "error") { engine.terminate(); engine = null; showError(m.code); }
+    else if (m.type === "error") { engine.terminate(); engine = null; console.warn("engine:", m.detail);
+      // błąd sieci (silnik sam ponawia każde zapytanie 3 razy): jeden automatyczny nowy start, a gdy karta jest w tle
+      // (np. ktoś przełączył się na komunikator i Android uśpił przeglądarkę), dopiero po powrocie do niej
+      if (m.code === "network" && DYN_AUTO !== id) { DYN_AUTO = id;
+        const go = () => { if (token === dynToken) startDynamic(lat, lon, label); };
+        if (document.hidden) document.addEventListener("visibilitychange", function f() { if (!document.hidden) { document.removeEventListener("visibilitychange", f); go(); } });
+        else setTimeout(go, 1500);
+        return; }
+      showError(m.code); }
     else if (m.type === "done") {
       engine.terminate(); engine = null;
       const b = genAdopt(m.bundle);
