@@ -3437,10 +3437,10 @@ const recent = {
   add(r) { const l = recent.get().filter(x => x.id !== r.id); l.unshift({ id: r.id, name: r.name, total: r.scores.total }); ls.set("landsight.recent", JSON.stringify(l.slice(0, 8))); },
 };
 function useBundle(b) { const r = b.report; r.layers = b.layers; applyGov(r); R[r.id] = r; recent.add(r); return r; }
-let DYN_AUTO = null;   // id raportu, który już raz sam wystartował ponownie po błędzie sieci
+let DYN_AUTO = null, DYN_DETAIL = "";   // id raportu, który już raz sam wystartował ponownie po błędzie sieci
 async function startDynamic(lat, lon, label) {
   await apiReady;
-  lastReq = { lat, lon, label };
+  lastReq = { lat, lon, label }; DYN_DETAIL = "";
   if (!API) return showError("no_api");
   const token = ++dynToken, id = keyOf(lat, lon);
   const cached = await idb.get(id);
@@ -3460,6 +3460,9 @@ async function startDynamic(lat, lon, label) {
     const m = e.data;
     if (m.type === "progress") showProgress(disp, m);
     else if (m.type === "error") { engine.terminate(); engine = null; console.warn("engine:", m.detail);
+      // diagnostyka bez współrzędnych i adresu (rodzaj błędu, etap, przeglądarka), żeby błędy z telefonów dało się odtworzyć
+      try { navigator.sendBeacon("api/diag", JSON.stringify({ code: m.code, detail: m.detail, stage: m.stage, pct: m.pct, mb: m.mb, via: m.via, fails: m.fails, retry: DYN_AUTO === id, mem: navigator.deviceMemory || 0 })); } catch (e) {}
+      DYN_DETAIL = [m.detail, m.stage].filter(Boolean).join(" · ");
       // błąd sieci (silnik sam ponawia każde zapytanie 3 razy): jeden automatyczny nowy start, a gdy karta jest w tle
       // (np. ktoś przełączył się na komunikator i Android uśpił przeglądarkę), dopiero po powrocie do niej
       if (m.code === "network" && DYN_AUTO !== id) { DYN_AUTO = id;
@@ -3532,7 +3535,7 @@ function genRender() {
   const g = GEN.r, I = g ? genItems(g) : [], e = GEN.eng || {}, ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–", info: "✓" };
   const stage = GEN.err ? (t("err." + GEN.err) !== "err." + GEN.err ? t("err." + GEN.err) : t("err.generic"))
     : (e.stage && t("dyn.st." + e.stage) !== "dyn.st." + e.stage ? t("dyn.st." + e.stage) : t("dyn.wake")) + (e.mb ? " · " + t("dyn.mb", { mb: fmt(e.mb, 0) }) : "");
-  const sat = `<div class="gen-sat${GEN.err ? " err" : ""}"><span class="vd-ic${GEN.err ? "" : " spin"}" aria-hidden="true">${GEN.err ? "✕" : ""}</span><div><b>${esc(t("vd.k.sat"))}</b><small>${esc(stage)}</small>` +
+  const sat = `<div class="gen-sat${GEN.err ? " err" : ""}"><span class="vd-ic${GEN.err ? "" : " spin"}" aria-hidden="true">${GEN.err ? "✕" : ""}</span><div><b>${esc(t("vd.k.sat"))}</b><small>${esc(stage)}</small>${GEN.err && DYN_DETAIL ? `<small class="gen-det">${esc(t("err.detail", { d: DYN_DETAIL }))}</small>` : ""}` +
     (GEN.err ? `<span class="vd-go"><button type="button" class="retry" data-gen="retry"${!lastReq || ["outside_poland", "too_few_scenes", "no_api"].includes(GEN.err) ? " hidden" : ""}>${esc(t("err.retry"))}</button><button type="button" class="retry" data-gen="close">${esc(t("dyn.close"))}</button></span>`
       : `<div class="dyn-track"><i style="width:${Math.round((e.pct || 0) * 100)}%"></i></div><small>${esc(t("gen.satWhat"))}</small>`) + `</div></div>`;
   const B = g && g.parcel !== undefined ? briefPhoto(g) || {} : {};
