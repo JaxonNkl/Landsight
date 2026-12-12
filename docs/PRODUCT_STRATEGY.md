@@ -95,7 +95,7 @@ GUGiK data (NMT, NMPT, orthophoto) has been free to reuse since 2020; check the 
 
 ## Differentiation
 OnGeo is a relevant competitor (strong on planning and legal content); its coverage needs independent verification. Do not compete solely on layer count.
-1. **Land Time Machine:** the aerial photo archive with year detection and before/after already works; extend it with changes on the plot itself (new buildings, felled trees) with dates and sources.
+1. **Land Time Machine:** the aerial photo archive with year detection and before/after already works; extend it with changes on the plot itself (new buildings, felled trees) with dates and sources. *Dec 2026:* the "Plot history" panel shows the plot cut out of every flight with its boundary (click opens the year on the map). Automatic change labels were tried and dropped: greenness and brightness jumped with season and camera (e.g. 89% → 9% → 84% green on an unchanged plot); a reliable version would need NMPT from different years or building footprints with dates.
 2. **Privacy Score:** from NMPT (buildings, trees) and OSM; disclose that it is a proxy.
 3. **Digital Twin:** 3D terrain with orthophoto and plot boundary exists; next come buildings and trees from NMPT in the close-up and placing a simple building block.
 4. **AI Land Advisor:** evidence-grounded interpretation tailored to user priorities, with source citations and uncertainty; no unsupported legal conclusions.

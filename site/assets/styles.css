@@ -1058,3 +1058,15 @@ html.xpl-on{overflow:hidden}
 
 /* prywatność: legenda okręgu 100 m */
 .pv-ring{background:transparent!important;border:1.5px dashed var(--ink-3);border-radius:50%}
+
+/* historia działki: pasek wycinków z kolejnych nalotów (przyciski otwierają rocznik na mapie) */
+.hi-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;margin:10px 0 12px}
+.hi-strip button{all:unset;cursor:pointer;min-width:0;display:flex;flex-direction:column;gap:4px;border-radius:7px}
+.hi-strip button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.hi-img{position:relative;display:block;aspect-ratio:1/1;border-radius:6px;overflow:hidden;background:var(--sunk);transition:transform var(--t-fast) var(--ease-in)}
+.hi-strip button:hover .hi-img{transform:translateY(-2px)}
+.hi-img img{display:block;width:100%;height:100%;object-fit:cover}
+.hi-img svg{position:absolute;inset:0;width:100%;height:100%}
+.hi-img polygon{fill:none;stroke:#FFD60A;stroke-width:1.6;vector-effect:non-scaling-stroke}
+.hi-y{font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){.hi-img{transition:none}.hi-strip button:hover .hi-img{transform:none}}
