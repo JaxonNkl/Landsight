@@ -1055,3 +1055,6 @@ html.xpl-on{overflow:hidden}
 .t3-chk{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer}
 .t3-hgrid .t3-wide{grid-column:1/-1}
 .t3-hgrid .t3-hgrid{gap:10px 20px}
+
+/* prywatność: legenda okręgu 100 m */
+.pv-ring{background:transparent!important;border:1.5px dashed var(--ink-3);border-radius:50%}

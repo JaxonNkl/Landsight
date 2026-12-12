@@ -309,8 +309,8 @@ const el = $("d-mark"); if (!el || !r || state.loc !== r.id) return;
 // cel wizyty: "plot" (działka pod budowę: plan, dojazd, media, teren najpierw) albo "home" (dom lub mieszkanie: ryzyka i życie w okolicy najpierw);
 // zmienia kolejność grup raportu, paska sekcji i listy kontrolnej oraz nagłówek karty „W skrócie”; powódź i osuwiska zawsze na początku
 const INT = {
-  plot: { g: ["g-plot", "g-law", "g-env", "g-sun", "g-green"], k: ["flood", "slide", "mpzp", "pog", "access", "media", "terrain", "power", "permits", "nature", "noise", "sun", "air", "amen", "view", "heat", "green"] },
-  home: { g: ["g-env", "g-sun", "g-law", "g-plot", "g-green"], k: ["flood", "slide", "noise", "air", "power", "amen", "sun", "permits", "mpzp", "pog", "nature", "access", "view", "green", "heat", "terrain", "media"] } };
+  plot: { g: ["g-plot", "g-law", "g-env", "g-sun", "g-green"], k: ["flood", "slide", "mpzp", "pog", "access", "media", "terrain", "power", "permits", "nature", "noise", "privacy", "sun", "air", "amen", "view", "heat", "green"] },
+  home: { g: ["g-env", "g-sun", "g-law", "g-plot", "g-green"], k: ["flood", "slide", "noise", "privacy", "air", "power", "amen", "sun", "permits", "mpzp", "pog", "nature", "access", "view", "green", "heat", "terrain", "media"] } };
 const intent = () => ls.get("landsight.intent") === "home" ? "home" : "plot";
 function byIntent(I) { const o = INT[intent()].k, ix = k => { const i = o.indexOf(k); return i < 0 ? o.length : i; };
   return I.map((x, n) => [x, n]).sort((a, b) => ix(a[0].k) - ix(b[0].k) || a[1] - b[1]).map(a => a[0]); }
@@ -505,7 +505,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) { glSetLoc(r); glFlyIn(); }
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  assemble(); renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPog(r); loadRoad(r); loadSlope(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
+  assemble(); renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPog(r); loadRoad(r); loadSlope(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); loadPriv(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
   if (API) setTimeout(() => { if (state.loc === id) (T3MOD = T3MOD || import("./terrain3d.js")).then(m => m.warmTerrain(r), () => { T3MOD = null; }); }, 4000);   // LiDAR do widoku 3D z wyprzedzeniem, gdy reszta raportu już się wczytuje   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
@@ -883,7 +883,7 @@ const skel = txt => `<div class="skel" role="status"><p class="muted">${esc(txt)
 const retryBtn = k => ` <button type="button" class="retry" data-retry="${k}">${esc(t("retry"))}</button>`;
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-retry]"); if (!b) return; e.preventDefault();
-  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm], sun: [SUNS, loadSun], air: [AIR, loadAir], pog: [POG, loadPog], road: [ROAD, loadRoad], slope: [SLOPE, loadSlope] }[b.dataset.retry];
+  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm], sun: [SUNS, loadSun], priv: [PRIV, privRetry], air: [AIR, loadAir], pog: [POG, loadPog], road: [ROAD, loadRoad], slope: [SLOPE, loadSlope] }[b.dataset.retry];
   if (!r || !d) return; b.disabled = true; delete d[0][r.id]; d[1](r); renderVerdict(r);
 });
 function renderMpzp(r) {
@@ -1060,11 +1060,12 @@ async function loadSlope(r) {
   if (!API || !window.proj4 || SLOPE[r.id]) return renderSlope(r);
   const st = SLOPE[r.id] = { busy: true }; renderSlope(r);
   try { let m; try { m = await (T3MOD = T3MOD || import("./terrain3d.js")); } catch (e) { T3MOD = null; throw e; }
-    Object.assign(st, slopeStats(r, await m.plotDem(r))); st.ok = st.n >= 4; if (!st.ok) st.error = true; }
+    const D = await m.plotDem(r); Object.assign(st, slopeStats(r, D)); st.D = D; st.ok = st.n >= 4; if (!st.ok) st.error = true; }
   catch (e) { st.error = true; }
   st.busy = false;
   if (st.error) setTimeout(() => { if (SLOPE[r.id] === st) delete SLOPE[r.id]; }, 60000);
   if (state.loc === r.id) { renderSlope(r); renderVerdict(r); }
+  loadPriv(r);
 }
 function slopeStats(r, D) {
   const tr = proj4(utmCrs(r), def2180()), G = plotRingM(r), pin = tr.forward(G.pin);
@@ -1133,6 +1134,132 @@ function renderSlope(r) {
   if (notes.length) h += `<p class="mp-more">${esc(notes.join(" "))}</p>`;
   h += `<p class="pog-law">${esc(t("sl.note"))}</p><div class="mp-foot"><span>${esc(t("sl.src", { c: fmt(st.cell, 1) }))}</span></div>`;
   b.innerHTML = h; drawSlope($("sl-cv"), st);
+}
+// ---------- prywatność: sąsiednie budynki i osłona zieleni (NMPT − NMT, zieleń ze zdjęcia lotniczego) ----------
+// Te same dane co słońce (NMPT GUGiK 400 × 400 m co 2 m) i spadki (NMT 1 m zbliżenia działki), plus ortofotomapa w tym samym
+// oknie EPSG:2180 (CORS). Obiekt = komórka > 2,5 m nad gruntem; zielona na zdjęciu albo „szorstka” (korony) = drzewo,
+// zwarte gładkie skupisko ≥ 24 m² = budynek. To przybliżenie (zdjęcie z innego roku niż skaning, cienie, dachy zielone).
+const PRIV = window.LS_PRIV = {}, PV_R = 100, PV_BAND = 15, PV_COL = { nb: "#2B2F2C", own: "#9A958A", tree: "#5E8A3A" };
+async function privOrtho(G) {
+  const W = G.w * 2, H = G.h * 2, bb = [G.x0, G.y1 - G.h * G.cs, G.x0 + G.w * G.cs, G.y1];
+  const url = `https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Raster&STYLES=&SRS=EPSG:2180&BBOX=${bb.join(",")}&WIDTH=${W}&HEIGHT=${H}&FORMAT=image/jpeg`;
+  for (let k = 0; k < 2; k++) {       // GUGiK co kilka zapytań oddaje jednolity obraz: jedna ponowna próba
+    const img = await new Promise((ok, no) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => ok(i); i.onerror = no; i.src = url + (k ? "&r=" + Date.now() : ""); });
+    const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H).data; let lo = 765, hi = 0; for (let q = 0; q < d.length; q += 4 * 97) { const v = d[q] + d[q + 1] + d[q + 2]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    if (hi - lo > 12) { const g = new Float32Array(G.w * G.h);       // indeks zieleni ExG = (2G − R − B) / (R + G + B), średnio z 2 × 2 pikseli
+      for (let j = 0; j < G.h; j++) for (let i = 0; i < G.w; i++) { let a = 0; for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const q = ((2 * j + dy) * W + 2 * i + dx) * 4, R = d[q], Gr = d[q + 1], B = d[q + 2]; a += (2 * Gr - R - B) / (R + Gr + B + 1); } g[j * G.w + i] = a / 4; }
+      return g; }
+  }
+  throw new Error("ortho blank");
+}
+async function loadPriv(r) {
+  if (!API || !window.proj4 || PRIV[r.id]) return;
+  const sun = SUNS[r.id], sl = SLOPE[r.id];
+  if (!sun || sun.busy || !sl || sl.busy) return;           // wołane ponownie po zakończeniu słońca i spadków
+  const st = PRIV[r.id] = { busy: true };
+  if (!sun.ok || !sl.ok || !sl.D) { st.busy = false; st.failed = true; st.dep = true; if (state.loc === r.id) { renderPriv(r); renderVerdict(r); } return; }
+  try {
+    const G = sun.g, D = sl.D, n = G.w * G.h, [dx0, dy0, dx1, dy1] = D.bb, dcw = (dx1 - dx0) / D.w, dch = (dy1 - dy0) / D.h;
+    const green = await privOrtho(G).catch(() => null);
+    const hgt = new Float32Array(n).fill(NaN);
+    for (let j = 0; j < G.h; j++) for (let i = 0; i < G.w; i++) {
+      const x = G.x0 + (i + 0.5) * G.cs, y = G.y1 - (j + 0.5) * G.cs, di = Math.floor((x - dx0) / dcw), dj = Math.floor((dy1 - y) / dch);
+      if (di < 0 || dj < 0 || di >= D.w || dj >= D.h) continue;
+      const zg = D.z[dj * D.w + di], zs = G.z[j * G.w + i]; if (Number.isFinite(zg) && Number.isFinite(zs)) hgt[j * G.w + i] = zs - zg;
+    }
+    // szorstkość: średni kwadratowy błąd płaszczyzny dopasowanej w oknie 3 × 3 (połacie dachu są płaskie, korony drzew poszarpane)
+    const rough = new Float32Array(n).fill(9);
+    for (let j = 1; j < G.h - 1; j++) for (let i = 1; i < G.w - 1; i++) {
+      let s0 = 0, sx = 0, sy = 0, c = 0; const Z = (u, v) => G.z[(j + v) * G.w + i + u];
+      for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const z = Z(u, v); if (z !== z) continue; s0 += z; sx += z * u; sy += z * v; c++; }
+      if (c < 9) continue;
+      const a = s0 / 9, bx = sx / 6, by = sy / 6; let e = 0;       // dla siatki −1..1: Σu² = 6
+      for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const d = Z(u, v) - (a + bx * u + by * v); e += d * d; }
+      rough[j * G.w + i] = Math.sqrt(e / 9);
+    }
+    const cls = new Uint8Array(n);       // 0 grunt, 1 drzewo, 2 budynek (3, 4: etapy pośrednie)
+    for (let q = 0; q < n; q++) if (hgt[q] > 2.5) cls[q] = green && green[q] > 0.04 ? 1 : 3;     // 3 = kandydat na budynek
+    // budynek: gładkie komórki wewnętrzne kandydatów (wszyscy sąsiedzi > 2,5 m, płaszczyzna 3 × 3 pasuje do 0,5 m) i komórki
+    // kandydatów przy nich (krawędzie dachu); reszta kandydatów to drzewa w cieniu. Potem skupiska (8-sąsiedztwo) ≥ 6 komórek.
+    const isObj = c => hgt[c] > 2.5, nb8 = (c, f) => { const ci = c % G.w, cj = (c / G.w) | 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { if (!u && !v) continue; const i2 = ci + u, j2 = cj + v; if (i2 >= 0 && j2 >= 0 && i2 < G.w && j2 < G.h) f(j2 * G.w + i2); } };
+    const seed = new Uint8Array(n);
+    for (let q = 0; q < n; q++) if (cls[q] === 3 && rough[q] < 0.5) { let all = true; nb8(q, c => { if (!isObj(c)) all = false; }); if (all) seed[q] = 1; }
+    for (let q = 0; q < n; q++) if (cls[q] === 3) { let near = seed[q]; if (!near) nb8(q, c => { if (seed[c]) near = 1; }); cls[q] = near ? 4 : 1; }
+    const comp = new Int32Array(n).fill(-1), comps = [];
+    for (let q = 0; q < n; q++) if (cls[q] === 4 && comp[q] < 0) {
+      const cells = [q]; comp[q] = comps.length;
+      for (let k = 0; k < cells.length; k++) nb8(cells[k], c2 => { if (cls[c2] === 4 && comp[c2] < 0) { comp[c2] = comps.length; cells.push(c2); } });
+      const bld = cells.length >= 6; cells.forEach(c => { cls[c] = bld ? 2 : 1; }); comps.push({ cells, bld });
+    }
+    // działka i pinezka w EPSG:2180
+    const tr = proj4(utmCrs(r), def2180()), PG = plotRingM(r), pin = tr.forward(PG.pin);
+    const ring = PG.ring ? PG.ring.map(p => tr.forward(p)) : null;
+    const cxy = c => [G.x0 + (c % G.w + 0.5) * G.cs, G.y1 - (((c / G.w) | 0) + 0.5) * G.cs];
+    const dRing = p => ring ? (inPoly(p, ring) ? 0 : Math.min(...ring.map((a, k) => segPt(p, a, ring[(k + 1) % ring.length])))) : Math.hypot(p[0] - pin[0], p[1] - pin[1]);
+    const pinCell = Math.floor((G.y1 - pin[1]) / G.cs) * G.w + Math.floor((pin[0] - G.x0) / G.cs);
+    let dn = Infinity, n100 = 0, nOwn = 0;
+    for (const C of comps) { if (!C.bld) continue;
+      const P = C.cells.map(cxy), inside = ring ? P.filter(p => inPoly(p, ring)).length / P.length : 0;
+      C.own = ring ? inside >= 0.5 : C.cells.includes(pinCell);
+      if (C.own) { nOwn++; continue; }
+      const d = Math.min(...P.map(dRing)); dn = Math.min(dn, d);
+      const cx = P.reduce((a, p) => a + p[0], 0) / P.length, cy = P.reduce((a, p) => a + p[1], 0) / P.length; if (Math.hypot(cx - pin[0], cy - pin[1]) <= PV_R) n100++;
+    }
+    // osłona: wysoka zieleń (> 3 m) w pasie 15 m wokół działki (bez działki: pierścień 15–30 m wokół pinezki)
+    let band = 0, cover = 0;
+    for (let q = 0; q < n; q++) { const p = cxy(q), d = ring ? dRing(p) : Math.hypot(p[0] - pin[0], p[1] - pin[1]) - 15;
+      if (d > 0 && d <= PV_BAND && hgt[q] === hgt[q]) { band++; if (cls[q] === 1 && hgt[q] > 3) cover++; } }
+    Object.assign(st, { ok: true, dn: Number.isFinite(dn) ? dn : null, n100, nOwn, cover: band ? cover / band : 0, green: !!green, plot: !!ring,
+      G: { w: G.w, h: G.h, x0: G.x0, y1: G.y1, cs: G.cs }, cls, comp, comps: comps.map(C => ({ own: !!C.own })), pin, ring });
+  } catch (e) { console.warn("priv:", e); st.failed = true; }
+  st.busy = false;
+  if (state.loc === r.id) { renderPriv(r); renderVerdict(r); }
+}
+function privRetry(r) {          // ponowienie: najpierw źródło, które zawiodło (NMPT albo NMT), potem sama analiza
+  const sun = SUNS[r.id], sl = SLOPE[r.id];
+  if (sun && !sun.busy && !sun.ok) { delete SUNS[r.id]; loadSun(r); }
+  if (sl && !sl.busy && !sl.ok) { delete SLOPE[r.id]; loadSlope(r); }
+  loadPriv(r);
+}
+function privVerdict(r) {
+  if (!API) return null;
+  const st = PRIV[r.id], sun = SUNS[r.id], sl = SLOPE[r.id];
+  if (!st || st.busy) return (sun && !sun.busy && !sun.ok) || (sl && !sl.busy && !sl.ok) ? { k: "privacy", st: "na", txt: t("pv.err"), retry: "priv" } : { k: "privacy", st: "wait", txt: t("pv.wait") };
+  if (!st.ok) return { k: "privacy", st: "na", txt: t("pv.err"), retry: "priv" };
+  const far = st.dn === null || st.dn >= 20, few = st.n100 <= 8;
+  const near = st.dn === null ? t("pv.none") : st.dn < 0.5 ? t("pv.touch") : t(st.plot ? "pv.near" : "pv.nearPt", { d: fmt0(st.dn) });
+  return { k: "privacy", st: far && few ? "good" : "warn", txt: `${near} ${tn("pv.n", st.n100)} ${t("pv.cover", { p: fmt0(st.cover * 100) })}` };
+}
+function drawPriv(cv, st) {
+  const R = 130, cs = st.G.cs, N = Math.round(2 * R / cs), px = Math.round((st.pin[0] - st.G.x0) / cs), py = Math.round((st.G.y1 - st.pin[1]) / cs);
+  const k = 2, dpr = Math.min(2, devicePixelRatio || 1), S = N * k; cv.width = S * dpr; cv.height = S * dpr; cv.style.width = "100%"; cv.style.maxWidth = S + "px";
+  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "#EDE9DF"; g.fillRect(0, 0, S, S);
+  const i0 = px - N / 2, j0 = py - N / 2;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const gi = i0 + i, gj = j0 + j; if (gi < 0 || gj < 0 || gi >= st.G.w || gj >= st.G.h) continue;
+    const q = gj * st.G.w + gi, c = st.cls[q]; if (!c) continue;
+    g.fillStyle = c === 1 ? PV_COL.tree : st.comps[st.comp[q]] && st.comps[st.comp[q]].own ? PV_COL.own : PV_COL.nb; g.fillRect(i * k, j * k, k, k); }
+  const toC = p => [((p[0] - st.G.x0) / cs - i0) * k, ((st.G.y1 - p[1]) / cs - j0) * k];
+  g.setLineDash([5, 4]); g.lineWidth = 1.2; g.strokeStyle = "rgba(13,18,16,.55)"; g.beginPath(); g.arc(S / 2, S / 2, PV_R / cs * k, 0, 7); g.stroke(); g.setLineDash([]);
+  if (st.ring) { g.beginPath(); st.ring.forEach((p, n) => { const [x, y] = toC(p); n ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath();
+    g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,.45)"; g.stroke(); g.lineWidth = 2.2; g.strokeStyle = "#FFD60A"; g.stroke(); }
+  else { g.beginPath(); g.arc(S / 2, S / 2, 4, 0, 7); g.fillStyle = "#B02E1C"; g.fill(); }
+}
+function renderPriv(r) {
+  const el = $("priv"); if (!el || state.loc !== r.id) return;
+  if (!API) { el.hidden = true; return; }
+  el.hidden = false; const st = PRIV[r.id], b = $("priv-b"), v = privVerdict(r);
+  if (v.st === "wait") { b.innerHTML = skel(t("pv.wait")); return; }
+  if (v.st === "na") { b.innerHTML = `<p class="mp-info">${esc(t("pv.err"))}${retryBtn("priv")}</p>`; return; }
+  let h = `<p class="vw-head"><b>${esc(t(v.st === "good" ? "pv.head.good" : "pv.head.warn"))}</b> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></p>`;
+  h += `<div class="sl-wrap"><figure class="sl-fig"><canvas id="pv-cv" role="img" aria-label="${esc(t("pv.alt"))}"></canvas><figcaption class="sl-leg">` +
+    [["nb", PV_COL.nb], ["own", PV_COL.own], ["tree", PV_COL.tree]].map(([k, c]) => `<span><i style="background:${c}"></i>${esc(t("pv.c." + k))}</span>`).join("") + `<span><i class="pv-ring"></i>${esc(t("pv.c.r", { r: PV_R }))}</span></figcaption></figure>`;
+  h += `<dl class="tp-stats sl-stats"><div><dt>${esc(t("pv.dn"))}</dt><dd>${st.dn === null ? "> 130 m" : fmt0(st.dn) + " m"}</dd><span>${esc(t(st.plot ? "pv.dnSub" : "pv.dnSubPt"))}</span></div>` +
+    `<div><dt>${esc(t("pv.cnt", { r: PV_R }))}</dt><dd>${fmt0(st.n100)}</dd><span>${esc(tn("pv.own", st.nOwn))}</span></div>` +
+    `<div><dt>${esc(t("pv.scr"))}</dt><dd>${fmt0(st.cover * 100)}%</dd><span>${esc(t(st.plot ? "pv.scrSub" : "pv.scrSubPt", { m: PV_BAND }))}</span></div></dl></div>`;
+  if (!st.green) h += `<p class="mp-more">${esc(t("pv.noPhoto"))}</p>`;
+  h += `<p class="pog-law">${esc(t("pv.note"))}</p><div class="mp-foot"><span>${esc(t("pv.src"))}</span></div>`;
+  b.innerHTML = h; drawPriv($("pv-cv"), st);
 }
 // ---------- budowy w okolicy: rejestr wniosków, decyzji i zgłoszeń GUNB ----------
 // indeks /permits (scripts/permits_index.py, odświeżany codziennie przy wdrożeniu) trzyma sprawy według jednostki i obrębu;
@@ -1704,6 +1831,7 @@ async function loadSun(r) {
   } catch (e) { st.failed = true; console.warn(e); }
   st.busy = false;
   if (state.loc === r.id) { renderSun(r); renderVerdict(r); if (state.layer === "sun") setLayer("sun"); }
+  loadPriv(r);
 }
 function sunHorizon(r, st, eye) {                // wysokość horyzontu (°) w przedziałach co 0,5° azymutu (od północy geograficznej)
   const N = 360 * SUN_BIN, hor = new Float32Array(N).fill(-90), src = new Uint8Array(N), G = st.g;
@@ -2328,6 +2456,7 @@ function verdictItems(r) {
         : { k: "permits", st: "good", txt: P.items.length ? t("vd.pmSome", { n: P.items.length }) : t("vd.pmNone"), go: "permits" });
     } else I.push({ k: "permits", st: "na", txt: t("pm.error"), retry: P.none ? "" : "permits" });
     I.push(mediaVerdict(r), ...osmVerdicts(r)); const sv = sunVerdict(r); if (sv) I.push(sv);
+    const pv = privVerdict(r); if (pv) I.push(pv);
   }
   if (!API) I.push(pogVerdict(r));
   I.push(airVerdict(r));
@@ -2343,7 +2472,7 @@ function verdictItems(r) {
   return I;
 }
 // panel ze szczegółami pozycji listy kontrolnej (tylko gdy jest na stronie)
-const DETAIL = { access: "road", terrain: "slope", pog: "pog", mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green" };
+const DETAIL = { privacy: "priv", access: "road", terrain: "slope", pog: "pog", mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green" };
 function detailOf(k) { const id = DETAIL[k], el = id && $(id); return el && !el.hidden && el.offsetParent !== null ? id : ""; }
 const tn = (key, n) => { const c = new Intl.PluralRules(loc()).select(n), v = DICT[LANG][key + "." + c] ? c : "many"; return t(key + "." + v, { n: fmt0(n) }); };
 function goSec(id) { const el = $(id); if (el) el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); }
@@ -2427,7 +2556,7 @@ function renderKpis(I) {
 // „Dopasowanie” (P1, Land Match Score z PRODUCT_STRATEGY): średnia ważona kryteriów osobistych z pozycji listy kontrolnej (dobrze 100, uwaga 50, źle 0).
 // Brak danych nie liczy się jako zero (kryterium bez wyniku wypada ze średniej i obniża pokrycie); powódź, osuwiska i blokady prawne
 // stoją osobno: dopasowanie ich nie równoważy, tylko wymienia je pod wynikiem
-const FIT = [["quiet", ["noise", "power"]], ["sun", ["sun", "view"]], ["green", ["green", "heat", "air", "nature"]], ["services", ["amen"]], ["infra", ["access", "media"]], ["build", ["mpzp", "pog", "terrain", "permits"]]];
+const FIT = [["quiet", ["noise", "power", "privacy"]], ["sun", ["sun", "view"]], ["green", ["green", "heat", "air", "nature"]], ["services", ["amen"]], ["infra", ["access", "media"]], ["build", ["mpzp", "pog", "terrain", "permits"]]];
 const FIT_V = { good: 100, warn: 50, bad: 0 }, FITW = { open: false };
 const fitW = () => { try { const w = JSON.parse(ls.get("landsight.weights") || "null"); return w && typeof w === "object" ? w : null; } catch (e) { return null; } };
 function fitOf(I) {
@@ -3014,7 +3143,7 @@ function renderReport(r) {
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
-  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderAir(r); renderNoise(r); renderView(r); renderVerdict(r);
+  renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderAir(r); renderNoise(r); renderPriv(r); renderView(r); renderVerdict(r);
   $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
