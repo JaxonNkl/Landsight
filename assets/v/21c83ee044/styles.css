@@ -1052,3 +1052,6 @@ html.xpl-on{overflow:hidden}
 .t3-embed .t3-hv{--good:#8CC45A;--warn:#E6AC50;--bad:#F07A62}   /* ciemna rama także w trybie jasnym: statusy z palety ciemnej */
 .t3-embed .t3-hv[data-st=good],.t3-embed .t3-hv[data-st=warn],.t3-embed .t3-hv[data-st=bad]{opacity:1}
 @media (max-width:560px){.t3-hgrid{grid-template-columns:minmax(0,1fr)}}
+.t3-chk{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer}
+.t3-hgrid .t3-wide{grid-column:1/-1}
+.t3-hgrid .t3-hgrid{gap:10px 20px}
