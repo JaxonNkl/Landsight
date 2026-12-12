@@ -233,6 +233,18 @@ const waterFrag = /* glsl */`
   }`;
 
 // obrys działki (ULDK, pierścień w pikselach raportu) na płótnie 1024 px rozpiętym na siatce obszaru; bez działki puste płótno
+// punkt w wielokącie (promień parzysto-nieparzysty) i odległość dwóch odcinków na płaszczyźnie (0, gdy się przecinają)
+function inPoly([x, y], P) {
+  let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; }
+  return c;
+}
+function ptSeg(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, u = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0; return Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dy); }
+function segDist(a, b, c, d) {
+  const cr = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  if (cr(a, b, c) * cr(a, b, d) < 0 && cr(c, d, a) * cr(c, d, b) < 0) return 0;
+  return Math.min(ptSeg(a, c, d), ptSeg(b, c, d), ptSeg(c, a, b), ptSeg(d, a, b));
+}
 function parcelTexture(r, a) {
   const n = 1024, cv = document.createElement("canvas"); cv.width = cv.height = n;
   const ring = r.parcel && r.parcel.ring;
@@ -275,6 +287,15 @@ function markup(embed, api) {
       <button type="button" id="t3-fly" class="btn btn-ghost t3-btn" aria-pressed="false" data-i18n="t3d.fly"></button>
       <button type="button" id="t3-reset" class="btn btn-ghost t3-btn" data-i18n="t3d.reset"></button>
     </div>
+    ${api ? `<fieldset class="t3-house t3-wide" id="t3-house" hidden>
+      <legend class="t3-lbl"><label><input id="t3-h-on" type="checkbox"> <span data-i18n="t3d.house"></span></label></legend>
+      <div class="t3-hgrid" id="t3-h-ctl" hidden>
+        ${[["hw", 6, 30, 0.5], ["hd", 6, 30, 0.5], ["hh", 3, 15, 0.5], ["hr", 0, 179, 1]].map(([k, a, b, st]) =>
+          `<label class="t3-row"><span class="t3-lbl"><span data-i18n="t3d.${k}"></span><output id="t3-${k}-v" class="mono"></output></span><input id="t3-${k}" type="range" min="${a}" max="${b}" step="${st}"></label>`).join("")}
+        <p class="t3-note t3-wide" data-i18n="t3d.house.hint"></p>
+      </div>
+      <p id="t3-h-v" class="t3-note t3-hv" aria-live="polite"></p>
+    </fieldset>` : ""}
     <p id="t3-src" class="t3-note t3-wide"></p>
   </div>`;
 }
@@ -302,7 +323,7 @@ export function mount(host, r, o = {}) {
     host.innerHTML = markup(!!o.embed, !!o.api); delete host.dataset.ready; delete host.dataset.lidar;
     translate(host);
     const S = ctl.S = { dead: false, visible: true, scope, keep: keep || {}, photo: "wait", lidar: o.api ? "wait" : "none" };
-    S.rescope = sc => { if (sc !== S.scope) run(sc, { mode: S.mode, pulse: S.pulseOn, rotate: S.rotateOn }); };
+    S.rescope = sc => { if (sc !== S.scope) run(sc, { mode: S.mode, pulse: S.pulseOn, rotate: S.rotateOn, house: S.house || S.keep.house }); };
     ctl.ready = start(host, r, o, S, off).catch(e => {
       if (S.dead) return; console.error(e);
       const st = host.querySelector(".t3-status"); if (st) { st.textContent = t("t3d.error"); st.hidden = false; st.classList.add("err"); }
@@ -529,6 +550,7 @@ async function start(host, r, o, S, off) {
     S.pin.position.set((fi / M - 0.5) * a.w, top, (fj / M - 0.5) * a.h);
     S.pinStem.scale.y = len; S.pinStem.position.y = len / 2; S.pinHead.position.y = len;
     S.pinElev = h; S.dirty = true;
+    if (S.houseUpdate) S.houseUpdate();
   };
   detail.oninput = applyDetail; exag.oninput = applyExag; spacing.oninput = applySpacing; level.oninput = applyLevel;
   pulse.onchange = () => { S.pulseOn = pulse.checked; common.uPulseOn.value = pulse.checked ? 1 : 0; S.dirty = true; };
@@ -612,7 +634,7 @@ async function start(host, r, o, S, off) {
       area: plot ? `${PLOT} × ${PLOT} m` : "4 × 4 km",
       src: S.src === "lidar" ? t("t3d.capLidar", { m: fmt(a.w / M, 0) }) : t("t3d.capReport"),
       img: t(`t3d.mode${S.mode}`).toLowerCase(), e: fmt(+exag.value, +exag.value % 1 ? 1 : 0), s: fmt(sp, sp % 1 ? 2 : 0),
-    }) };
+    }) + (S.house && S.house.on ? " " + t("t3d.house.cap", { w: fmt(S.house.w, S.house.w % 1 ? 1 : 0), d: fmt(S.house.d, S.house.d % 1 ? 1 : 0), h: fmt(S.house.h, S.house.h % 1 ? 1 : 0) }) : "") };
   };
 
   // wysokość pod kursorem: marsz promienia nad siatką wysokości (w układzie grupy, bez przesadzenia)
@@ -622,19 +644,113 @@ async function start(host, r, o, S, off) {
     hoverQueued = e;
   });
   canvas.addEventListener("pointerleave", () => { hoverQueued = null; $("t3-hover").textContent = ""; });
-  const hover = e => {
+  const pickAt = e => {      // punkt terenu pod kursorem: { x, z, h } albo null
     const rc = canvas.getBoundingClientRect(); ndc.set((e.clientX - rc.left) / rc.width * 2 - 1, -(e.clientY - rc.top) / rc.height * 2 + 1);
     ray.setFromCamera(ndc, camera);
     const o = ray.ray.origin.clone(), d = ray.ray.direction.clone(), ex = +exag.value;
     o.y = o.y / ex + S.base; d.y /= ex; d.normalize();
-    const step = a.w / M; let hit = null;
+    const step = a.w / M;
     for (let s = 0; s < 6000; s++) {
       const x = o.x + d.x * s * step, y = o.y + d.y * s * step, z = o.z + d.z * s * step, h = hAt(x, z);
-      if (h != null && y <= h) { hit = h; break; }
+      if (h != null && y <= h) return { x, z, h };
       if (y < S.min - 50) break;
     }
-    $("t3-hover").textContent = hit == null ? "" : t("t3d.hover", { h: fmt(hit, 1) });
+    return null;
   };
+  const hover = e => { const p = pickAt(e); $("t3-hover").textContent = p ? t("t3d.hover", { h: fmt(p.h, 1) }) : ""; };
+
+  // ---------------------------------------------------------------- bryła domu (tylko zbliżenie działki)
+  // prostopadłościan z dachem dwuspadowym w prawdziwych metrach; stoi na najwyższym punkcie terenu pod obrysem, pod spodem
+  // cokół do najniższego (przy przesadzeniu pionowym cokół rośnie razem z terenem). Kliknięcie terenu przestawia bryłę.
+  function house(pickAt) {
+    $("t3-house").hidden = false;
+    const [B0, B1, B2, B3] = r.bounds, N = r.px || 400, ring = r.parcel && r.parcel.ring && r.parcel.ring.length > 2
+      ? r.parcel.ring.map(([x, y]) => [B0 + x * (B2 - B0) / N - a.x0 - a.w / 2, a.y1 - (B3 - y * (B3 - B1) / N) - a.h / 2]) : null;
+    // domyślny obrót wzdłuż najdłuższego boku działki, środek w pinezce (albo w środku działki, gdy pinezka leży poza nią)
+    let rot0 = 0, c0 = [S.pin.position.x, S.pin.position.z];
+    if (ring) {
+      let best = 0; for (let k = 0; k < ring.length; k++) { const p = ring[k], q = ring[(k + 1) % ring.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (l > best) { best = l; rot0 = Math.atan2(-(q[1] - p[1]), q[0] - p[0]); } }
+      rot0 = ((rot0 * 180 / Math.PI) % 180 + 180) % 180;
+      // środek ciężkości wielokąta (pinezka często leży na skraju działki albo na drodze obok)
+      let A = 0, cx = 0, cz = 0;
+      for (let k = 0; k < ring.length; k++) { const [x0, z0] = ring[k], [x1, z1] = ring[(k + 1) % ring.length], f = x0 * z1 - x1 * z0; A += f; cx += (x0 + x1) * f; cz += (z0 + z1) * f; }
+      if (Math.abs(A) > 1e-6 && inPoly([cx / (3 * A), cz / (3 * A)], ring)) c0 = [cx / (3 * A), cz / (3 * A)];
+    }
+    const H = S.house = Object.assign({ on: false, w: 12, d: 10, h: 8.5, rot: Math.round(rot0), c: c0 }, S.keep.house || {});
+    const on = $("t3-h-on"), ctl = $("t3-h-ctl"), info = $("t3-h-v"), sl = { hw: "w", hd: "d", hh: "h", hr: "rot" };
+    for (const [id, k] of Object.entries(sl)) $("t3-" + id).value = H[k];
+    on.checked = H.on;
+    const light = new THREE.DirectionalLight(0xffffff, 2.2); light.position.set(-0.6, 1, 0.35);
+    scene.add(light, new THREE.AmbientLight(0xffffff, 1.1));
+    const g = new THREE.Group(); g.visible = false; scene.add(g);
+    // kolory papieru i atramentu z palety strony (ramka 3D jest ciemna, więc jasne ściany)
+    const mWall = new THREE.MeshLambertMaterial({ color: col("--bg", "#EDE9DF") }), mRoof = new THREE.MeshLambertMaterial({ color: new THREE.Color("#8C4A33") }),
+      mBase = new THREE.MeshLambertMaterial({ color: new THREE.Color("#6B665C") }), mEdge = new THREE.LineBasicMaterial({ color: col("--frame-base", "#0D1210") });
+    off.push(() => { g.traverse(m => m.geometry && m.geometry.dispose()); [mWall, mRoof, mBase, mEdge].forEach(m => m.dispose()); });
+    const corners = () => { const f = H.rot * Math.PI / 180, cs = Math.cos(f), sn = Math.sin(f);
+      return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => { const lx = u * H.w / 2, lz = v * H.d / 2; return [H.c[0] + lx * cs + lz * sn, H.c[1] - lx * sn + lz * cs]; }); };
+    const update = () => {
+      for (const [id, k] of Object.entries(sl)) $("t3-" + id + "-v").textContent = k === "rot" ? `${fmt(H.rot)}°` : `${fmt(H[k], H[k] % 1 ? 1 : 0)} m`;
+      ctl.hidden = !H.on; g.visible = H.on; S.pin.visible = !H.on;
+      g.traverse(m => m.geometry && m.geometry.dispose()); g.clear();
+      if (!H.on) { info.textContent = ""; S.dirty = true; return; }
+      // teren pod obrysem: siatka 9 × 9 punktów
+      const C = corners(); let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
+        const u = i / 8, v = j / 8, x = (C[0][0] * (1 - u) + C[1][0] * u) * (1 - v) + (C[3][0] * (1 - u) + C[2][0] * u) * v, z = (C[0][1] * (1 - u) + C[1][1] * u) * (1 - v) + (C[3][1] * (1 - u) + C[2][1] * u) * v;
+        const h = hAt(x, z); if (h != null) { lo = Math.min(lo, h); hi = Math.max(hi, h); } }
+      if (lo === Infinity) lo = hi = S.pinElev;
+      const e = +exag.value, y0 = (lo - S.base) * e, y1 = (hi - S.base) * e + 0.3;     // cokół 30 cm nad najwyższym punktem
+      const eave = Math.min(H.h - 1, Math.max(2.8, H.h * 0.58)), ridgeX = H.w >= H.d;   // kalenica wzdłuż dłuższego boku
+      const add = (geo, mat) => { const m = new THREE.Mesh(geo, mat); g.add(m, new THREE.LineSegments(new THREE.EdgesGeometry(geo, 20), mEdge)); return m; };
+      add(new THREE.BoxGeometry(H.w + 0.2, y1 - y0, H.d + 0.2).translate(0, (y0 + y1) / 2, 0), mBase);
+      add(new THREE.BoxGeometry(H.w, eave, H.d).translate(0, y1 + eave / 2, 0), mWall);
+      const L = (ridgeX ? H.w : H.d) / 2 + 0.4, Wd = (ridgeX ? H.d : H.w) / 2 + 0.5, top = y1 + H.h, bot = y1 + eave - 0.15;
+      // pryzmat dachu: oś kalenicy wzdłuż lokalnego x, potem obrót o 90°, gdy dłuższy jest bok d
+      const P = [[-L, bot, -Wd], [L, bot, -Wd], [L, top, 0], [-L, top, 0], [-L, bot, Wd], [L, bot, Wd]];
+      const T = [[0, 1, 2], [0, 2, 3], [4, 3, 2], [4, 2, 5], [0, 3, 4], [1, 5, 2], [0, 4, 5], [0, 5, 1]];
+      const rg = new THREE.BufferGeometry(); rg.setAttribute("position", new THREE.Float32BufferAttribute(T.flat().flatMap(i => P[i]), 3)); rg.computeVertexNormals();
+      if (!ridgeX) rg.rotateY(Math.PI / 2);
+      add(rg, mRoof).material.side = THREE.DoubleSide;
+      g.position.set(H.c[0], 0, H.c[1]); g.rotation.y = H.rot * Math.PI / 180;
+      // opis: powierzchnia zabudowy, wysokość, różnica terenu i odległość od granicy działki (§ 12 warunków technicznych)
+      const parts = [t("t3d.house.v", { a: fmt(H.w * H.d), h: fmt(H.h, H.h % 1 ? 1 : 0), dh: fmt(hi - lo, 1) })];
+      let cls = "";
+      if (!ring) parts.push(t("t3d.house.noParcel"));
+      else {
+        const outside = C.some(p => !inPoly(p, ring)) || ring.some(p => inPoly(p, C));
+        let dmin = Infinity;
+        for (let k = 0; k < 4; k++) for (let m = 0; m < ring.length; m++) dmin = Math.min(dmin, segDist(C[k], C[(k + 1) % 4], ring[m], ring[(m + 1) % ring.length]));
+        if (outside) { parts.push(t("t3d.house.out")); cls = "bad"; }
+        else { const k = dmin >= 4 ? "ok4" : dmin >= 3 ? "ok3" : "near"; cls = dmin >= 4 ? "good" : dmin >= 3 ? "warn" : "bad"; parts.push(t("t3d.house." + k, { d: fmt(dmin, 1) })); }
+        H.dist = outside ? 0 : dmin; H.out = outside;
+      }
+      H.area = H.w * H.d; H.dh = hi - lo;
+      info.textContent = parts.join(" "); info.dataset.st = cls;
+      S.dirty = true;
+    };
+    S.houseUpdate = update;
+    // po włączeniu kamera podjeżdża do bryły (w kadrze 512 m dom 12 m to kilkanaście pikseli)
+    const frame = () => {
+      flyStop(); controls.autoRotate = false; clearTimeout(S.idle);
+      const tg = new THREE.Vector3(H.c[0], g.children.length ? new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3()).y : S.pin.position.y, H.c[1]);
+      const dir = camera.position.clone().sub(controls.target).normalize(), dist = Math.max(55, Math.max(H.w, H.d, H.h) * 4.5);
+      controls.target.copy(tg); camera.position.copy(tg).addScaledVector(dir, dist); controls.update(); S.dirty = true;
+    };
+    S.houseFrame = frame;
+    on.onchange = () => { H.on = on.checked; update(); if (H.on) frame(); };
+    for (const [id, k] of Object.entries(sl)) $("t3-" + id).oninput = e => { H[k] = +e.target.value; update(); };
+    // kliknięcie terenu (bez przeciągania) przestawia bryłę
+    let down = null;
+    canvas.addEventListener("pointerdown", e => { down = [e.clientX, e.clientY, performance.now()]; });
+    canvas.addEventListener("pointerup", e => {
+      if (!H.on || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || performance.now() - down[2] > 500) return;
+      const p = pickAt(e); if (!p) return;
+      const lim = Math.max(H.w, H.d) / 2; H.c = [Math.min(a.w / 2 - lim, Math.max(-a.w / 2 + lim, p.x)), Math.min(a.h / 2 - lim, Math.max(-a.h / 2 + lim, p.z))]; update();
+    });
+    update();
+  }
 
   // rozmiar i pętla (rysujemy klatkę tylko, gdy coś się zmienia albo trwa animacja; karta w tle nie rysuje)
   const resize = () => {
@@ -659,6 +775,7 @@ async function start(host, r, o, S, off) {
   const srcNote = () => { $("t3-src").textContent = t(S.src === "lidar" ? (plot ? "t3d.srcLidarPlot" : "t3d.srcLidar") : S.lidar === "wait" ? (plot ? "t3d.srcLoadingPlot" : "t3d.srcLoading") : plot ? "t3d.srcPlotFail" : "t3d.srcReport"); };
   srcNote();
   applyDetail(); applyExag(); applySpacing(); resize(); resetView();
+  if (plot && o.api) house(pickAt);
   status("");
   host.dataset.ready = "1";
   if (o.api) elevLidar(a).then(l => {
