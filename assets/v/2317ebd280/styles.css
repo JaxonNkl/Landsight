@@ -783,6 +783,7 @@ button.link{border:0;background:none;padding:0;color:var(--accent);font:inherit;
 .gen-sat{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:10px;background:var(--sunk)}
 .gen-sat b{font-size:14px;font-weight:600}
 .gen-sat small{display:block;margin-top:3px;font-size:13px;line-height:1.45;color:var(--ink-2)}
+.gen-sat small.gen-det{font-size:11.5px;color:var(--ink-3);overflow-wrap:anywhere}
 .gen-sat.err .vd-ic{background:var(--bad-bg);color:var(--bad)}
 .gen-sat .vd-go{display:flex;gap:8px;margin-top:8px}
 .gen .dyn-track{width:100%;max-width:420px;background:var(--line);margin:8px 0 2px}

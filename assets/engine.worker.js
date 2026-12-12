@@ -31,21 +31,30 @@ const _fetch = self.fetch.bind(self);
 // ponawianie: silnik czyta ~40 MB setkami zapytań o zakresy bajtów (geotiff.js też woła ten fetch), a na telefonie pojedyncze
 // połączenie bywa zrywane (słaby zasięg, przełączenie aplikacji usypia kartę); bez ponowień jedno zerwane zapytanie kończyło cały raport
 const sleep = ms => new Promise(f => setTimeout(f, ms));
-self.fetch = async (...args) => {
+// zapasowa droga do zdjęć Sentinel-2: gdy przeglądarka nie może połączyć się z AWS (sieć, rozszerzenie blokujące, operator),
+// po dwóch nieudanych próbach wszystkie dalsze odczyty COG idą przez pośrednika /api/proxy na landsight.pl
+let API = "", VIA = false, FAILS = 0;
+self.fetch = async (input, init) => {
+  const url = typeof input === "string" ? input : input && input.url || "";
+  const s2 = !!API && url.startsWith(S2) && /\.tif(\?|$)/.test(url);   // pośrednik przyjmuje tylko pliki .tif
   for (let i = 0; ; i++) {
     try {
-      const r = await _fetch(...args);
+      const r = await _fetch(s2 && VIA ? API + "proxy?u=" + encodeURIComponent(url) : input, init);
       if ((r.status >= 500 || r.status === 429) && i < 3) { await sleep([600, 1800, 4000][i]); continue; }
       BYTES += Number(r.headers.get("content-length") || 0);
       return r;
     } catch (e) {
-      if (e && e.name === "AbortError" || i >= 3) throw e;
+      if (e && e.name === "AbortError") throw e;
+      FAILS++;
+      if (s2 && !VIA && i >= 1) { VIA = true; continue; }
+      if (i >= 3) throw e;
       await sleep([600, 1800, 4000][i]);
     }
   }
 };
 let lastPct = 0;
-const say = (stage, pct) => { lastPct = pct; postMessage({ type: "progress", stage, pct, mb: Math.round(BYTES / 1e5) / 10 }); };
+let STAGE = "";
+const say = (stage, pct) => { lastPct = pct; STAGE = stage; postMessage({ type: "progress", stage, pct, mb: Math.round(BYTES / 1e5) / 10 }); };
 
 async function pool(items, n, fn) {
   const out = new Array(items.length); let i = 0;
@@ -281,7 +290,7 @@ async function jpgRgb(r, g, b) {
 
 // ---------------------------------------------------------------- główna funkcja
 async function compute({ lat, lon, label, api }) {
-  const t0 = Date.now();
+  const t0 = Date.now(); API = api || "";
   if (!(lat >= POLAND[0] && lat <= POLAND[2] && lon >= POLAND[1] && lon <= POLAND[3])) throw new EngineError("outside_poland");
   const a = makeAoi(lat, lon);
   const [pxF, pyF] = (() => { const [x, y] = proj4(WGS, a.crs, [lon, lat]); return [(x - a.x0) / RES, (a.y1 - y) / RES]; })();
@@ -337,9 +346,9 @@ async function compute({ lat, lon, label, api }) {
     try { const [scl] = await readToGrid(band(s.prefix, "SCL"), a, { method: "nearest" });
       let v = 0, c = 0, sn = 0; for (let k = 0; k < NN; k++) { const x = scl[k]; if (x > 0) { v++; if (CLEAR.has(x)) c++; if (x === SNOW) sn++; } }
       return { valid: v / NN, clear: c / Math.max(v, 1), snow: sn / NN, scl };
-    } catch (e) { return { valid: 0, clear: 0, snow: 0 }; }
+    } catch (e) { sclErr++; return { valid: 0, clear: 0, snow: 0 }; }
   };
-  let checked = 0;
+  let checked = 0, sclErr = 0;
   const totalChecks = YEARS.length * 3;
   const chosen = await pool(YEARS, YEARS.length, async y => {
     const cands = scenes.filter(s => s.date.startsWith(String(y)) && ["06", "07", "08"].includes(s.date.slice(4, 6))).sort((p, q) => p.cloud - q.cloud).slice(0, MAX_CHECKS_PER_YEAR);
@@ -351,17 +360,28 @@ async function compute({ lat, lon, label, api }) {
     }
     return ok;
   });
-  const clear = chosen.flat().sort((p, q) => p.date.localeCompare(q.date));
-  const yearsOk = [...new Set(clear.map(s => s.date.slice(0, 4)))];
-  if (yearsOk.length < 3) throw new EngineError("too_few_scenes");
+  let clear = chosen.flat().sort((p, q) => p.date.localeCompare(q.date));
+  let yearsOk = [...new Set(clear.map(s => s.date.slice(0, 4)))];
+  // nieudane odczyty to błąd sieci (z przyciskiem „Spróbuj ponownie”), a nie „za mało bezchmurnych zdjęć”
+  if (yearsOk.length < 3) throw sclErr > checked / 2 ? new Error("Failed to fetch: SCL " + sclErr + "/" + checked) : new EngineError("too_few_scenes");
 
   // 3. NDVI (przegląd 20 m) dla wybranych scen
   let done = 0;
-  const ndvis = await pool(clear, 6, async s => {
-    const [[red], [nir]] = await Promise.all([readToGrid(band(s.prefix, "B04"), a, { level: 1 }), readToGrid(band(s.prefix, "B08"), a, { level: 1 })]);
-    const v = new Float32Array(NN); for (let k = 0; k < NN; k++) v[k] = Math.max(-1, Math.min(1, (nir[k] - red[k]) / Math.max(nir[k] + red[k], 1)));
-    done++; say("ndvi", 0.3 + 0.4 * done / clear.length); return v;
+  // scena, której nie da się pobrać (po ponowieniach), wypada zamiast przerywać cały raport
+  const nd0 = await pool(clear, 6, async s => {
+    try {
+      const [[red], [nir]] = await Promise.all([readToGrid(band(s.prefix, "B04"), a, { level: 1 }), readToGrid(band(s.prefix, "B08"), a, { level: 1 })]);
+      const v = new Float32Array(NN); for (let k = 0; k < NN; k++) v[k] = Math.max(-1, Math.min(1, (nir[k] - red[k]) / Math.max(nir[k] + red[k], 1)));
+      done++; say("ndvi", 0.3 + 0.4 * done / clear.length); return v;
+    } catch (e) { if (e && e.name === "AbortError") throw e; console.warn("ndvi", s.id, e); return null; }
   });
+  const keep = nd0.map((v, i) => (v ? i : -1)).filter(i => i >= 0);
+  if (keep.length < clear.length) {
+    clear = keep.map(i => clear[i]);
+    yearsOk = [...new Set(clear.map(s => s.date.slice(0, 4)))];
+    if (yearsOk.length < 3) throw new Error("Failed to fetch: Sentinel-2 bands");
+  }
+  const ndvis = keep.map(i => nd0[i]);
   const series = clear.map((s, i) => ({ d: `${s.date.slice(0, 4)}-${s.date.slice(4, 6)}-${s.date.slice(6)}`, aoi: +meanIn(ndvis[i], new Uint8Array(NN).fill(1)).toFixed(3), near: +meanIn(ndvis[i], b500).toFixed(3), scene: s.id }));
 
   // 4. kompozycje letnie i zdjęcia
@@ -375,8 +395,13 @@ async function compute({ lat, lon, label, api }) {
   done = 0;
   await pool(ys, 3, async y => {
     const ss = clear.filter(s => s.date.startsWith(y));
-    const best = ss.slice().sort((p, q) => Math.abs(+p.date.slice(4, 8) - 715) - Math.abs(+q.date.slice(4, 8) - 715))[0];
-    const [r, g, b] = await readToGrid(band(best.prefix, "TCI"), a, { level: y === y1 ? 0 : 1, samples: [0, 1, 2] });
+    const cands = ss.slice().sort((p, q) => Math.abs(+p.date.slice(4, 8) - 715) - Math.abs(+q.date.slice(4, 8) - 715));
+    let best, r, g, b, err;
+    for (const c of cands) {   // zdjęcie z innej sceny tego lata, gdy najlepszej nie da się pobrać
+      try { [r, g, b] = await readToGrid(band(c.prefix, "TCI"), a, { level: y === y1 ? 0 : 1, samples: [0, 1, 2] }); best = c; break; }
+      catch (e) { if (e && e.name === "AbortError") throw e; err = e; }
+    }
+    if (!best) throw err;
     layers[`rgb_${y}.jpg`] = await jpgRgb(r, g, b);
     layers[`ndvi_${y}.png`] = await pngGray(k => (yearly[y][k] + 1) * 127.5);
     rgbYears.push({ year: +y, scene: best.id, date: `${best.date.slice(0, 4)}-${best.date.slice(4, 6)}-${best.date.slice(6)}`, n: ss.length });
@@ -522,7 +547,10 @@ self.onmessage = async e => {
     postMessage({ type: "done", bundle: { report, layers } });
   } catch (err) {
     console.error(err);
-    const net = /fetch|network|Failed|load/i.test(String(err && err.message));
-    postMessage({ type: "error", code: err && err.code ? err.code : net ? "network" : "generic", detail: String(err && err.message || err) });
+    const msg = String(err && err.message || err), nm = String(err && err.name || "");
+    const mem = nm === "RangeError" && /alloc|memory|buffer/i.test(msg) || /out of memory/i.test(msg);
+    const net = !mem && (nm === "AggregateError" || /fetch|network|Failed|load/i.test(msg));
+    postMessage({ type: "error", code: err && err.code ? err.code : mem ? "memory" : net ? "network" : "generic",
+      detail: `${nm ? nm + ": " : ""}${msg}`.slice(0, 200), stage: STAGE, pct: lastPct, mb: Math.round(BYTES / 1e5) / 10, via: VIA, fails: FAILS });
   }
 };

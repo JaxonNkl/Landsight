@@ -208,7 +208,7 @@ window.LS_I18N = {
     "err.too_few_scenes": "Za mało bezchmurnych zdjęć tego miejsca, żeby policzyć wiarygodny raport.", "err.network": "Nie udało się pobrać danych satelitarnych. Sprawdź połączenie i spróbuj ponownie.",
     "err.rate_limited": "Wykorzystano dzienny limit nowych raportów w becie. Gotowe raporty nadal się otwierają; nowe policzysz jutro.",
     "err.queue_full": "Serwer obliczeniowy jest teraz zajęty. Spróbuj za kilka minut.",
-    "err.generic": "Nie udało się policzyć raportu. Spróbuj ponownie za chwilę.", "err.retry": "Spróbuj ponownie",
+    "err.generic": "Nie udało się policzyć raportu. Spróbuj ponownie za chwilę.", "err.retry": "Spróbuj ponownie", "err.detail": "Szczegóły dla pomocy technicznej: {d}", "err.memory": "Telefonowi zabrakło pamięci do policzenia raportu. Zamknij inne karty i aplikacje, a potem spróbuj ponownie.",
     "dyn.share": "Kopiuj link do raportu", "dyn.close": "Zamknij", "dyn.mb": "pobrano {mb} MB", "err.no_api": "Raporty dla dowolnego adresu działają w wersji na Cloudflare. Tutaj dostępne są 4 raporty demo.", "dyn.copied": "Skopiowano link",
   },
 
@@ -418,7 +418,7 @@ window.LS_I18N = {
     "err.too_few_scenes": "There are too few cloud-free images of this place for a reliable report.", "err.network": "The satellite data could not be downloaded. Check your connection and try again.",
     "err.rate_limited": "You have used today's limit of new beta reports. Existing reports still open; you can compute new ones tomorrow.",
     "err.queue_full": "The compute server is busy right now. Try again in a few minutes.",
-    "err.generic": "The report could not be computed. Try again in a moment.", "err.retry": "Try again",
+    "err.generic": "The report could not be computed. Try again in a moment.", "err.retry": "Try again", "err.detail": "Details for support: {d}", "err.memory": "Your phone ran out of memory computing the report. Close other tabs and apps, then try again.",
     "dyn.share": "Copy report link", "dyn.close": "Close", "dyn.mb": "{mb} MB downloaded", "err.no_api": "Reports for any address work in the Cloudflare version. Here, 4 demo reports are available.", "dyn.copied": "Link copied",
   },
 };
