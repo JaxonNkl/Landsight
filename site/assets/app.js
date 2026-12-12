@@ -235,6 +235,77 @@ function drawParcel(r, ox, oy, s, g = ctx) {
 }
 const parcelLine = p => p ? t("parcel.line", { id: p.id, a: p.area_m2 >= 10000 ? fmt(p.area_m2 / 10000, 2) + " ha" : fmt0(p.area_m2) + " m²", r: [p.region, p.commune].filter(Boolean).join(", ") }) : "";
 
+// ---------- znak działki: warstwice terenu wokół adresu (etap 4 stylu „Warstwice”) ----------
+// Liczone w przeglądarce z dem.png raportu (256 poziomów między dem.min i dem.max, 10 m/px): okno 1,28 km wokół pinezki (na płaskim terenie szersze),
+// wygładzenie, warstwice co „ładny” krok (~13 poziomów w oknie, co piąta gruba), marching squares z łączeniem po krawędziach komórek,
+// przycięcie do koła. Ten sam wynik rysuje SVG w nagłówku raportu i jsPDF na okładce, więc każdy adres ma własny, powtarzalny znak.
+const MARK = {};
+function plotMark(r) {
+  if (MARK[r.id] !== undefined) return MARK[r.id];
+  const g = ARRV[AK(r, "dem.png")]; if (!g || !r.dem || !(r.dem.max > r.dem.min)) return null;
+  let best = null;
+  for (const W of [128, 256, 384]) {   // na płaskim terenie w 1,28 km wychodzi kilka linii: wtedy szersze okno (2,56 / 3,84 km)
+    if (W > r.px) break; const m = markAt(r, g, W); if (m && (!best || m.lines.length > best.lines.length)) best = m; if (best && best.lines.length >= 14) break;
+  }
+  return MARK[r.id] = best;
+}
+function markAt(r, g, W) {
+  const n = r.px, x0 = Math.round(n / 2 - W / 2), y0 = x0, k = (r.dem.max - r.dem.min) / 255;
+  let z = new Float32Array(W * W);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) z[y * W + x] = r.dem.min + g[(y0 + y) * n + x0 + x] * k;
+  const blur = (a, rad) => {   // rozmycie pudełkowe w obu kierunkach (3 przejścia ≈ gauss): usuwa schodki 256 poziomów
+    const b = new Float32Array(a.length);
+    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { let s = 0, c = 0; for (let d = -rad; d <= rad; d++) { const xx = x + d; if (xx >= 0 && xx < W) { s += a[y * W + xx]; c++; } } b[y * W + x] = s / c; }
+    for (let x = 0; x < W; x++) for (let y = 0; y < W; y++) { let s = 0, c = 0; for (let d = -rad; d <= rad; d++) { const yy = y + d; if (yy >= 0 && yy < W) { s += b[yy * W + x]; c++; } } a[y * W + x] = s / c; }
+    return a; };
+  for (let i = 0; i < 3; i++) z = blur(z, Math.round(2 * W / 128));
+  let lo = Infinity, hi = -Infinity; for (const v of z) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const raw = Math.max((hi - lo) / 13, 0.25), e = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(m => m * e).find(m => m >= raw);
+  const S = 100 / (W - 1), lines = [];
+  for (let L = Math.ceil(lo / step) * step; L < hi; L += step) {
+    const pt = {}, adj = {};
+    const edge = (id, xa, ya, va, xb, yb, vb) => { if (!pt[id]) { const f = (L - va) / (vb - va); pt[id] = [(xa + (xb - xa) * f) * S, (ya + (yb - ya) * f) * S]; } return id; };
+    const link = (a, b) => { (adj[a] = adj[a] || []).push(b); (adj[b] = adj[b] || []).push(a); };
+    for (let y = 0; y < W - 1; y++) for (let x = 0; x < W - 1; x++) {
+      const tl = z[y * W + x], tr = z[y * W + x + 1], br = z[(y + 1) * W + x + 1], bl = z[(y + 1) * W + x];
+      const c = (tl > L) << 3 | (tr > L) << 2 | (br > L) << 1 | (bl > L); if (!c || c === 15) continue;
+      const T = () => edge(`h${x},${y}`, x, y, tl, x + 1, y, tr), R = () => edge(`v${x + 1},${y}`, x + 1, y, tr, x + 1, y + 1, br),
+        B = () => edge(`h${x},${y + 1}`, x, y + 1, bl, x + 1, y + 1, br), Lf = () => edge(`v${x},${y}`, x, y, tl, x, y + 1, bl);
+      ({ 1: () => link(Lf(), B()), 2: () => link(B(), R()), 3: () => link(Lf(), R()), 4: () => link(T(), R()), 5: () => { link(T(), Lf()); link(B(), R()); },
+        6: () => link(T(), B()), 7: () => link(T(), Lf()), 8: () => link(T(), Lf()), 9: () => link(T(), B()), 10: () => { link(T(), R()); link(Lf(), B()); },
+        11: () => link(T(), R()), 12: () => link(Lf(), R()), 13: () => link(B(), R()), 14: () => link(Lf(), B()) })[c]();
+    }
+    const used = new Set(), ix = Math.round(L / step) % 5 === 0;
+    const walk = s => { const out = [s]; used.add(s); let cur = s; for (;;) { const nx = (adj[cur] || []).find(q => !used.has(q)); if (!nx) break; used.add(nx); out.push(nx); cur = nx; } return out; };
+    const ids = Object.keys(adj).sort((a, b) => adj[a].length - adj[b].length);   // najpierw końce linii, potem pętle
+    for (const id of ids) if (!used.has(id)) {
+      const seq = walk(id); if (adj[id].length === 2 && seq.length > 2) seq.push(id);   // końce linii zużyte wcześniej, więc węzeł stopnia 2 to pętla: domknij ją
+      let cur = [];   // przycięcie do koła (środek 50,50, promień 47)
+      for (const q of seq) { const [px, py] = pt[q]; if (Math.hypot(px - 50, py - 50) <= 47) cur.push([px, py]); else { if (cur.length > 3) lines.push({ p: cur, ix }); cur = []; } }
+      if (cur.length > 3) lines.push({ p: cur, ix });
+    }
+  }
+  return lines.length ? { lines, step, r: W * 5 } : null;
+}
+function markSvg(m, cls) {
+  const d = l => "M" + l.p.map(([x, y]) => x.toFixed(1) + " " + y.toFixed(1)).join("L");
+  return `<svg class="${cls}" viewBox="0 0 100 100" aria-hidden="true"><circle class="mk-ring" cx="50" cy="50" r="48.5"/>` +
+    m.lines.map((l, i) => `<path${l.ix ? ' class="ix"' : ""} pathLength="1" style="--i:${(i * 7) % 40}" d="${d(l)}"/>`).join("") + `<circle class="mk-pin" cx="50" cy="50" r="3.2"/></svg>`;
+}
+// w panelu generowania: warstwice z hero rysowane w pętli w małym kole (właściwy znak adresu powstaje z NMT silnika, czyli na końcu)
+function genSeal() {
+  const el = $("gen-seal"); if (!el || el.childElementCount) return;
+  if (!topoSvg) topoSvg = fetch("assets/img/topo.svg").then(r => r.ok ? r.text() : "").catch(() => "");
+  topoSvg.then(svg => { if (!svg.startsWith("<svg") || el.childElementCount) return;
+    el.innerHTML = svg.replace('viewBox="0 0 400 400"', 'viewBox="120 120 160 160"');
+    el.querySelectorAll("path").forEach((p, i) => p.style.setProperty("--i", (i * 5) % 40)); });
+}
+function renderMark(r) {
+const el = $("d-mark"); if (!el || !r || state.loc !== r.id) return;
+  const m = plotMark(r); el.hidden = !m; if (!m) { el.innerHTML = ""; return; }
+  el.innerHTML = markSvg(m, "mk") + `<span>${esc(t("mark.cap", { s: fmt(m.step, m.step < 1 ? 2 : m.step < 10 ? 1 : 0) }))}</span>`;
+  el.title = t("mark.title", { r: fmt0(m.r) });
+}
 // ---------- start ----------
 // ruch na stronie głównej: warstwice terenu w hero (assets/img/topo.svg, scripts/hero_contours.py) i odsłanianie przy przewijaniu
 let topoSvg = null, rvObs = null;
@@ -351,6 +422,7 @@ async function selectLoc(id, force) {
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
+  renderMark(r); gl("dem.png").then(() => renderMark(r), () => {});   // znak działki: stary znika od razu, nowy, gdy dojdzie sam model terenu
   // najpierw pierwszy i ostatni rok (mapa, porównanie, PDF), pozostałe lata dla suwaka czasu w tle
   const yrs = y => Promise.all(y.flatMap(o => [gl(`ndvi_${o.year}.png`), il(`rgb_${o.year}.jpg`)]));
   const [g] = await Promise.all([
@@ -3061,6 +3133,7 @@ function genStart(lat, lon, label) {
   genStop(); Object.assign(GEN, { on: true, eng: { stage: "list", pct: 0.01 }, err: "", html: "" });
   Object.keys(SEEN).forEach(k => { if (k.startsWith("gen|")) delete SEEN[k]; });
   $("v-demo").classList.add("gen"); $("gen").hidden = false;
+  genSeal();
   const r = GEN.r = window.proj4 ? genStub(lat, lon, label) : null;
   if (r) {
     fetchParcel(r).then(p => { r.parcel = p; if (GEN.r === r) loadRoad(r); });   // dojazd liczony od granicy działki
@@ -3253,13 +3326,24 @@ async function exportPdf() {
     const colOf = s => s >= 75 ? "good" : s >= 45 ? "warn" : "bad";
 
     // nagłówek
-    doc.setFillColor(7, 10, 16); doc.rect(0, 0, 210, 14, "F");
-    font(10, "bold", [255, 255, 255]); doc.text("LANDSIGHT", M, 9);
-    font(8, "normal", [160, 170, 190]); doc.text(t("pdf.subtitle"), 210 - M, 9, { align: "right" });
+    doc.setFillColor(...C.ink); doc.rect(0, 0, 210, 14, "F");
+    font(10, "bold", [237, 233, 223]); doc.text("LANDSIGHT", M, 9);
+    font(8, "normal", [168, 176, 166]); doc.text(t("pdf.subtitle"), 210 - M, 9, { align: "right" });
+    // znak działki (warstwice terenu wokół adresu) w prawym górnym rogu okładki; tekst nagłówka obok niego jest węższy
+    const mk = plotMark(r), mkR = 13, mkX = 210 - M - mkR, mkY = 20 + mkR, TW = mk ? W - 2 * mkR - 6 : W;
+    if (mk) {
+      doc.setDrawColor(...C.line); doc.setLineWidth(0.25); doc.circle(mkX, mkY, mkR + 0.6, "S");
+      const P = ([x, y]) => [mkX + (x - 50) / 50 * mkR, mkY + (y - 50) / 50 * mkR];
+      mk.lines.forEach(l => { doc.setDrawColor(...(l.ix ? C.accent : C.ink3)); doc.setLineWidth(l.ix ? 0.35 : 0.15);
+        for (let i = 1; i < l.p.length; i++) { const a = P(l.p[i - 1]), b = P(l.p[i]); doc.line(a[0], a[1], b[0], b[1]); } });
+      doc.setFillColor(...C.accent); doc.circle(mkX, mkY, 0.9, "F");
+      font(6.5, "normal", C.ink3); doc.text(t("mark.cap", { s: fmt(mk.step, mk.step < 1 ? 2 : mk.step < 10 ? 1 : 0) }), mkX, mkY + mkR + 4, { align: "center" });
+    }
     y = 22; font(8, "bold", C.ink3); doc.text(locKind(r.id).toUpperCase(), M, y);
-    y += 2; para(locName(r.id), M, W, 20, C.ink, "bold");
-    para(r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`, M, W, 10, C.ink2);
-    if (r.parcel) para(parcelLine(r.parcel), M, W, 8.5, C.ink2);
+    y += 2; para(locName(r.id), M, TW, 20, C.ink, "bold");
+    para(r.addr || `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`, M, TW, 10, C.ink2);
+    if (r.parcel) para(parcelLine(r.parcel), M, TW, 8.5, C.ink2);
+    if (mk) y = Math.max(y, mkY + mkR + 7);
     const mp = MPZP[r.id], mz = mp && mp.zones && mp.zones[0], mc = mz && mpClass(mz.symbol);
     if (mz || (mp && mp.plan)) para(t("pdf.mpzp", { v: mz ? [mz.symbol, mz.desc || (mc ? t("mp.c." + mc.code) : "")].filter(Boolean).join(" – ") : mp.plan.name }), M, W, 8.5, C.ink2);
     const pmx = PERMITS[r.id]; if (pmx && pmx.items && !pmx.busy && !pmx.error && !pmx.none) {
