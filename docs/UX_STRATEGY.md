@@ -29,7 +29,7 @@ Problems found in the audit:
 |---|---|---|
 | During the 11–19 s satellite analysis the new address name was shown over the **previous report's** brief, map and panels (e.g. a Warsaw plot and its heat score under a new address) | screenshots after 2, 6 and 12 s on desktop and phone | **fixed** (progressive generation, below) |
 | A single 0–100 score contradicted the checklist: "Excellent location, 87" next to "3 things to check before deciding" | report for Cianowice (Skała) | **fixed** (risks and completeness, below) |
-| No entry by intent ("I'm buying" / "I'm planning an investment") | home page | open, P1 |
+| No entry by intent ("I'm buying" / "I'm planning an investment") | home page | done (12 Dec 2026): "plot to build on" / "house or flat" |
 | No Pro level (exports, cross-sections) and no fullscreen map | report | open, P1 |
 | No fit to personal needs | — | open, P1 (needs personal weights) |
 
@@ -75,7 +75,7 @@ Constraints: no new libraries, animate only transform and opacity, everything st
 | P0 | Progressive generation with a per-source progress list, no stale report | done |
 | P0 | Mobile: no overflow, sticky section bar, one-column lists | done; check on real phones |
 | P0 | Section hierarchy: themed groups, links from checklist items to panels and map layers | done |
-| P1 | Entry by intent on the home page: "I'm buying" / "I'm planning an investment", changing the order of groups and the wording of the brief | open |
+| P1 | Entry by intent on the home page: "I'm buying" / "I'm planning an investment", changing the order of groups and the wording of the brief | done: a "plot to build on" / "house or flat" switch on the home page and in the brief (`landsight.intent`) reorders the report groups, the section bar, the checklist (also in the PDF) and the top 3 of the brief; flood and landslides always stay first |
 | P1 | Pro tab (exports, cross-sections, methodology) | open, after interviews |
 | P1 | Picking a point or plot on the map (not only by search) | open |
 | P1 | "Explore": fullscreen map and 3D on desktop, with layers and the checklist in a side drawer | open |
