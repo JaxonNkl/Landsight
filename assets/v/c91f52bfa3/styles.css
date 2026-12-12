@@ -281,6 +281,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .alert svg{flex:none;color:var(--bad);margin-top:2px}
 .alert b{display:block;margin-bottom:2px}
 .alert button{margin-top:8px;background:none;border:0;padding:0;color:var(--bad);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.alert.calm{background:var(--sunk)}.alert.calm svg{color:var(--ink-3)}.alert.calm button{color:var(--ink-2)}
 
 .row2{display:grid;grid-template-columns:minmax(0,1.38fr) minmax(0,1fr);gap:20px;margin-top:20px}
 @media (max-width:1020px){.row2{grid-template-columns:minmax(0,1fr)}}

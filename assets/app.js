@@ -137,18 +137,26 @@ function catsFor(r) {
     { k: "stability", s: s.stability, layer: "change", why: t("why.change", { c: fmt(m.change_1k), y: r.first, l: fmt(m.loss_ha) }) },
   ];
 }
+// powódź 2024 przy samym miejscu niewielka: dane urzędowe potwierdzają, że punkt leży poza obszarami zagrożenia i bez zalań w pobliżu,
+// a woda z satelity zajęła < 2% koła 500 m. Wtedy informacja spokojna (bez czerwonego alarmu i bez „najważniejszej informacji”).
+const evMinor = r => !!(r.event && r.isok && !r.isok.hist_pt && !r.isok.haz_pt && !(r.isok.hist_near > 5) && (r.event.near_pct || 0) < 2);
+// płaty zmian w promieniu 1 km (dalsze rzadko dotyczą tej działki); i = numer na mapie warstwy „Zmiany”
+const nearPatches = r => r.patches.map((p, i) => ({ p, i, d: Math.hypot(p.x - r.pin[0], p.y - r.pin[1]) * 4000 })).filter(e => e.d <= 1000).slice(0, 6);
+const greenUp = m => m.gain_ha > m.loss_ha * 1.5;   // zieleni przybyło wyraźnie więcej, niż ubyło
 function summaryFor(r) {
   const m = r.metrics, s = r.scores, P = [], g = fmt(m.green500, 0);
   const i = r.isok;
   if (i && (i.hist_pt || i.haz_pt || i.hist_near > 5)) P.push(i.hist_pt ? t("sum.isokHistPt", { d: histDate(i) || "—" }) : i.haz_pt ? t("sum.isokHazPt") : t("sum.isokHistNear", { p: fmt(i.hist_near, 0), d: histDate(i) || "—" }));
   const govFlood = i && (i.hist_pt || i.haz_pt || i.hist_near > 5);
   if (r.event && govFlood) P.push(t("sum.eventShort", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }));
+  else if (evMinor(r)) { /* opisane w spokojnej ramce nad podsumowaniem (alert.calm) */ }
   else if (r.event) P.push(t("sum.event", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), near: r.event.near_pct > 0 ? t("sum.eventNear") : "" }));
   else if (i && (i.hist_pt || i.haz_pt || i.hist_near > 5)) { /* ocena powodzi już opisana danymi urzędowymi */ }
   else if (s.flood >= 80) P.push(m.water_dist >= 4000 ? t("sum.floodNone") : m.water_dist > 1000 ? t("sum.floodFar", { d: fmt0(m.water_dist) }) : t("sum.floodLow", { h: fmt(m.hand) }));
   else P.push(t("sum.floodMid", { h: fmt(m.hand) }));
   P.push(t(s.heat < 40 ? "sum.heatHigh" : s.heat >= 70 ? "sum.heatLow" : "sum.heatMid", { g }));
-  P.push(m.loss_ha > 40 ? t("sum.chgHigh", { y: r.first, l: fmt(m.loss_ha, 0) }) : m.loss_ha > 12 ? t("sum.chgMid", { y: r.first, l: fmt(m.loss_ha, 0) }) : t("sum.chgLow"));
+  if (m.loss_ha > 12 && greenUp(m)) P.push(t("sum.chgNet", { y: r.first, l: fmt(m.loss_ha, 0), g: fmt(m.gain_ha, 0) }));
+  else P.push(m.loss_ha > 40 ? t("sum.chgHigh", { y: r.first, l: fmt(m.loss_ha, 0) }) : m.loss_ha > 12 ? t("sum.chgMid", { y: r.first, l: fmt(m.loss_ha, 0) }) : t("sum.chgLow"));
   if (m.slope > 12) P.push(t("sum.slope", { s: fmt(m.slope, 0) }));
   return P;
 }
@@ -3186,7 +3194,8 @@ function renderReport(r) {
   $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
   // ocena łączna to ryzyka i kompletność listy kontrolnej (renderKpis); indeks 0–100 z satelity zostaje jako opisana liczba pomocnicza
   $("grade-note").innerHTML = `<b>${esc(t("score.idx"))}: <span class="num" style="color:${gradeColor(v)}">${v}</span>/100.</b> ${esc(t("score.idxNote"))}${r.event && r.scores.flood < 40 ? " " + esc(t("score.noteEvent")) : ""}`;
-  $("alert-slot").innerHTML = r.event ? `<div class="alert"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t("alert.title"))}</b>${esc(t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
+  const calm = evMinor(r);
+  $("alert-slot").innerHTML = r.event ? `<div class="alert${calm ? " calm" : ""}"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t(calm ? "alert.calmTitle" : "alert.title"))}</b>${esc(t(calm ? "alert.calmBody" : "alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), p: fmt(r.event.near_pct || 0) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
   const se = $("see-event"); if (se) se.onclick = () => { setLayer("event"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
   $("cats").innerHTML = catsFor(r).map(c => { const [cl] = lvl(c.s), label = t("vd.s." + cl);   // te same słowa co na liście kontrolnej
     return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
@@ -3237,7 +3246,7 @@ function renderLost(r) {
     rc.addEventListener("pointerleave", () => tt.hidden = true); });
   $("lost-title").textContent = t("ch.lostTitle", { y: r.first });
   const L = d[d.length - 1];
-  $("lost-note").textContent = t("ch.lostNote", { y0: r.first, y: L.year, v: fmt(L.lost, 1), f: fmt0(L.lost / 0.714) });
+  $("lost-note").textContent = t("ch.lostNote", { y0: r.first, y: L.year, v: fmt(L.lost, 1), f: fmt0(L.lost / 0.714) }) + (greenUp(r.metrics) ? " " + t("ch.lostGain", { g: fmt(r.metrics.gain_ha) }) : "");
 }
 function renderLC(r) {
   const e = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi);
@@ -3252,7 +3261,9 @@ function dirTo(r, p) {
 }
 function renderPatches(r) {
   $("chg-span").textContent = `${r.first} → ${r.last}`;
-  $("patches").innerHTML = r.patches.length ? r.patches.slice(0, 6).map((p, i) => `<div class="patch"><span class="i">${i + 1}</span><span>${esc(t("chg.item", { ha: fmt(p.ha) }))}<small>${esc(t("chg.from", { d: dirTo(r, p) }))}</small></span><a href="#" data-p="${i}" style="font-size:13px">${esc(t("chg.show"))}</a></div>`).join("") + `<p style="font-size:13px;color:var(--ink-2);margin-top:12px">${esc(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) }))}</p>` : `<p style="color:var(--ink-2)">${esc(t("chg.none"))}</p>`;
+  const NP = nearPatches(r), far = r.patches.length - NP.length;
+  $("patches").innerHTML = NP.length ? NP.map(({ p, i }) => `<div class="patch"><span class="i">${i + 1}</span><span>${esc(t("chg.item", { ha: fmt(p.ha) }))}<small>${esc(t("chg.from", { d: dirTo(r, p) }))}</small></span><a href="#" data-p="${i}" style="font-size:13px">${esc(t("chg.show"))}</a></div>`).join("") + `<p style="font-size:13px;color:var(--ink-2);margin-top:12px">${esc(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) }))}</p>`
+    : `<p style="color:var(--ink-2)">${esc(t(r.patches.length ? "chg.noneNear" : "chg.none"))}${r.patches.length ? " " + esc(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) })) : ""}</p>`;
   $("patches").querySelectorAll("[data-p]").forEach(a => a.onclick = e => { e.preventDefault(); const p = r.patches[+a.dataset.p];
     zoomTo(p.x * r.px, p.y * r.px, 2.6, true); setLayer("change"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
 }
@@ -3691,7 +3702,6 @@ async function exportPdf() {
     const need = h => { if (y + h > 297 - 16) { doc.addPage(); y = 18; } };
     const para = (txt, x, w, size = 9, col = C.ink2, wgt = "normal") => { font(size, wgt, col); const lines = doc.splitTextToSize(String(txt), w); need(lines.length * lh(size)); font(size, wgt, col); doc.text(lines, x, y + lh(size) * 0.75); y += lines.length * lh(size); return lines.length; };
     const heading = (txt, after = 12) => { need(12 + after); y += 4; font(12, "bold"); doc.text(txt, M, y + 4); y += 8; };
-    const colOf = s => s >= 75 ? "good" : s >= 45 ? "warn" : "bad";
 
     // nagłówek
     doc.setFillColor(...C.ink); doc.rect(0, 0, 210, 14, "F");
@@ -3757,22 +3767,13 @@ async function exportPdf() {
     const note = `${t("score.idx")}: ${v}/100. ${t("score.idxNote")}${r.event && r.scores.flood < 40 ? " " + t("score.noteEvent") : ""}`;
     const nl = doc.splitTextToSize(note, CW); doc.text(nl, X, y + 3); y += nl.length * lh(8) + 3;
     if (r.event) {
-      const body = t("alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha) });
+      const calm = evMinor(r), body = t(calm ? "alert.calmBody" : "alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), p: fmt(r.event.near_pct || 0) });
       font(8, "normal"); const bl = doc.splitTextToSize(body, CW - 6), h = 8 + bl.length * lh(8);
-      doc.setFillColor(...C.badBg); doc.roundedRect(X, y, CW, h, 2, 2, "F");
-      font(8.5, "bold", C.bad); doc.text(t("alert.title"), X + 3, y + 5); font(8, "normal", C.ink); doc.text(bl, X + 3, y + 9.5); y += h + 3;
+      doc.setFillColor(...(calm ? C.sunk : C.badBg)); doc.roundedRect(X, y, CW, h, 2, 2, "F");
+      font(8.5, "bold", calm ? C.ink : C.bad); doc.text(t(calm ? "alert.calmTitle" : "alert.title"), X + 3, y + 5); font(8, "normal", C.ink); doc.text(bl, X + 3, y + 9.5); y += h + 3;
     }
-    let moved = false;   // prawa kolumna nie mieści się do końca strony (kafle, ramka o zalaniu): reszta wskaźników na następnej stronie
-    for (const c of catsFor(r)) {
-      const cl = colOf(c.s), label = t("vd.s." + cl);
-      font(7.3, "normal"); const full = moved || y < top + S + 30, wl0 = doc.splitTextToSize(c.why, CW);
-      if (y + 7.6 + (full ? wl0.length * lh(7.3) + 1.6 : 1) > 297 - 16) { doc.addPage(); y = 18; moved = true; }
-      font(8.5, "bold"); doc.text(`${t("cat." + c.k)}`, X, y + 3.5); font(8.5, "normal", C.ink3); doc.text(String(c.s), X + CW - 22, y + 3.5, { align: "right" });
-      font(7.5, "bold", C[cl]); doc.text(label, X + CW, y + 3.5, { align: "right" });
-      y += 5; doc.setFillColor(...C.sunk); doc.rect(X, y, CW, 1.3, "F"); doc.setFillColor(...C[cl]); doc.rect(X, y, CW * c.s / 100, 1.3, "F"); y += 2.6;
-      if (moved || y < top + S + 30) { font(7.3, "normal", C.ink2); const wl = doc.splitTextToSize(c.why, CW); doc.text(wl, X, y + 2.4); y += wl.length * lh(7.3) + 1.6; } else y += 1;
-    }
-    y = moved ? y + 4 : Math.max(y, top + S + 8);
+    // paski wskaźników satelitarnych (catsFor) nie trafiają do PDF: ich słowa (np. „Uwaga” przy upale z modelu) przeczyły liście kontrolnej na okładce
+    y = Math.max(y, top + S + 10);
     }
 
     // podsumowanie
@@ -3831,7 +3832,7 @@ async function exportPdf() {
       doc.setFillColor(...(i === r.sealed.length - 1 ? C.accent : [146, 160, 236])); if (h > 0) doc.rect(x, y + bh - h, w, h, "F");
       font(6.8, "normal", C.ink3); doc.text(String(s.year), x + w / 2, y + bh + 3.5, { align: "center" }); font(6.8, "bold", C.ink); doc.text(`${fmt(s.lost, 0)} ha`, x + w / 2, y + bh - h - 1.2, { align: "center" }); });
     y += bh + 6; const L = r.sealed[r.sealed.length - 1];
-    para(t("ch.lostNote", { y0: r.first, y: L.year, v: fmt(L.lost, 1), f: fmt0(L.lost / 0.714) }), M, W, 8, C.ink2);
+    para(t("ch.lostNote", { y0: r.first, y: L.year, v: fmt(L.lost, 1), f: fmt0(L.lost / 0.714) }) + (greenUp(r.metrics) ? " " + t("ch.lostGain", { g: fmt(r.metrics.gain_ha) }) : ""), M, W, 8, C.ink2);
 
     // pokrycie terenu
     const rows = Object.values(r.landcover).sort((a, b) => b.aoi - a.aoi);
@@ -3842,9 +3843,10 @@ async function exportPdf() {
       doc.setDrawColor(...C.line); doc.setLineWidth(0.15); doc.line(M, y + 5.2, M + 160, y + 5.2); y += 5.5; });
 
     // zmiany
-    if (r.patches.length) {
+    const NPx = nearPatches(r);
+    if (NPx.length) {
       heading(t("chg.title"), 16);
-      r.patches.slice(0, 6).forEach((p, i) => { need(6); font(8.5, "normal"); doc.text(`${i + 1}. ${t("chg.item", { ha: fmt(p.ha) })} · ${t("chg.from", { d: dirTo(r, p) })}`, M, y + 3.5); y += 5.2; });
+      NPx.forEach(({ p }, i) => { need(6); font(8.5, "normal"); doc.text(`${i + 1}. ${t("chg.item", { ha: fmt(p.ha) })} · ${t("chg.from", { d: dirTo(r, p) })}`, M, y + 3.5); y += 5.2; });
       para(t("chg.note", { l: fmt(r.metrics.loss_ha), g: fmt(r.metrics.gain_ha) }), M, W, 8, C.ink2);
     }
     }
