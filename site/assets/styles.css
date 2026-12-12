@@ -978,3 +978,25 @@ html.xpl-on{overflow:hidden}
 }
 @media(prefers-reduced-motion:reduce){.map.explore{animation:none}}
 @media print{.lyr-xpl{display:none}}
+
+/* ---- wskazanie miejsca na mapie (P1): celownik w stosie przybliżenia, okienko z działką ---- */
+.zoom #z-pick{display:grid;place-items:center}
+.zoom #z-pick[hidden]{display:none}
+.zoom #z-pick[aria-pressed="true"]{background:var(--signal);color:var(--frame-base)}
+.stage.picking,.stage.picking .maplibregl-canvas{cursor:crosshair}
+.pick{position:absolute;z-index:6;width:268px;transform:translate(-50%,calc(-100% - 14px));background:var(--frame-base);color:var(--frame-ink);border:1px solid var(--frame-line-2);border-radius:10px;padding:11px 12px 12px;box-shadow:0 10px 30px -10px rgba(0,0,0,.6);display:grid;gap:3px;font-size:13px;animation:pk-in var(--t-fast) var(--ease-in) backwards}
+.pick::after{content:"";position:absolute;left:50%;bottom:-6px;width:10px;height:10px;background:inherit;border:inherit;border-width:0 1px 1px 0;transform:translateX(-50%) rotate(45deg)}
+.pick.pk-b{transform:translate(-50%,14px)}.pick.pk-b::after{top:-6px;bottom:auto;transform:translateX(-50%) rotate(225deg)}
+.pick.pk-l{transform:translate(calc(-100% + 28px),calc(-100% - 14px))}.pick.pk-l::after{left:auto;right:18px;transform:rotate(45deg)}
+.pick.pk-l.pk-b{transform:translate(calc(-100% + 28px),14px)}.pick.pk-l.pk-b::after{transform:rotate(225deg)}
+.pick b{font:600 14px/1.25 var(--f-display)}
+.pick small{color:var(--frame-ink-2);font-size:12px;line-height:1.35}
+.pick .pk-ll{font-family:var(--f-code);color:var(--frame-ink-3);font-size:11px}
+.pk-a{display:flex;gap:6px;margin-top:8px}
+.pk-a .btn{min-height:34px;padding:6px 11px;font-size:13px;white-space:nowrap}
+.pk-a .btn:not(.btn-primary){background:transparent;color:var(--frame-ink);border-color:var(--frame-line-2)}
+.pk-a .btn-primary{background:var(--signal);border-color:var(--signal);color:var(--frame-base)}
+.pick.pick-hint{left:50%;top:12px;width:auto;max-width:calc(100% - 24px);transform:translateX(-50%);padding:8px 12px;pointer-events:none;text-align:center}
+.pick.pick-hint::after{display:none}
+@keyframes pk-in{from{opacity:0}}
+@media(prefers-reduced-motion:reduce){.pick{animation:none}}
