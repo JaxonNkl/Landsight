@@ -390,7 +390,7 @@ async function start(host, r, o, S, off) {
   const blank = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); blank.needsUpdate = true;
   const common = {
     uBase: { value: S.base }, uExag: { value: 1 }, uSpacing: { value: 10 }, uPulseOn: { value: REDUCED ? 0 : 1 }, uTime: { value: 0 },
-    uMin: { value: mn }, uMax: { value: mx }, uLevel: { value: -1e4 }, uLine: { value: new THREE.Color(1, 1, 1) }, uPulse: { value: new THREE.Color("#8C9EFF") },   // --accent ciemnego motywu (ramka 3D jest zawsze ciemna)
+    uMin: { value: mn }, uMax: { value: mx }, uLevel: { value: -1e4 }, uLine: { value: new THREE.Color(1, 1, 1) }, uPulse: { value: new THREE.Color("#D9F26B") },   // --accent ciemnego motywu (ramka 3D jest zawsze ciemna)
   };
   const tmat = new THREE.ShaderMaterial({
     uniforms: { ...common, uPhoto: { value: blank }, uSat: { value: blank }, uMask: { value: null }, uParcel: { value: parcelTexture(r, a) },
