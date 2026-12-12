@@ -59,7 +59,7 @@ async function loadContent() {
   if (reportsLoaded) renderLocCards();
   const hc = $("hero-compare"); if (hc) bindCompare(hc);
   homeTopo(); reveal(document.querySelectorAll(".home-section h2, .home-topics li, .faq details"));
-  bindSearch($("hq"), $("hsugg"));
+  bindSearch($("hq"), $("hsugg")); bindIntent($("v-start"));
   apiReady.then(() => document.querySelectorAll("[data-api-only]").forEach(el => { el.hidden = !API; }));
 }
 async function setLang(l) {
@@ -306,6 +306,35 @@ const el = $("d-mark"); if (!el || !r || state.loc !== r.id) return;
   el.innerHTML = markSvg(m, "mk") + `<span>${esc(t("mark.cap", { s: fmt(m.step, m.step < 1 ? 2 : m.step < 10 ? 1 : 0) }))}</span>`;
   el.title = t("mark.title", { r: fmt0(m.r) });
 }
+// cel wizyty: "plot" (działka pod budowę: plan, dojazd, media, teren najpierw) albo "home" (dom lub mieszkanie: ryzyka i życie w okolicy najpierw);
+// zmienia kolejność grup raportu, paska sekcji i listy kontrolnej oraz nagłówek karty „W skrócie”; powódź i osuwiska zawsze na początku
+const INT = {
+  plot: { g: ["g-plot", "g-law", "g-env", "g-sun", "g-green"], k: ["flood", "slide", "mpzp", "pog", "access", "media", "terrain", "power", "permits", "nature", "noise", "sun", "air", "amen", "view", "heat", "green"] },
+  home: { g: ["g-env", "g-sun", "g-law", "g-plot", "g-green"], k: ["flood", "slide", "noise", "air", "power", "amen", "sun", "permits", "mpzp", "pog", "nature", "access", "view", "green", "heat", "terrain", "media"] } };
+const intent = () => ls.get("landsight.intent") === "home" ? "home" : "plot";
+function byIntent(I) { const o = INT[intent()].k, ix = k => { const i = o.indexOf(k); return i < 0 ? o.length : i; };
+  return I.map((x, n) => [x, n]).sort((a, b) => ix(a[0].k) - ix(b[0].k) || a[1] - b[1]).map(a => a[0]); }
+function applyIntent() {
+  const v = intent(), gs = INT[v].g.map(id => $(id)).filter(Boolean);
+  if (gs.length) { const par = gs[0].parentNode, all = [...par.children], last = Math.max(...gs.map(g => all.indexOf(g))), after = all[last + 1] || null;
+    gs.forEach(g => par.insertBefore(g, after)); }
+  const nav = $("rnav"); if (nav) { const end = nav.querySelector('a[href="#prov-d"]'); INT[v].g.forEach(id => { const a = nav.querySelector(`a[href="#${id}"]`); if (a) nav.insertBefore(a, end); }); }
+  document.querySelectorAll("[data-int]").forEach(b => { const on = b.dataset.int === v; b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; });
+}
+function setIntent(v) {
+  if (v === intent()) return; ls.set("landsight.intent", v); applyIntent();
+  const r = R[state.loc]; if (r && $("v-demo").classList.contains("on") && !GEN.on) renderVerdict(r);
+}
+// przełącznik celu (radiogroup): na stronie głównej z treści HTML, w karcie „W skrócie” tworzony przez renderBrief
+function bindIntent(root) {
+  root.querySelectorAll("[data-intent]").forEach(g => { if (g.dataset.bound) return; g.dataset.bound = 1;
+    const pick = v => { setIntent(v); const b = root.querySelector(`[data-int="${v}"]`); if (b) b.focus(); };   // karta „W skrócie” rysuje się od nowa: fokus wraca na wybrany przycisk
+    g.addEventListener("click", e => { const b = e.target.closest("[data-int]"); if (b) pick(b.dataset.int); });
+    g.addEventListener("keydown", e => { if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return; e.preventDefault();
+      const bs = [...g.querySelectorAll("[data-int]")], i = bs.findIndex(b => b.dataset.int === intent()), n = bs[(i + (e.key === "ArrowLeft" || e.key === "ArrowUp" ? bs.length - 1 : 1)) % bs.length];
+      pick(n.dataset.int); }); });
+  applyIntent();
+}
 // ---------- start ----------
 // ruch na stronie głównej: warstwice terenu w hero (assets/img/topo.svg, scripts/hero_contours.py) i odsłanianie przy przewijaniu
 let topoSvg = null, rvObs = null;
@@ -397,7 +426,7 @@ function initDemo() {
   mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
   renderChips();
   $("loc-chips")?.addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
-  bindSearch($("q"), $("sugg")); bindMap(); bindAsk(); bindDynamic(); initGL();
+  bindSearch($("q"), $("sugg")); applyIntent(); bindMap(); bindAsk(); bindDynamic(); initGL();
   new ResizeObserver(resizeMap).observe($("stage"));
   const h = location.hash.slice(1);
   const saved = ls.get("landsight.loc");
@@ -2295,7 +2324,7 @@ function briefPhoto(r) {
 function renderBrief(r, I, head, wait) {
   const el = $("brief"); if (!el) return;
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, rank = { bad: 0, warn: 1 };
-  let top = I.filter(i => i.st === "bad" || i.st === "warn").sort((a, b) => rank[a.st] - rank[b.st]).slice(0, 3);
+  let top = I.filter(i => i.st === "bad" || i.st === "warn").sort((a, b) => rank[a.st] - rank[b.st]).slice(0, 3);   // I już w kolejności celu (byIntent), sort jest stabilny
   if (!top.length) top = I.filter(i => i.st === "good").slice(0, 3);
   const B = briefPhoto(r) || {};
   if (!B.url && !B.previewRequested && r.years.length && BRIEF[r.id]) {
@@ -2315,10 +2344,11 @@ function renderBrief(r, I, head, wait) {
   $("report-overview").hidden = false;
   el.hidden = false;
   el.innerHTML = `<a class="br-photo" href="#stage" data-br="map" aria-label="${esc(t("rn.map"))}">${photo}${caption ? `<span class="br-cap">${esc(caption)}</span>` : ""}</a>
-    <div class="br-main"><span class="br-label">${esc(t("br.next"))}</span><h2 class="br-head ${head[0]}">${esc(head[1])}${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</h2>
+    <div class="br-main"><div class="br-row"><span class="br-label">${esc(t("br.next." + intent()))}</span><div class="intent intent-s" role="radiogroup" data-intent aria-label="${esc(t("int.label"))}">${["plot", "home"].map(v => `<button type="button" role="radio" data-int="${v}">${esc(t("int.s." + v))}</button>`).join("")}</div></div><h2 class="br-head ${head[0]}">${esc(head[1])}${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</h2>
       <ul class="br-top">${top.map(i => { const d = detailOf(i.k) || "verdict"; return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><a href="#${d}" data-sec="${d}"><b>${esc(t("vd.k." + i.k))}</b></a><span>${esc(i.txt)}</span></div></li>`; }).join("")}</ul>
       <div class="br-links"><a href="#verdict" data-br="list">${esc(t("br.all", { n: I.length }))} <span aria-hidden="true">↗</span></a><a href="#stage" data-br="map">${esc(t("rn.map"))} <span aria-hidden="true">↓</span></a></div></div>`;
   el.querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
+  bindIntent(el);
   el.querySelectorAll("[data-br]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.br === "map" ? "v-demo-map" : "verdict"); });
 }
 // zamiast jednej liczby: ile poważnych ryzyk i spraw do sprawdzenia oraz jaką część listy kontrolnej udało się sprawdzić
@@ -2333,7 +2363,7 @@ function renderKpis(I) {
 }
 function renderVerdict(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
-  el.hidden = false; const I = verdictItems(r), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
+  el.hidden = false; const I = byIntent(verdictItems(r)), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
   const head = nb ? ["bad", t("vd.headBad", { a: tn("vd.nBad", nb) + (nw ? t("vd.and") + tn("vd.nWarn", nw) : "") })] : nw ? ["warn", t("vd.headWarn", { a: tn("vd.nWarn", nw) })] : ["good", t("vd.headOk")];
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" };
   $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
@@ -3350,7 +3380,7 @@ async function exportPdf() {
       const cnt = {}; pmx.items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
       para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
     const lsx = LST[r.id], clx = CLIM[r.id];
-    const vdx = verdictItems(r).map(i => i.st === "wait" ? { ...i, st: "na", txt: t("pdf.notChecked") } : i);
+    const vdx = byIntent(verdictItems(r)).map(i => i.st === "wait" ? { ...i, st: "na", txt: t("pdf.notChecked") } : i);
     if (vdx.length) { y += 1; para(t("pdf.verdict"), M, W, 9, C.ink, "bold"); y += 0.6;
       vdx.forEach(i => {   // kropka w kolorze statusu, pogrubiona nazwa i status, potem opis
         const col = i.st === "bad" ? C.bad : i.st === "warn" ? C.warn : i.st === "good" ? C.good : C.ink3, head = `${t("vd.k." + i.k)} · ${t("vd.s." + i.st)}: `;
