@@ -58,6 +58,7 @@ async function loadContent() {
   }));
   if (reportsLoaded) renderLocCards();
   const hc = $("hero-compare"); if (hc) bindCompare(hc);
+  homeTopo(); reveal(document.querySelectorAll(".home-section h2, .home-topics li, .faq details"));
   bindSearch($("hq"), $("hsugg"));
   apiReady.then(() => document.querySelectorAll("[data-api-only]").forEach(el => { el.hidden = !API; }));
 }
@@ -229,12 +230,33 @@ function drawParcel(r, ox, oy, s, g = ctx) {
 const parcelLine = p => p ? t("parcel.line", { id: p.id, a: p.area_m2 >= 10000 ? fmt(p.area_m2 / 10000, 2) + " ha" : fmt0(p.area_m2) + " m²", r: [p.region, p.commune].filter(Boolean).join(", ") }) : "";
 
 // ---------- start ----------
+// ruch na stronie głównej: warstwice terenu w hero (assets/img/topo.svg, scripts/hero_contours.py) i odsłanianie przy przewijaniu
+const RMOT = matchMedia("(prefers-reduced-motion: reduce)");
+let topoSvg = null, rvObs = null;
+function homeTopo() {
+  const host = document.querySelector(".home-topo"); if (!host) return;
+  if (!topoSvg) topoSvg = fetch("assets/img/topo.svg").then(r => r.ok ? r.text() : "").catch(() => "");
+  topoSvg.then(svg => {
+    if (!svg.startsWith("<svg") || !host.isConnected) return;
+    host.innerHTML = svg;   // własny plik statyczny, nie treść od użytkownika
+    host.querySelectorAll("path").forEach((p, i) => p.style.setProperty("--i", (i * 7) % 80));
+  });
+}
+function reveal(els) {
+  if (RMOT.matches || !("IntersectionObserver" in window)) return;
+  if (!rvObs) rvObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); rvObs.unobserve(e.target); } }), { rootMargin: "0px 0px -6% 0px" });
+  els.forEach(el => {
+    if (el.classList.contains("rv")) return;
+    el.classList.add("rv"); el.style.setProperty("--d", [...el.parentNode.children].indexOf(el) % 6); rvObs.observe(el);
+  });
+}
 function renderLocCards() {
   const el = $("loc-cards"); if (!el) return;
   el.innerHTML = LOCS.map(id => {
     const r = R[id];
     return `<a class="loc-card" href="#${id}"><img src="${asset(r, `rgb_${r.last}.jpg`)}" alt="" width="400" height="400" loading="lazy"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="loc-arrow" aria-hidden="true">↗</span></div></a>`;
   }).join("");
+  reveal(el.querySelectorAll(".loc-card"));
 }
 function bindCompare(el) {
   const set = p => { p = Math.max(0, Math.min(100, p)); el.style.setProperty("--split", p + "%"); el.setAttribute("aria-valuenow", Math.round(p)); };
