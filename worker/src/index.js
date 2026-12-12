@@ -319,7 +319,8 @@ async function handleApi(req, url, ctx, env) {
       const hit = await cacheGet(key, env, ctx);
       if (hit) return hit;
       const u = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/DigitalTerrainModelFormatTIFF?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage" +
-        `&COVERAGEID=DTM_PL-KRON86-NH_TIFF&FORMAT=image/tiff&SUBSET=x(${r4[0]},${r4[2]})&SUBSET=y(${r4[1]},${r4[3]})&SCALESIZE=x(${px}),y(${px})`;
+        `&COVERAGEID=DTM_PL-KRON86-NH_TIFF&FORMAT=image/tiff&SUBSET=x(${r4[0]},${r4[2]})&SUBSET=y(${r4[1]},${r4[3]})&SCALESIZE=x(${px}),y(${px})` +
+        "&GEOTIFF:COMPRESSION=Deflate";   // TIFF skompresowany u źródła: ~2,7× mniej (1,48 → 0,54 MB dla 607 px), wartości te same co do bitu; Cloudflare nie kompresuje image/tiff
       let r = null; try { r = await fetch(u, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(90000) }); } catch (e) { r = null; }
       if (!r || !r.ok || !(r.headers.get("content-type") || "").includes("tiff")) return json({ error: "nmt_unavailable" }, 502);
       const buf = await r.arrayBuffer();

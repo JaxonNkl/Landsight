@@ -28,10 +28,21 @@ class EngineError extends Error { constructor(code) { super(code); this.code = c
 // ---------------------------------------------------------------- licznik pobranych danych
 let BYTES = 0;
 const _fetch = self.fetch.bind(self);
+// ponawianie: silnik czyta ~40 MB setkami zapytań o zakresy bajtów (geotiff.js też woła ten fetch), a na telefonie pojedyncze
+// połączenie bywa zrywane (słaby zasięg, przełączenie aplikacji usypia kartę); bez ponowień jedno zerwane zapytanie kończyło cały raport
+const sleep = ms => new Promise(f => setTimeout(f, ms));
 self.fetch = async (...args) => {
-  const r = await _fetch(...args);
-  BYTES += Number(r.headers.get("content-length") || 0);
-  return r;
+  for (let i = 0; ; i++) {
+    try {
+      const r = await _fetch(...args);
+      if ((r.status >= 500 || r.status === 429) && i < 3) { await sleep([600, 1800, 4000][i]); continue; }
+      BYTES += Number(r.headers.get("content-length") || 0);
+      return r;
+    } catch (e) {
+      if (e && e.name === "AbortError" || i >= 3) throw e;
+      await sleep([600, 1800, 4000][i]);
+    }
+  }
 };
 let lastPct = 0;
 const say = (stage, pct) => { lastPct = pct; postMessage({ type: "progress", stage, pct, mb: Math.round(BYTES / 1e5) / 10 }); };
