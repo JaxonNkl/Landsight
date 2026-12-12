@@ -17,7 +17,8 @@
 //   GET  /api/tiles/z/x/y.png    nazwy ulic (CARTO, dane OSM); wymaga sekretu CARTO_KEY, inaczej 404 i warstwa się ukrywa
 
 const UA = "Landsight/0.5 (open-source portfolio project; github.com/JaxonNkl/Landsight)";
-const PROXY_HOSTS = new Set(["esa-worldcover.s3.eu-central-1.amazonaws.com", "copernicus-dem-30m.s3.amazonaws.com"]);
+// sentinel-cogs: zapasowa droga silnika w przeglądarce, gdy telefon nie łączy się z AWS wprost (bez cache brzegu: pliki pasm mają ~100 MB)
+const PROXY_HOSTS = new Set(["esa-worldcover.s3.eu-central-1.amazonaws.com", "copernicus-dem-30m.s3.amazonaws.com", "sentinel-cogs.s3.us-west-2.amazonaws.com"]);
 const KIUT_LAYERS = new Set(["przewod_wodociagowy", "przewod_kanalizacyjny", "przewod_gazowy", "przewod_elektroenergetyczny", "przewod_telekomunikacyjny", "przewod_cieplowniczy"]);
 const TERYT = /^\d{6}_\d\.\d{4}(\.[\w/]+)*\.[\w/]+$/;
 // zapytanie Overpass o okolicę punktu: to samo wysyła przeglądarka (site/assets/app.js, osmQuery), Worker jest zapasowy
@@ -265,11 +266,36 @@ async function handleApi(req, url, ctx, env) {
     try { target = new URL(url.searchParams.get("u") || ""); } catch { return json({ error: "bad_request" }, 400); }
     if (target.protocol !== "https:" || !PROXY_HOSTS.has(target.hostname) || !target.pathname.endsWith(".tif")) return json({ error: "forbidden" }, 403);
     const headers = {}; const range = req.headers.get("range"); if (range) headers.range = range;
-    const r = await fetch(target.toString(), { method: req.method, headers, cf: { cacheEverything: true, cacheTtl: 2592000 } });
+    const s2 = target.hostname.startsWith("sentinel-cogs.");
+    const r = await fetch(target.toString(), s2 ? { method: req.method, headers } : { method: req.method, headers, cf: { cacheEverything: true, cacheTtl: 2592000 } });
     const out = new Headers();
     for (const h of ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"]) { const v = r.headers.get(h); if (v) out.set(h, v); }
     out.set("cache-control", "public, max-age=2592000");
     return new Response(r.body, { status: r.status, headers: out });
+  }
+
+  // diagnostyka błędów silnika w przeglądarce (bez współrzędnych i adresu): rodzaj błędu, etap, przeglądarka;
+  // KV z wygaśnięciem po 14 dniach, najwyżej 5 wpisów na IP i 60 na dobę (darmowe KV: 1000 zapisów dziennie na konto)
+  if (p === "/api/diag" && req.method === "POST") {
+    if (!env.REPORTS) return json({ ok: false }, 501);
+    const day = new Date().toISOString().slice(0, 10), ip = req.headers.get("cf-connecting-ip") || "?";
+    const rk = new Request(`${url.origin}/rl/diag/${encodeURIComponent(ip)}/${day}`), gk = new Request(`${url.origin}/rl/diag/all/${day}`);
+    const cnt = async k => { const h = await caches.default.match(k); return h ? +(await h.text()) || 0 : 0; };
+    const [n, g] = await Promise.all([cnt(rk), cnt(gk)]);
+    if (n >= 5 || g >= 60) return json({ ok: false }, 429);
+    let d; try { d = JSON.parse((await req.text()).slice(0, 2000)); } catch { return json({ ok: false }, 400); }
+    const str = (v, m) => String(v == null ? "" : v).replace(/[<>"'`]/g, "").slice(0, m);
+    const rec = { t: Date.now(), code: str(d.code, 20), detail: str(d.detail, 200), stage: str(d.stage, 12), pct: +d.pct || 0, mb: +d.mb || 0,
+      via: !!d.via, fails: +d.fails || 0, retry: !!d.retry, mem: +d.mem || 0, ua: str(req.headers.get("user-agent"), 180), colo: str(req.cf && req.cf.colo, 5), cc: str(req.cf && req.cf.country, 2) };
+    await env.REPORTS.put(`diag:${day}:${crypto.randomUUID().slice(0, 8)}`, "", { expirationTtl: 14 * 86400, metadata: rec });
+    const hd = { headers: { "cache-control": "public, max-age=86400" } };
+    ctx.waitUntil(Promise.all([caches.default.put(rk, new Response(String(n + 1), hd)), caches.default.put(gk, new Response(String(g + 1), hd))]));
+    return json({ ok: true });
+  }
+  if (p === "/api/diag" && req.method === "GET") {
+    if (!env.REPORTS) return json({ items: [] }, 501);
+    const l = await env.REPORTS.list({ prefix: "diag:", limit: 200 });
+    return json({ items: l.keys.map(k => k.metadata).filter(Boolean).sort((a, b) => b.t - a.t) }, 200, { "cache-control": "no-store" });
   }
 
   // kafelki z nazwami ulic (CARTO): klucz w sekrecie CARTO_KEY, cache na brzegu Cloudflare 30 dni
