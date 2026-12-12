@@ -3611,6 +3611,28 @@ function mapImage(r, layer, yi, px, labels = false, zoom = 1) {   // obraz warst
   x.beginPath(); x.arc(cx, cy, px / 70, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = px / 200; x.strokeStyle = "#0D1210"; x.stroke();
   try { return c.toDataURL("image/jpeg", 0.9); } catch (e) { return labels ? mapImage(r, layer, yi, px, false) : ""; }
 }
+// PDF: zdjęcie lotnicze samej działki (GUGiK, EPSG:3857) z obrysem ULDK i podziałką; minH = najmniejsza połowa okna w metrach, pad = zapas wokół działki
+function plotBox(r, minH, pad) {
+  const G = plotRingM(r), crs = utmCrs(r), m = proj4(crs, "EPSG:3857"), k = 1 / Math.cos(r.lat * D2R);
+  const ring = G.ring ? G.ring.map(p => m.forward(p)) : null, pin = m.forward(G.pin), pts = ring || [pin];
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const h = Math.max(minH * k, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + pad * k);
+  return { bb: [cx - h, cy - h, cx + h, cy + h], ring, pin, side: Math.round(2 * h / k) };
+}
+async function plotShot(r, B, px, y, scale) {
+  const b = await aerFetch(aerialUrl(B.bb, px, y), null, API ? 2 : 3), im = await createImageBitmap(b);
+  const c = document.createElement("canvas"); c.width = c.height = px; const x = c.getContext("2d"); x.drawImage(im, 0, 0, px, px);
+  const [X0, , X1, Y1] = B.bb, P = ([X, Y]) => [(X - X0) / (X1 - X0) * px, (Y1 - Y) / (X1 - X0) * px];
+  if (B.ring) { x.beginPath(); B.ring.map(P).forEach(([u, v], i) => (i ? x.lineTo : x.moveTo).call(x, u, v)); x.closePath(); x.lineJoin = "round";
+    x.lineWidth = px / 150; x.strokeStyle = "rgba(13,18,16,.6)"; x.stroke(); x.lineWidth = px / 330; x.strokeStyle = "#FFD60A"; x.stroke(); }
+  else { const [u, v] = P(B.pin); x.beginPath(); x.arc(u, v, px / 90, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = px / 260; x.strokeStyle = "#0D1210"; x.stroke(); }
+  if (scale) {   // podziałka w lewym dolnym rogu: ok. 1/4 okna
+    const L = [10, 20, 25, 50, 100, 200, 250, 500].filter(v => v <= B.side / 4).pop() || 10, w = L / B.side * px, f = px / 48, x0 = px / 28, y0 = px - px / 28;
+    x.fillStyle = "rgba(255,255,255,.88)"; x.fillRect(x0 - f * 0.5, y0 - f * 2, w + f * 4.2, f * 2.6);
+    x.fillStyle = "#0D1210"; x.fillRect(x0, y0 - f * 0.55, w, f * 0.3); x.fillRect(x0, y0 - f * 0.95, f * 0.14, f * 0.7); x.fillRect(x0 + w - f * 0.14, y0 - f * 0.95, f * 0.14, f * 0.7);
+    x.font = `600 ${f}px Inter, sans-serif`; x.textBaseline = "middle"; x.fillText(`${L} m`, x0 + w + f * 0.5, y0 - f * 0.45); }
+  return c.toDataURL("image/jpeg", 0.88);
+}
 // wybór sekcji PDF: okładka z listą kontrolną i źródła są zawsze; pozostałe sekcje można wyłączyć (localStorage, lista wyłączonych)
 const PDF_SEC = ["map", "summary", "layers", "official", "t3d", "charts"];
 const pdfOff = () => { try { const a = JSON.parse(localStorage.getItem("landsight.pdfsec") || "[]"); return Array.isArray(a) ? a.filter(k => PDF_SEC.includes(k)) : []; } catch (e) { return []; } };
@@ -3631,7 +3653,14 @@ async function exportPdf() {
   pdfSecOpen(false);
   const on = Object.fromEntries(PDF_SEC.map(k => [k, pdfOn(k)]));
   const t3p = on.t3d ? t3Snapshot(r).catch(e => { console.warn("3D:", e); return null; }) : Promise.resolve(null);   // równolegle z resztą oczekiwania
-  if (on.map && !aerBest(r)) { loadAerial(r, 1024);   // z MapLibre zdjęcie lotnicze jako jeden obraz wczytujemy dopiero do PDF
+  // strona 2: sama działka na zdjęciu lotniczym (okno ≥ 200 m), a nie cały obszar 4 × 4 km
+  const PB = window.proj4 ? plotBox(r, 100, 40) : null, mainP = on.map && PB ? plotShot(r, PB, 1024, null, true).catch(() => null) : Promise.resolve(null);
+  // archiwum zdjęć lotniczych: ta sama działka w kilku rocznikach (zamiast rozmytych miniatur Sentinel-2)
+  for (let i = 0; on.layers && i < 40 && AERT[r.id] && AERT[r.id].busy; i++) await new Promise(f => setTimeout(f, 250));
+  const AL = on.layers && PB && AERT[r.id] && !AERT[r.id].busy ? AERT[r.id].list : [], hy = AL.length > 1 ? [...new Set([0, Math.round((AL.length - 1) / 3), Math.round(2 * (AL.length - 1) / 3), AL.length - 1])].map(i => AL[i].y) : [];
+  const HB = hy.length ? plotBox(r, 60, 20) : null, histP = Promise.all(hy.map(yy => plotShot(r, HB, 512, yy, false).then(u => ({ y: yy, u }), () => null)));
+  let mainImg = await mainP;
+  if (on.map && !mainImg && !aerBest(r)) { loadAerial(r, 1024);   // zapasowo: wycinek ze zdjęcia całego obszaru
     for (let i = 0; i < 60 && !aerBest(r) && !(AER.id === r.id && AER.failed); i++) await new Promise(f => setTimeout(f, 250)); }
   loadLst(r); if (API && on.official) { loadMpzpMap(r); if (r.isok) loadIsokHi(r); }
   for (let i = 0; i < 80 && [MPT[r.id], ISOKHI[r.id], MEDIA[r.id], LST[r.id]].some(q => q && q.busy); i++) await new Promise(f => setTimeout(f, 250));
@@ -3696,8 +3725,10 @@ async function exportPdf() {
     if (on.map) {
     need(92 + 7); const top = y, S = 92;
     const aerialOk = !!aerBest(r);
-    doc.addImage(mapImage(r, aerialOk ? "aerial" : "rgb", r.years.length - 1, 1400, true), "JPEG", M, top, S, S);
-    font(7, "normal", C.ink3); doc.text(`${aerialOk ? t("pdf.aerialSrc") : dateFmt(r.years[r.years.length - 1].date) + " · Sentinel-2"} · ${t("pdf.ring")}`, M, top + S + 4);
+    if (mainImg) { doc.addImage(mainImg, "JPEG", M, top, S, S);
+      font(7, "normal", C.ink3); doc.text(doc.splitTextToSize(t(PB.ring ? "pdf.plotCap" : "pdf.plotCapPt", { m: fmt0(PB.side) }), S), M, top + S + 4); }
+    else { doc.addImage(mapImage(r, aerialOk ? "aerial" : "rgb", r.years.length - 1, 1400, true, 4), "JPEG", M, top, S, S);
+      font(7, "normal", C.ink3); doc.text(`${aerialOk ? t("pdf.aerialSrc") : dateFmt(r.years[r.years.length - 1].date) + " · Sentinel-2"} · ${t("pdf.win1k")}`, M, top + S + 4); }
     const X = M + S + 8, CW = W - S - 8, v = r.scores.total, K = kpiOf(vdx);
     // dwa kafle jak na stronie: ryzyka i sprawdzone pozycje listy kontrolnej; indeks 0–100 z satelity tylko jako opisana liczba
     const kw = (CW - 4) / 2, kh = 31; y = top;
@@ -3737,26 +3768,25 @@ async function exportPdf() {
     if (on.summary) { heading(t("score.summary"));
       for (const p of summaryFor(r)) { para(p, M, W, 9.5, C.ink); y += 1.5; } }
 
-    // warstwy
-    const tw = (W - 3 * 4) / 4;
-    if (on.layers) {
-    heading(t("pdf.layers"), tw + 8);
-    const thumbs = [["rgb", 0, `${t("ly.rgb")} ${r.years[0].year}`], ["rgb", r.years.length - 1, `${t("ly.rgb")} ${r.last}`], ["change", r.years.length - 1, `${t("ly.change")} ${r.first}→${r.last}`],
-      r.event ? ["event", r.years.length - 1, t("ly.event")] : ["heat", r.years.length - 1, t("ly.heat")]];
-    thumbs.forEach(([l, yi, cap], i) => { const x = M + i * (tw + 4); doc.addImage(mapImage(r, l, yi, 520), "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
-    y += tw + 8;
+    // działka na archiwalnych zdjęciach lotniczych (te same okno i obrys w każdym roczniku)
+    const tw = (W - 3 * 4) / 4, hist = (await histP).filter(Boolean);
+    if (on.layers && hist.length > 1) {
+      heading(t("pdf.hist", { a: hist[0].y, b: hist[hist.length - 1].y }), tw + 16);
+      hist.forEach((e, i) => { const x = M + i * (tw + 4); doc.addImage(e.u, "JPEG", x, y, tw, tw); font(8, "bold", C.ink); doc.text(String(e.y), x, y + tw + 4); });
+      y += tw + 6; para(t(HB.ring ? "pdf.histNote" : "pdf.histNotePt", { m: fmt0(HB.side) }), M, W, 7.5, C.ink2); y += 2;
     }
-    // mapy z rejestrów urzędowych: tylko te, które są już wczytane
-    const md = MEDIA[r.id], sl = SLIDE[r.id], mt = MPT[r.id];
-    const off = [r.isok && ["isok", 1, t("ly.isok")], API && mt && !mt.busy && !mt.empty && mt.tiles.length && ["mpzp", 1, t("ly.mpzp")], sl && sl.ok && ["slide", 1, t("ly.slide")],
-      md && md.ok && md.img && ["media", 10, `${t("ly.media")} · 200 × 200 m`], API && OSM[r.id] && OSM[r.id].ok && ["osm", 1, t("ly.osm")]].filter(Boolean)
-      .map(([l, z, cap]) => [mapImage(r, l, r.years.length - 1, 520, false, z), cap]).filter(([im]) => im);
+    // mapy z rejestrów urzędowych: tylko te, które są już wczytane; każda z tytułem i objaśnieniem prostym językiem
+    const md = MEDIA[r.id], mt = MPT[r.id];
+    const off = [r.isok && ["isok", 2, "pdf.of.isok"], API && mt && !mt.busy && !mt.empty && mt.tiles.length && ["mpzp", 4, "pdf.of.mpzp"],
+      md && md.ok && md.img && ["media", 10, "pdf.of.media"]].filter(Boolean)
+      .map(([l, z, k]) => [mapImage(r, l, r.years.length - 1, 720, false, z), k]).filter(([im]) => im);
     if (on.official && off.length) {
-      heading(t("pdf.official"), tw + 8);
-      for (let k = 0; k < off.length; k += 4) {       // po 4 miniatury w rzędzie
-        if (k) need(tw + 10);
-        off.slice(k, k + 4).forEach(([im, cap], i) => { const x = M + i * (tw + 4); doc.addImage(im, "JPEG", x, y, tw, tw); font(7.5, "normal", C.ink2); doc.text(cap, x, y + tw + 4); });
-        y += tw + 8; }
+      const ow = (W - 2 * 5) / 3; font(7.3, "normal");
+      const tx = off.map(([, k]) => doc.splitTextToSize(t(k + "N"), ow)), th = Math.max(...tx.map(l => l.length)) * lh(7.3) + 7;
+      heading(t("pdf.official"), ow + th);
+      off.forEach(([im, k], i) => { const x = M + i * (ow + 5); doc.addImage(im, "JPEG", x, y, ow, ow);
+        font(8.5, "bold", C.ink); doc.text(t(k), x, y + ow + 4.5); font(7.3, "normal", C.ink2); doc.text(tx[i], x, y + ow + 8.5); });
+      y += ow + th + 3;
     }
     // teren w 3D
     const t3i = await t3p;
@@ -3769,7 +3799,7 @@ async function exportPdf() {
 
     // wykresy: NDVI, utrata zieleni, pokrycie terenu, zmiany
     if (on.charts) {
-    heading(t("ch.ndviTitle"), 48);
+    heading(t("ch.ndviTitle"), 62);
     const gx0 = M + 8, gy0 = y, gw2 = W - 8, gh = 38, t0 = Date.parse(`${r.years[0].year}-01-01`), t1 = Date.parse(`${r.last + 1}-01-01`);
     const PX = tt => gx0 + (tt - t0) / (t1 - t0) * gw2, PY = vv => gy0 + gh - Math.max(0, Math.min(0.9, vv)) / 0.9 * gh;
     doc.setLineWidth(0.15); doc.setDrawColor(...C.line);
@@ -3780,7 +3810,8 @@ async function exportPdf() {
     const pts = Object.entries(byY).map(([yy, a]) => { a.sort((p, q) => p - q); return [PX(Date.parse(`${yy}-07-15`)), PY(a[a.length >> 1])]; });
     doc.setDrawColor(...C.accent); doc.setLineWidth(0.6); for (let i = 1; i < pts.length; i++) doc.line(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
     doc.setFillColor(...C.accent); pts.forEach(p => doc.circle(p[0], p[1], 0.8, "F"));
-    y = gy0 + gh + 7; font(7.5, "normal", C.ink3); doc.text(`${t("ch.ndviMean")} · ${t("ch.ndviScene")}: ${t("pdf.dots")}`, M, y); y += 3;
+    y = gy0 + gh + 7; font(7.5, "normal", C.ink3); doc.text(`${t("ch.ndviMean")} · ${t("ch.ndviScene")}: ${t("pdf.dots")}`, M, y); y += 2.5;
+    para(t("ch.ndviHelp"), M, W, 8, C.ink2); y += 1;
 
     // utrata zieleni
     heading(t("ch.lostTitle", { y: r.first }), 40);
