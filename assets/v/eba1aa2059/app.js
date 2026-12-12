@@ -81,6 +81,7 @@ document.addEventListener("click", e => {
 
 // ---------- routing ----------
 let state = { loc: "wilanow", layer: "aerial", yi: -1, cmp: false, split: 0.5, zoom: 1, cx: 200, cy: 200 };
+const RMOT = matchMedia("(prefers-reduced-motion: reduce)");   // ograniczenie ruchu w systemie: bez przejść, przelotu i odsłaniania
 function route() {
   if (!reportsLoaded) return;                      // pierwsze wywołanie następuje po wczytaniu raportów demo
   const h = (location.hash || "#start").slice(1);
@@ -89,13 +90,18 @@ function route() {
   else if (LOCS.includes(h)) { view = "demo"; if (GEN.on) cancelDyn(); if (state.loc !== h) selectLoc(h); }
   else if (/^r-\d{5,6}-\d{5,6}$/.test(h)) { view = "demo"; if (mapReady) openDynamic(h); }
   else if (SHARE_RE.test(h)) { view = "demo"; if (mapReady) openShared(h); }
-  document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
-  document.querySelectorAll(".nav-links a").forEach(a => { if (a.dataset.route === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
-  const anchor = document.getElementById(h);
-  if (h === "szukaj") { window.scrollTo({ top: 0, behavior: "instant" }); setTimeout(() => { const q = $("hq"); if (q) q.focus(); }, 30); }
-  else if (anchor && !anchor.classList.contains("view")) setTimeout(() => anchor.scrollIntoView({ block: "start" }), 30); else window.scrollTo({ top: 0, behavior: "instant" });
-  if (view === "demo") { if (!mapReady) initDemo(); else resizeMap(); }
-  if (view === "porownaj") { renderCmp.t0 = 0; renderCmp(); }
+  const show = () => {
+    document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
+    document.querySelectorAll(".nav-links a").forEach(a => { if (a.dataset.route === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    const anchor = document.getElementById(h);
+    if (h === "szukaj") { window.scrollTo({ top: 0, behavior: "instant" }); setTimeout(() => { const q = $("hq"); if (q) q.focus(); }, 30); }
+    else if (anchor && !anchor.classList.contains("view")) setTimeout(() => anchor.scrollIntoView({ block: "start" }), 30); else window.scrollTo({ top: 0, behavior: "instant" });
+    if (view === "demo") { if (!mapReady) initDemo(); else resizeMap(); }
+    if (view === "porownaj") { renderCmp.t0 = 0; renderCmp(); }
+  };
+  // zmiana widoku (strona główna, raport, porównanie) z płynnym przejściem View Transitions; bez wsparcia albo przy ograniczeniu ruchu od razu
+  const cur = document.querySelector(".view.on");
+  if (cur && cur.id !== "v-" + view && document.startViewTransition && !RMOT.matches) document.startViewTransition(show); else show();
 }
 window.addEventListener("hashchange", route);
 
@@ -231,7 +237,6 @@ const parcelLine = p => p ? t("parcel.line", { id: p.id, a: p.area_m2 >= 10000 ?
 
 // ---------- start ----------
 // ruch na stronie głównej: warstwice terenu w hero (assets/img/topo.svg, scripts/hero_contours.py) i odsłanianie przy przewijaniu
-const RMOT = matchMedia("(prefers-reduced-motion: reduce)");
 let topoSvg = null, rvObs = null;
 function homeTopo() {
   const host = document.querySelector(".home-topo"); if (!host) return;
@@ -338,10 +343,10 @@ async function selectLoc(id, force) {
   if (state.loc !== id) { state.layer = "aerial"; if (state.t3) set3d(false); }   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego (i mapy 2D)
   state.loc = id; if (!isDyn(id)) ls.set("landsight.loc", id); const r = R[id];
   if (!mapReady) return;
-  state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) glSetLoc(r);
+  state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) { glSetLoc(r); glFlyIn(); }
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPog(r); loadRoad(r); loadSlope(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
+  assemble(); renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPog(r); loadRoad(r); loadSlope(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
   if (API) setTimeout(() => { if (state.loc === id) (T3MOD = T3MOD || import("./terrain3d.js")).then(m => m.warmTerrain(r), () => { T3MOD = null; }); }, 4000);   // LiDAR do widoku 3D z wyprzedzeniem, gdy reszta raportu już się wczytuje   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
@@ -2260,7 +2265,7 @@ function renderVerdict(r) {
   const head = nb ? ["bad", t("vd.headBad", { a: tn("vd.nBad", nb) + (nw ? t("vd.and") + tn("vd.nWarn", nw) : "") })] : nw ? ["warn", t("vd.headWarn", { a: tn("vd.nWarn", nw) })] : ["good", t("vd.headOk")];
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" };
   $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
-    I.map(i => { const d = detailOf(i.k); return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small>${d || i.go || i.retry ? `<span class="vd-go">${d ? `<a href="#${d}" data-sec="${d}">${esc(t("vd.more"))}</a>` : ""}${i.go ? `<a href="#" data-goto="${i.go}">${esc(t("vd.onMap"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</span>` : ""}</div></li>`; }).join("") +
+    I.map(i => { const d = detailOf(i.k); return `<li class="${i.st}${popOf(r.id, i.k, i.st)}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small>${d || i.go || i.retry ? `<span class="vd-go">${d ? `<a href="#${d}" data-sec="${d}">${esc(t("vd.more"))}</a>` : ""}${i.go ? `<a href="#" data-goto="${i.go}">${esc(t("vd.onMap"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</span>` : ""}</div></li>`; }).join("") +
     `</ul><p class="vd-foot">${esc(t("vd.foot"))}</p>`;
   renderBrief(r, I, head, wait); renderKpis(I); syncRnav();
   $("verdict-b").querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
@@ -2571,7 +2576,7 @@ async function initGL() {
     map.on("move", () => { if (!GLON()) return; state.zoom = 2 ** (map.getZoom() - GL.fit); draw(); });
     await new Promise(res => { map.once("style.load", res); map.once("load", res); });   // nie czekamy na kafelki ("load" czeka na pierwszy pełny obraz)
     GL.ready = true;
-    if (R[state.loc]) { glSetLoc(R[state.loc]); draw(); }
+    if (R[state.loc]) { glSetLoc(R[state.loc]); draw(); glFlyIn(); }
   } catch (e) {
     console.warn("MapLibre:", e); GL && GL.map && GL.map.remove(); $("gl")?.remove(); GL = null;
     if (R[state.loc]) { loadAerial(R[state.loc], 1024); draw(); }
@@ -2579,7 +2584,7 @@ async function initGL() {
 }
 // kamera nie wychodzi poza siatkę raportu (jak dawne clampCenter) i trzyma przybliżenie 1×–16×
 function glConstrain(ll, z) {
-  if (!GL || !GL.ready || !GL.id) return { center: ll, zoom: z };
+  if (!GL || !GL.ready || !GL.id || GL.fly) return { center: ll, zoom: z };
   z = Math.max(GL.fit, Math.min(GL.fit + 4, z));
   const n = GL.n, half = n / 2 / 2 ** (z - GL.fit), [gx, gy] = GL.toGrid(ll.lng, ll.lat);
   const cx = Math.max(half, Math.min(n - half, gx)), cy = Math.max(half, Math.min(n - half, gy));
@@ -2602,6 +2607,39 @@ function glSetLoc(r) {
   glAerYear(r); loadAerTime(r);
   if (AERT[r.id] && !AERT[r.id].busy && state.layer === "aerial") setLayer("aerial");   // lista lat gotowa przed mapą: pokaż pasek teraz
 }
+// przelot nad działkę: przy nowym adresie kamera zaczyna nieco wyżej (0,7×) i lekko obrócona, i zniża się do całego obszaru raportu.
+// Uruchamia się, gdy mapa jest na ekranie (inaczej przy pierwszym jej pokazaniu); przerywa go każdy ruch użytkownika.
+let flyObs = null;
+function glFlyIn() {
+  if (!GLON() || RMOT.matches) return;
+  GL.flyFor = GL.id; const st = $("stage");
+  const go = () => {
+    if (GL.flyFor !== GL.id || GL.fly || !GLON()) return; GL.flyFor = null;
+    const map = GL.map, end = { center: map.getCenter(), zoom: GL.fit, bearing: map.getBearing() }, id = GL.id;
+    GL.fly = true; map.setMinZoom(GL.fit - 1); map.jumpTo({ zoom: GL.fit - 0.5, bearing: end.bearing - 9 });
+    const fin = () => { GL.fly = false; if (GL.id === id) { map.setMinZoom(GL.fit - 0.01); if (map.getZoom() < GL.fit) map.jumpTo({ zoom: GL.fit }); } };
+    // start dopiero, gdy kafle szerszego kadru dojdą (najwyżej 1,2 s), żeby nie przelatywać nad pustymi polami
+    Promise.race([new Promise(res => map.once("idle", res)), new Promise(res => setTimeout(res, 1200))]).then(() => {
+      if (GL.id !== id) return fin();
+      map.easeTo({ ...end, duration: 1500, easing: x => 1 - Math.pow(1 - x, 3), essential: false }); map.once("moveend", fin);
+    });
+  };
+  const b = st.getBoundingClientRect();
+  if (b.height && b.top < innerHeight * 0.75 && b.bottom > innerHeight * 0.25) return go();
+  if (!("IntersectionObserver" in window)) { GL.flyFor = null; return; }
+  if (!flyObs) flyObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && GL && GL.flyFor) go(); }, { threshold: 0.45 });
+  flyObs.disconnect(); flyObs.observe(st);
+}
+// składanie raportu: nagłówek, karta ustaleń i mapa wjeżdżają po kolei przy każdym otwarciu adresu; grupy niżej odsłaniają się przy przewijaniu
+function assemble() {
+  const v = $("v-demo"); if (!v || RMOT.matches) return;
+  v.classList.remove("asm"); void v.offsetWidth; v.classList.add("asm");
+  clearTimeout(assemble.t); assemble.t = setTimeout(() => v.classList.remove("asm"), 1600);
+  reveal(document.querySelectorAll("#v-demo .rgroup, #verdict"));
+}
+// pozycja listy, która właśnie przestała czekać na dane, dostaje krótką animację (klasa pop)
+const SEEN = {};
+const popOf = (ns, k, st) => { const key = ns + "|" + k, was = SEEN[key]; SEEN[key] = st; return was === "wait" && st !== "wait" ? " pop" : ""; };
 // przybliżenie f× (1 = cały obszar) ze środkiem w punkcie siatki; bez WebGL ustawia stan dawnego canvasu
 function zoomTo(gx, gy, f, ease) {
   if (GLON()) { const o = { center: GL.toLL(gx, gy), zoom: GL.fit + Math.log2(f) }; return ease ? GL.map.easeTo({ ...o, duration: 450 }) : GL.map.jumpTo(o); }
@@ -3021,6 +3059,7 @@ function genStub(lat, lon, label) {
 }
 function genStart(lat, lon, label) {
   genStop(); Object.assign(GEN, { on: true, eng: { stage: "list", pct: 0.01 }, err: "", html: "" });
+  Object.keys(SEEN).forEach(k => { if (k.startsWith("gen|")) delete SEEN[k]; });
   $("v-demo").classList.add("gen"); $("gen").hidden = false;
   const r = GEN.r = window.proj4 ? genStub(lat, lon, label) : null;
   if (r) {
@@ -3060,7 +3099,7 @@ function genRender() {
   const photo = B.url ? `<img src="${B.url}" alt="${esc(t("br.photo"))}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${B.poly ? `<polygon points="${B.poly}" class="br-parcel"/>` : ""}</svg>` +
     (B.poly ? "" : `<i class="br-pin" style="left:${B.pin[0]}%;top:${B.pin[1]}%"></i>`) + `<span class="br-cap">${esc(t(B.poly ? "br.parcel" : "br.place"))}</span>` : B.failed ? `<span class="br-unavailable">${esc(t("br.unavailable"))}</span>` : `<div class="skel br-skel"><i></i></div>`;
   const h = `<div class="gen-top"><div class="br-photo">${photo}</div><div class="gen-main"><p class="gen-lead">${esc(t("gen.lead"))}</p>${sat}</div></div>` +
-    (I.length ? `<ul class="vd-list gen-list">${I.map(i => `<li class="${i.st}"><span class="vd-ic${i.st === "wait" ? " spin" : ""}" aria-hidden="true">${i.st === "wait" ? "" : ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b>${i.st !== "wait" && i.st !== "info" ? ` <span class="vd-st">${esc(t("vd.s." + i.st))}</span>` : ""}<small>${esc(i.txt)}</small></div></li>`).join("")}</ul>` : "");
+    (I.length ? `<ul class="vd-list gen-list">${I.map(i => `<li class="${i.st}${popOf("gen", i.k, i.st)}"><span class="vd-ic${i.st === "wait" ? " spin" : ""}" aria-hidden="true">${i.st === "wait" ? "" : ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b>${i.st !== "wait" && i.st !== "info" ? ` <span class="vd-st">${esc(t("vd.s." + i.st))}</span>` : ""}<small>${esc(i.txt)}</small></div></li>`).join("")}</ul>` : "");
   if (h !== GEN.html) { GEN.html = h; $("gen-b").innerHTML = h; }
   const n = I.length + 1, d = I.filter(i => i.st !== "wait").length;
   $("gen-n").textContent = t("gen.count", { d: fmt0(d), n: fmt0(n) });
