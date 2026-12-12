@@ -64,9 +64,9 @@ Lead with plain-language risks, unknowns, benefits, evidence and what to verify 
 | P0 | General plan (plan ogólny) and zoning-decision context: whether the plot lies in an infill area | done (step 1): GUGiK national general-plan services, adopted and draft |
 | P0 | Data reliability (section above) | partly done |
 | P1 | Transaction prices from the RCN register (free since 13.02.2026, WMS/WFS service `mapy.geoportal.gov.pl/wss/service/rcn`) | missing; licence and API to verify |
-| P1 | Privacy: distance to neighbouring buildings and roads, screening by trees (NMPT + OSM) | missing; data already downloaded |
+| P1 | Privacy: distance to neighbouring buildings and roads, screening by trees (NMPT + OSM) | done (Dec 2026): "Privacy" panel and checklist item from NMPT − NMT 1 m and orthophoto greenness (buildings vs trees), nearest neighbour from the ULDK boundary, buildings within 100 m, tall greenery in the 15 m strip; a proxy, never `bad`; also in Fit ("quiet and privacy"). Roads are in the access and noise items |
 | P1 | 1 m slopes and height differences across the plot itself, in the report (not only in 3D) | done (step 1): slope map and checklist item |
-| P1 | Personal weights (Land Match Score) | missing |
+| P1 | Personal weights (Land Match Score) | done (Dec 2026): the Fit indicator with six weighted criteria |
 | done | Zoning plan, utilities (GESUT), landslides (SOPO), LiDAR NMT, permits, noise, sunlight, comparisons, services and stops | in production |
 
 Verify coverage, licensing, endpoints, freshness and legal interpretation for each new source.
