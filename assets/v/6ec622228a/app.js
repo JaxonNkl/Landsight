@@ -348,7 +348,7 @@ function setExplore(on) {
     $("xpl-lg").append($("legend"), $("layer-note"));   // legenda warstwy przechodzi do szuflady (te same węzły, więc rysowanie warstw dalej je aktualizuje)
     $("xpl-x").onclick = () => setExplore(false);
     $("xpl-list").addEventListener("click", e => { const b = e.target.closest("[data-xgo]"); if (!b) return; stopPlay(); if (state.t3) set3d(false); setLayer(b.dataset.xgo); renderXpl(R[state.loc]); });
-    if (!XPL.key) { XPL.key = true; addEventListener("keydown", e => { if (e.key === "Escape" && XPL.on && !e.defaultPrevented && !document.querySelector("#layers .lyr-pop:not([hidden])")) setExplore(false); }); }
+    if (!XPL.key) { XPL.key = true; addEventListener("keydown", e => { if (e.key === "Escape" && XPL.on && !PICK.on && !e.defaultPrevented && !document.querySelector("#layers .lyr-pop:not([hidden])")) setExplore(false); }); }
     renderXpl(R[state.loc]); $("xpl-x").focus({ preventScroll: true });
   } else {
     const at = map.querySelector(".map-readout"); map.insertBefore($("legend"), at); map.insertBefore($("layer-note"), at);
@@ -366,6 +366,33 @@ function renderXpl(r, I, head) {
   $("xpl-list").innerHTML = I.map(i => { const go = i.go && has(i.go) ? i.go : "";
     return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small></div>` +
       (go ? `<button type="button" class="xpl-go" data-xgo="${go}" aria-pressed="${state.layer === go && !state.t3}" aria-label="${esc(t("vd.onMap") + ": " + t("vd.k." + i.k))}">${esc(t("xpl.show"))}</button>` : "") + `</li>`; }).join("");
+}
+// wskazanie miejsca na mapie raportu (P1): tryb celownika, kliknięcie → okienko z działką z ULDK i przyciskiem nowego raportu (#r-…); tylko z API, bo raport na żądanie go wymaga
+const PICK = { on: false, n: 0 };
+function setPick(on) {
+  if (on === PICK.on) return; PICK.on = on; const b = $("z-pick"), st = $("stage"); if (!b || !st) return;
+  b.setAttribute("aria-pressed", on); st.classList.toggle("picking", on); if (!on) { $("pick").hidden = true; PICK.n++; }
+  if (on && !PICK.key) { PICK.key = true; addEventListener("keydown", e => { if (e.key === "Escape" && PICK.on) { e.preventDefault(); setPick(false); } }); }   // Esc najpierw kończy wskazywanie (tryb „Eksploruj” zostaje)
+  if (on) { const p = $("pick"); p.hidden = false; p.className = "pick pick-hint"; p.style.left = p.style.top = ""; p.innerHTML = `<span>${esc(t("pk.hint"))}</span>`; }
+}
+async function pickAt(lat, lon, sx, sy) {
+  const p = $("pick"), n = ++PICK.n, ll = `${lat.toFixed(5)}, ${lon.toFixed(5)}`, W = $("stage").clientWidth, H = $("stage").clientHeight;
+  p.hidden = false; p.className = "pick" + (sx > W - 150 ? " pk-l" : "") + (sy < 170 ? " pk-b" : ""); p.style.left = sx + "px"; p.style.top = sy + "px";
+  const box = (parcel, busy) => `<b>${esc(parcel ? t("pk.parcel", { n: parcel.number || parcel.id }) : t("pk.point"))}</b><small>${esc(parcel ? [parcel.region, parcel.commune].filter(Boolean).join(", ") : busy ? t("pk.busy") : t("pk.noParcel"))}</small><small class="pk-ll">${esc(ll)}</small>` +
+    `<div class="pk-a"><button type="button" class="btn btn-primary" data-pk="go">${esc(t("pk.go"))}</button><button type="button" class="btn" data-pk="x">${esc(t("pk.cancel"))}</button></div>`;
+  p.innerHTML = box(null, true); bindPick(lat, lon, null);
+  let parcel = null;
+  try { const tx = await (await fetch(`https://uldk.gugik.gov.pl/?request=GetParcelByXY&xy=${lon},${lat},4326&result=id,region,commune,parcel`)).text(), L = tx.trim().split("\n");
+    if (L[0].trim() === "0" && L[1]) { const q = L[1].split("|"); parcel = { id: q[0] || "", region: q[1] || "", commune: q[2] || "", number: q[3] || "" }; } } catch (e) {}
+  if (n !== PICK.n || !PICK.on) return;
+  p.innerHTML = box(parcel, false); bindPick(lat, lon, parcel);
+}
+function bindPick(lat, lon, parcel) {
+  const p = $("pick");
+  p.querySelector('[data-pk="x"]').onclick = () => setPick(false);
+  p.querySelector('[data-pk="go"]').onclick = () => { const id = keyOf(lat, lon), label = parcel ? [t("pk.parcel", { n: parcel.number || parcel.id }), parcel.region, parcel.commune].filter(Boolean).join(", ") : `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+    pendingLabel.set(id, label); setPick(false); setExplore(false); location.hash = id; };
+  p.querySelector('[data-pk="go"]').focus({ preventScroll: true });
 }
 // ---------- start ----------
 // ruch na stronie głównej: warstwice terenu w hero (assets/img/topo.svg, scripts/hero_contours.py) i odsłanianie przy przewijaniu
@@ -472,7 +499,7 @@ function resizeMap() {
 }
 async function selectLoc(id, force) {
   if (!R[id]) return; if (!force && state.loc === id && mapReady && comp.id === id) return;
-  if (state.loc !== id) { state.layer = "aerial"; if (state.t3) set3d(false); setExplore(false); }   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego (i mapy 2D)
+  if (state.loc !== id) { state.layer = "aerial"; if (state.t3) set3d(false); setExplore(false); setPick(false); }   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego (i mapy 2D)
   state.loc = id; if (!isDyn(id)) ls.set("landsight.loc", id); const r = R[id];
   if (!mapReady) return;
   state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) { glSetLoc(r); glFlyIn(); }
@@ -2710,6 +2737,7 @@ async function initGL() {
     map.on("error", e => { if (e.sourceId === "orto") { GL.err[state.loc] = (GL.err[state.loc] || 0) + 1; if (glBad(R[state.loc])) draw(); } });
     map.on("data", e => { if (e.sourceId === "orto" && e.tile && !GL.ok[state.loc]) { GL.ok[state.loc] = 1; draw(); } });
     map.on("move", () => { if (!GLON()) return; state.zoom = 2 ** (map.getZoom() - GL.fit); draw(); });
+    map.on("click", e => { if (PICK.on && GLON()) pickAt(e.lngLat.lat, e.lngLat.lng, e.point.x, e.point.y); });
     await new Promise(res => { map.once("style.load", res); map.once("load", res); });   // nie czekamy na kafelki ("load" czeka na pierwszy pełny obraz)
     GL.ready = true;
     if (R[state.loc]) { glSetLoc(R[state.loc]); draw(); glFlyIn(); }
@@ -2859,6 +2887,9 @@ function bindMap() {
   $("z-in").onclick = () => zoomAt(1.6); $("z-out").onclick = () => zoomAt(1 / 1.6);
   $("z-0").onclick = () => { const n = R[state.loc].px; if (GLON()) return zoomTo(n / 2, n / 2, 1, true); state.zoom = 1; draw(); };
   cv.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const b = cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
+  cv.addEventListener("click", e => { if (!PICK.on || GLON() || state.cmp) return; const d = toData(e), r = R[state.loc], [b0, b1, b2, b3] = r.bounds;
+    const [lon, lat] = proj4(utmCrs(r), "EPSG:4326", [b0 + d.x * (b2 - b0) / d.n, b3 - d.y * (b3 - b1) / d.n]); pickAt(lat, lon, d.sx, d.sy); });
+  $("z-pick").onclick = () => setPick(!PICK.on); apiReady.then(() => { $("z-pick").hidden = !API; });
   cv.addEventListener("dblclick", e => { const b = cv.getBoundingClientRect(); zoomAt(2, e.clientX - b.left, e.clientY - b.top); });
   let drag = null;
   // ruch myszy: celownik to dwa elementy przesuwane przez CSS, a mapa przerysowuje się tylko przy przeciąganiu (raz na klatkę)
