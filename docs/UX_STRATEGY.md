@@ -77,7 +77,7 @@ Constraints: no new libraries, animate only transform and opacity, everything st
 | P0 | Section hierarchy: themed groups, links from checklist items to panels and map layers | done |
 | P1 | Entry by intent on the home page: "I'm buying" / "I'm planning an investment", changing the order of groups and the wording of the brief | done: a "plot to build on" / "house or flat" switch on the home page and in the brief (`landsight.intent`) reorders the report groups, the section bar, the checklist (also in the PDF) and the top 3 of the brief; flood and landslides always stay first |
 | P1 | Pro tab (exports, cross-sections, methodology) | open, after interviews |
-| P1 | Picking a point or plot on the map (not only by search) | open |
+| P1 | Picking a point or plot on the map (not only by search) | done in the report map: a crosshair button above the zoom controls, a click shows the ULDK plot and "Check this place" (new `#r-…` report); within the report area, with the API only |
 | P1 | "Explore": fullscreen map and 3D on desktop, with layers and the checklist in a side drawer | done: a full-screen button in the map toolbar (2D and 3D); the drawer holds the checklist in the intent order with "Show" buttons that switch the layer, plus the layer legend; on phones the drawer sits under the map; Esc closes |
 | P1 | Personalisation: the Fit indicator from personal weights | open |
 | P1 | Favourites and report history beyond the current browser | open; needs accounts (see business model) |
