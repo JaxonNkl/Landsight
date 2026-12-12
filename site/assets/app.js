@@ -229,8 +229,8 @@ async function fetchParcel(r) {
 function drawParcel(r, ox, oy, s, g = ctx) {
   const ring = r.parcel && r.parcel.ring; if (!ring || ring.length < 3) return;
   g.beginPath(); ring.forEach(([x, y], k) => (k ? g.lineTo : g.moveTo).call(g, ox + x * s, oy + y * s)); g.closePath();
-  g.lineJoin = "round"; g.lineWidth = Math.max(3, s * 0.5); g.strokeStyle = "rgba(0,0,0,.55)"; g.stroke();
-  g.lineWidth = Math.max(1.6, s * 0.25); g.strokeStyle = "#FFD60A"; g.stroke();
+  g.lineJoin = "round"; g.lineWidth = Math.min(6, Math.max(3, s * 0.5)); g.strokeStyle = "rgba(0,0,0,.55)"; g.stroke();
+  g.lineWidth = Math.min(3, Math.max(1.6, s * 0.25)); g.strokeStyle = "#FFD60A"; g.stroke();
   g.fillStyle = "rgba(255,214,10,.12)"; g.fill();
 }
 const parcelLine = p => p ? t("parcel.line", { id: p.id, a: p.area_m2 >= 10000 ? fmt(p.area_m2 / 10000, 2) + " ha" : fmt0(p.area_m2) + " m²", r: [p.region, p.commune].filter(Boolean).join(", ") }) : "";
@@ -502,7 +502,7 @@ async function selectLoc(id, force) {
   if (state.loc !== id) { state.layer = "aerial"; if (state.t3) set3d(false); setExplore(false); setPick(false); }   // nowe miejsce zawsze zaczyna od zdjęcia lotniczego (i mapy 2D)
   state.loc = id; if (!isDyn(id)) ls.set("landsight.loc", id); const r = R[id];
   if (!mapReady) return;
-  state.yi = r.years.length - 1; state.zoom = 1; state.cx = r.px / 2; state.cy = r.px / 2; stopPlay(); if (GL && GL.ready) { glSetLoc(r); glFlyIn(); }
+  state.yi = r.years.length - 1; { const pc = plotCam(r); state.zoom = Math.min(6, pc.f); state.cx = pc.gx; state.cy = pc.gy; } stopPlay(); if (GL && GL.ready) { glSetLoc(r); glFlyIn(); }
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
   assemble(); renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPog(r); loadRoad(r); loadSlope(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); loadPriv(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
@@ -559,7 +559,7 @@ async function t3Snapshot(r) {
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;left:-12000px;top:0;width:900px;pointer-events:none"; host.setAttribute("aria-hidden", "true");
   document.body.append(host);
-  const ctl = mod.mount(host, r, t3Opts());
+  const ctl = mod.mount(host, r, { ...t3Opts(), scope: "plot" });   // w PDF zbliżenie działki (LiDAR 1 m); bez API mount zostaje przy całym obszarze
   try { return await ctl.snapshot(1600, 1000, { wait: 12000, reset: true }); }
   finally { ctl.destroy(); host.remove(); }
 }
@@ -2960,10 +2960,19 @@ async function initGL() {
     if (R[state.loc]) { loadAerial(R[state.loc], 1024); draw(); }
   }
 }
+// kadr startowy: działka (obrys ULDK albo pinezka) z otoczeniem, okno 3,5 × szerokość działki, 180–600 m; f = przybliżenie względem całego obszaru
+const ZMAX = 5;   // MapLibre: do 32× (okno ~125 m), ortofotomapa GUGiK ma ~0,25 m/px
+function plotCam(r) {
+  const n = r.px, mpp = (r.bounds[2] - r.bounds[0]) / n, ring = r.parcel && r.parcel.ring && r.parcel.ring.length > 2 ? r.parcel.ring : null;
+  const pts = ring || [[r.pin[0] * n, r.pin[1] * n]], xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * mpp;
+  const win = Math.max(180, Math.min(600, span * 3.5)), f = Math.min(2 ** ZMAX, Math.max(1, n * mpp / win));
+  return { gx: (Math.min(...xs) + Math.max(...xs)) / 2, gy: (Math.min(...ys) + Math.max(...ys)) / 2, f };
+}
 // kamera nie wychodzi poza siatkę raportu (jak dawne clampCenter) i trzyma przybliżenie 1×–16×
 function glConstrain(ll, z) {
   if (!GL || !GL.ready || !GL.id || GL.fly) return { center: ll, zoom: z };
-  z = Math.max(GL.fit, Math.min(GL.fit + 4, z));
+  z = Math.max(GL.fit, Math.min(GL.fit + ZMAX, z));
   const n = GL.n, half = n / 2 / 2 ** (z - GL.fit), [gx, gy] = GL.toGrid(ll.lng, ll.lat);
   const cx = Math.max(half, Math.min(n - half, gx)), cy = Math.max(half, Math.min(n - half, gy));
   if (cx === gx && cy === gy) return { center: ll, zoom: z };
@@ -2979,13 +2988,13 @@ function glSetLoc(r) {
   const a = map.project(toLL(0, 0)), b = map.project(toLL(n, 0));
   Object.assign(GL, { n, fit: 12 + Math.log2(Math.min(size, sizeH) / Math.hypot(b.x - a.x, b.y - a.y)), ll0: toLL(0, 0), ll1: toLL(n, 0), toLL,
     toGrid: (lng, lat) => { const [X, Y] = fwd.forward([lng, lat]); return [(X - b0) / kx, (b3 - Y) / ky]; } });
-  map.setMinZoom(GL.fit - 0.01); map.setMaxZoom(GL.fit + 4);
-  GL.id = r.id; map.jumpTo({ zoom: GL.fit }); state.zoom = 1;
+  map.setMinZoom(GL.fit - 0.01); map.setMaxZoom(GL.fit + ZMAX);
+  GL.id = r.id; { const pc = plotCam(r), c = glConstrain(new maplibregl.LngLat(...toLL(pc.gx, pc.gy)), GL.fit + Math.log2(pc.f)); map.jumpTo(c); state.zoom = 2 ** (c.zoom - GL.fit); }
   if (AERT[r.id]) AERT[r.id].i = Math.max(0, AERT[r.id].list.length - 1);
   glAerYear(r); loadAerTime(r);
   if (AERT[r.id] && !AERT[r.id].busy && state.layer === "aerial") setLayer("aerial");   // lista lat gotowa przed mapą: pokaż pasek teraz
 }
-// przelot nad działkę: przy nowym adresie kamera zaczyna nieco wyżej (0,7×) i lekko obrócona, i zniża się do całego obszaru raportu.
+// przelot nad działkę: przy nowym adresie kamera zaczyna nieco wyżej (0,45×) i lekko obrócona, i zniża się do kadru działki (plotCam).
 // Uruchamia się, gdy mapa jest na ekranie (inaczej przy pierwszym jej pokazaniu); przerywa go każdy ruch użytkownika.
 let flyObs = null;
 function glFlyIn() {
@@ -2994,7 +3003,8 @@ function glFlyIn() {
   const go = () => {
     if (GL.flyFor !== GL.id || GL.fly || !GLON()) return; GL.flyFor = null;
     const map = GL.map, end = { center: map.getCenter(), zoom: GL.fit, bearing: map.getBearing() }, id = GL.id;
-    GL.fly = true; map.setMinZoom(GL.fit - 1); map.jumpTo({ zoom: GL.fit - 0.5, bearing: end.bearing - 9 });
+    end.zoom = map.getZoom();   // kadr działki z glSetLoc
+    GL.fly = true; map.setMinZoom(GL.fit - 1); map.jumpTo({ zoom: end.zoom - 1.2, bearing: end.bearing - 9 });
     const fin = () => { GL.fly = false; if (GL.id === id) { map.setMinZoom(GL.fit - 0.01); if (map.getZoom() < GL.fit) map.jumpTo({ zoom: GL.fit }); } };
     // start dopiero, gdy kafle szerszego kadru dojdą (najwyżej 1,2 s), żeby nie przelatywać nad pustymi polami
     Promise.race([new Promise(res => map.once("idle", res)), new Promise(res => setTimeout(res, 1200))]).then(() => {
@@ -3099,6 +3109,7 @@ function bindMap() {
     state.zoom = Math.max(1, Math.min(state.layer === "media" ? 10 : 6, state.zoom * f)); const s2 = Math.min(size, sizeH) / R[state.loc].px * state.zoom;
     state.cx = dx - (sx - size / 2) / s2; state.cy = dy - (sy - sizeH / 2) / s2; draw(); };
   $("z-in").onclick = () => zoomAt(1.6); $("z-out").onclick = () => zoomAt(1 / 1.6);
+  $("z-plot").onclick = () => { const pc = plotCam(R[state.loc]); if (GLON()) return zoomTo(pc.gx, pc.gy, pc.f, true); state.zoom = Math.min(state.layer === "media" ? 10 : 6, pc.f); state.cx = pc.gx; state.cy = pc.gy; draw(); };
   $("z-0").onclick = () => { const n = R[state.loc].px; if (GLON()) return zoomTo(n / 2, n / 2, 1, true); state.zoom = 1; draw(); };
   cv.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const b = cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
   cv.addEventListener("click", e => { if (!PICK.on || GLON() || state.cmp) return; const d = toData(e), r = R[state.loc], [b0, b1, b2, b3] = r.bounds;
