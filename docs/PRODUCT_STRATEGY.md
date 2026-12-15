@@ -20,7 +20,7 @@ The first draft was based on the README, which is out of date. Most of the origi
 - **Planning and law:** zoning plan (KIMPZP), plot boundary (ULDK), building permits within 500 m (GUNB register).
 - **Surroundings:** utilities from county GESUT (KIUT), power lines, nature protection, services and stops (OSM), sunlight from buildings and trees (NMPT), mountain view.
 - **History:** aerial photo archive with a year slider and before/after, Sentinel-2 history, NDVI, land cover, change detection.
-- **Tools:** comparing up to 3 addresses, PDF, shared links, AI assistant.
+- **Tools:** comparing up to 3 addresses, PDF, shared links (the AI assistant was removed in December 2026: the report is a plain set of data, layers and the checklist).
 - **3D:** LiDAR terrain in three.js on the report map; a 1 m close-up of the plot (512 × 512 m); flyover; 3D image in the PDF.
 
 **Really missing:**
