@@ -1,0 +1,45 @@
+name: OSM index
+# Indeks OpenStreetMap (scripts/osm_index.py) z wyciągu Geofabrik poland-latest.osm.pbf (~2,1 GB). Pobieranie bywa
+# bardzo wolne (od ~4 min do ponad godziny), więc osobno od wdrożenia: raz w tygodniu i na żądanie. Wynik w actions/cache
+# (klucz osm-index-v4-<rok-tydzień>-<run>); deploy.yml dokleja najnowszy, więc wdrożenie nigdy nie czeka na Geofabrik.
+on:
+  schedule:
+    - cron: "37 1 * * 1"   # poniedziałek w nocy
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: osm-index
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      - id: week
+        run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: build
+        run: |
+          mkdir -p "$RUNNER_TEMP/pbf"
+          sudo apt-get install -y -q osmium-tool >/dev/null
+          pip install -q shapely
+          f="$RUNNER_TEMP/pbf/poland-latest.osm.pbf"
+          # do 4 prób z wznowieniem (-C -): zerwane połączenie nie zaczyna pobierania od zera
+          for i in 1 2 3 4; do
+            curl -fsSL -C - --speed-limit 300000 --speed-time 180 -m 3000 -w 'pobrano %{size_download} B w %{time_total} s\n' \
+              -o "$f" https://download.geofabrik.de/europe/poland-latest.osm.pbf && ok=1 && break
+            echo "::warning::Próba $i pobrania nieudana"; sleep 60
+          done
+          [ -n "$ok" ] || { echo "::error::Nie udało się pobrać wyciągu Geofabrik"; exit 1; }
+          python3 -u scripts/osm_index.py "$RUNNER_TEMP/osm" "$f"
+          rm -rf "$RUNNER_TEMP/pbf"
+          if [ -f "$RUNNER_TEMP/osm/meta.json" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.build.outputs.ok == 'true'
+        uses: actions/cache/save@v4
+        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v4-${{ steps.week.outputs.w }}-${{ github.run_id }}" }
+      # po zapisie indeksu: wdrożenie, żeby trafił na stronę
+      - if: steps.build.outputs.ok == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run deploy.yml --ref main
