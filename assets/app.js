@@ -317,11 +317,12 @@ const el = $("d-mark"); if (!el || !r || state.loc !== r.id) return;
 // cel wizyty: "plot" (działka pod budowę: plan, dojazd, media, teren najpierw) albo "home" (dom lub mieszkanie: ryzyka i życie w okolicy najpierw);
 // zmienia kolejność grup raportu, paska sekcji i listy kontrolnej oraz nagłówek karty „W skrócie”; powódź i osuwiska zawsze na początku
 const INT = {
-  plot: { g: ["g-plot", "g-law", "g-env", "g-sun", "g-green"], k: ["flood", "slide", "mpzp", "pog", "land", "access", "media", "terrain", "power", "permits", "nature", "noise", "privacy", "sun", "air", "amen", "view", "heat", "green"] },
-  home: { g: ["g-env", "g-sun", "g-law", "g-plot", "g-green"], k: ["flood", "slide", "noise", "privacy", "air", "power", "amen", "sun", "permits", "mpzp", "pog", "land", "nature", "access", "view", "green", "heat", "terrain", "media"] } };
+  plot: { g: ["g-plot", "g-law", "g-env", "g-sun", "g-green"], k: ["flood", "slide", "mpzp", "pog", "land", "access", "media", "terrain", "power", "permits", "nature", "noise", "privacy", "sun", "air", "amen", "view", "heat", "green", "change"] },
+  home: { g: ["g-env", "g-sun", "g-law", "g-plot", "g-green"], k: ["flood", "slide", "noise", "privacy", "air", "power", "amen", "sun", "permits", "mpzp", "pog", "land", "nature", "access", "view", "green", "change", "heat", "terrain", "media"] } };
 const intent = () => ls.get("landsight.intent") === "home" ? "home" : "plot";
 // objaśnienia metody i „jak czytać” zwinięte pod jednym przyciskiem: wynik zostaje na wierzchu, panel jest krótszy (zwłaszcza na telefonie)
 const why = (txt, k = "why.read") => `<details class="why"><summary>${esc(t(k))}</summary><p>${esc(txt)}</p></details>`;
+const byStage = I => byIntent(I).map((x, n) => [x, n]).sort((a, b) => stageOf(a[0].k) - stageOf(b[0].k) || a[1] - b[1]).map(a => a[0]);
 function byIntent(I) { const o = INT[intent()].k, ix = k => { const i = o.indexOf(k); return i < 0 ? o.length : i; };
   return I.map((x, n) => [x, n]).sort((a, b) => ix(a[0].k) - ix(b[0].k) || a[1] - b[1]).map(a => a[0]); }
 function applyIntent() {
@@ -371,7 +372,7 @@ function setExplore(on) {
 }
 function renderXpl(r, I, head) {
   if (!XPL.on || !r || state.loc !== r.id || !$("xpl-list")) return;
-  I = I || byIntent(verdictItems(r)); const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, has = id => !!document.querySelector(`#layers [data-layer="${id}"]`);
+  I = I || byStage(verdictItems(r)); const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, has = id => !!document.querySelector(`#layers [data-layer="${id}"]`);
   if (head) { $("xpl-head").className = "xpl-head " + head[0]; $("xpl-head").textContent = head[1]; }
   $("xpl-list").innerHTML = I.map(i => { const go = i.go && has(i.go) ? i.go : "";
     return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small></div>` +
@@ -2562,12 +2563,17 @@ function verdictItems(r) {
     L && L.ok ? { k: "heat", st: L.pt - L.aoi > 4 ? "warn" : "good", txt: t("vd.heat", { v: degC(L.pt), d: sgnC(L.pt - L.aoi) }), go: "heat" }
     : { k: "heat", st: lv(s.heat), txt: cat("heat").why, go: "heat" });
   I.push({ k: "green", st: lv(s.green), txt: cat("green").why, go: "ndvi" });
+  I.push({ k: "change", st: lv(s.stability), txt: cat("stability").why, go: "change" });
   const V = VIEW[r.id];
   if (V && V.ok && V.main) I.push({ k: "view", st: V.main.block[2].top < 10 ? "warn" : "good", txt: t("vd.view", { p: V.main.top.name, h: fmt(V.main.block[2].top, 0) }), go: "view" });
   return I;
 }
 // panel ze szczegółami pozycji listy kontrolnej (tylko gdy jest na stronie)
-const DETAIL = { privacy: "priv", access: "road", land: "egib", terrain: "slope", pog: "pog", mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green" };
+const DETAIL = { privacy: "priv", access: "road", land: "egib", terrain: "slope", pog: "pog", mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green", change: "patches" };
+// cztery etapy listy kontrolnej (docs/REPORT_REDESIGN.md, etap C); cel „Działka/Dom” zmienia kolejność w etapie, nie etapy
+const STAGES = [["water", ["flood", "slide", "terrain"]], ["law", ["mpzp", "pog", "land", "access", "media", "permits", "power"]],
+  ["env", ["noise", "air", "sun", "privacy", "heat", "amen", "nature", "view"]], ["time", ["change", "green"]]];
+const stageOf = k => { const i = STAGES.findIndex(([, ks]) => ks.includes(k)); return i < 0 ? 2 : i; };
 // widoczność bez czytania układu (offsetParent wymuszał reflow przy każdej pozycji listy): atrybut hidden w górę drzewa do raportu
 const shown = el => { for (let e = el; e && e.id !== "v-demo"; e = e.parentElement) if (e.hidden) return false; return !!el; };
 const grpShown = g => !g.classList.contains("rgroup") || [...g.children].some(c => (c.classList.contains("panel") || c.classList.contains("row2")) && !c.hidden);   // jak reguła .rgroup:not(:has(…)) w CSS
@@ -2742,12 +2748,19 @@ function renderVerdict(r) {
 function renderVerdictNow(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
   // pozycje bez danych na końcu listy: na górze to, co wiemy
-  el.hidden = false; const I0 = byIntent(verdictItems(r)), I = [...I0.filter(i => i.st !== "na"), ...I0.filter(i => i.st === "na")], nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
+  el.hidden = false; const I0 = byStage(verdictItems(r)), I = I0.map((x, n) => [x, n]).sort((a, b) => stageOf(a[0].k) - stageOf(b[0].k) || (a[0].st === "na") - (b[0].st === "na") || a[1] - b[1]).map(a => a[0]), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
   const head = nb ? ["bad", t("vd.headBad", { a: tn("vd.nBad", nb) + (nw ? t("vd.and") + tn("vd.nWarn", nw) : "") })] : nw ? ["warn", t("vd.headWarn", { a: tn("vd.nWarn", nw) })] : ["good", t("vd.headOk")];
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" };
-  $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
-    I.map(i => { const d = detailOf(i.k); return `<li class="${i.st}${popOf(r.id, i.k, i.st)}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small>${d || i.go || i.retry ? `<span class="vd-go">${d ? `<a href="#${d}" data-sec="${d}">${esc(t("vd.more"))}</a>` : ""}${i.go ? `<a href="#" data-goto="${i.go}">${esc(t("vd.onMap"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</span>` : ""}</div></li>`; }).join("") +
-    `</ul><p class="vd-foot">${esc(t("vd.foot"))}</p>`;
+  const li = i => { const d = detailOf(i.k); return `<li class="${i.st}${popOf(r.id, i.k, i.st)}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><b>${esc(t("vd.k." + i.k))}</b> <span class="vd-st">${esc(t("vd.s." + i.st))}</span><small>${esc(i.txt)}</small>${d || i.go || i.retry ? `<span class="vd-go">${d ? `<a href="#${d}" data-sec="${d}">${esc(t("vd.more"))}</a>` : ""}${i.go ? `<a href="#" data-goto="${i.go}">${esc(t("vd.onMap"))}</a>` : ""}${i.retry ? retryBtn(i.retry) : ""}</span>` : ""}</div></li>`; };
+  // etap: co widać w raporcie (pozycje) i co potwierdzić samodzielnie (kroki dla pozycji z ryzykiem, uwagą albo bez danych)
+  const stages = STAGES.map(([sk], n) => { const L = I.filter(i => stageOf(i.k) === n); if (!L.length) return "";
+    const rk = { bad: 0, warn: 1, na: 2 }, need = [...new Set(L.filter(i => i.st in rk).sort((a, b) => rk[a.st] - rk[b.st]).map(i => i.k))].filter(k => DICT[LANG]["chk." + k]).map(k => t("chk." + k));
+    if (sk === "time") need.push(t("chk.docs"), t("chk.visit"));
+    const c = st => L.filter(i => i.st === st).length;
+    return `<section class="vd-stage"><header><span class="vd-n">${n + 1}</span><div><h4>${esc(t("st." + sk))}</h4><p>${esc(t("st." + sk + "Sub"))}</p></div><span class="vd-cnt">${["bad", "warn"].filter(c).map(st => `<span class="${st}">${esc(t("vd.s." + st))}: ${fmt0(c(st))}</span>`).join("")}</span></header>` +
+      `<div class="vd-cols"><div><h5>${esc(t("st.seen"))}</h5><ul class="vd-list">${L.map(li).join("")}</ul></div>` +
+      `<div class="vd-self"><h5>${esc(t("st.self"))}</h5>${need.length ? `<ul>${need.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="muted">${esc(t("st.selfNone"))}</p>`}</div></div></section>`; }).join("");
+  $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p>${stages}<p class="vd-foot">${esc(t("vd.foot"))}</p>`;
   renderBrief(r, I, head, wait); renderKpis(I); syncRnav(); renderXpl(r, I, head);
   $("verdict-b").querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
   $("verdict-b").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); const g = a.dataset.goto;
@@ -3843,14 +3856,16 @@ async function exportPdf() {
       const cnt = {}; pmx.items.forEach(it => { const g = pmGroup(it); cnt[g] = (cnt[g] || 0) + 1; });
       para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
     const lsx = LST[r.id], clx = CLIM[r.id];
-    const vdx = byIntent(verdictItems(r)).map(i => i.st === "wait" ? { ...i, st: "na", txt: t("pdf.notChecked") } : i);
+    const vdx = byStage(verdictItems(r)).map(i => i.st === "wait" ? { ...i, st: "na", txt: t("pdf.notChecked") } : i);
     if (vdx.length) {   // werdykt w 30 sekund: opis miejsca i to, co trzeba sprawdzić samodzielnie
       y += 1; para(t("v30.title"), M, W, 9, C.ink, "bold"); y += 0.4; para(v30Lead(vdx, false), M, W, 8.5, C.ink2); y += 0.8;
       para(t("v30.check"), M, W, 8.5, C.ink, "bold"); y += 0.3;
       v30Chk(vdx).forEach((c, i) => { font(8, "normal"); const L = doc.splitTextToSize(c, W - 5); need(L.length * lh(8)); font(8, "bold", C.ink3); doc.text(`${i + 1}.`, M, y + lh(8) * 0.75); font(8, "normal", C.ink2); doc.text(L, M + 5, y + lh(8) * 0.75); y += L.length * lh(8) + 0.4; });
       y += 1.5; }
     if (vdx.length) { y += 1; para(t("pdf.verdict"), M, W, 9, C.ink, "bold"); y += 0.6;
-      vdx.forEach(i => {   // kropka w kolorze statusu, pogrubiona nazwa i status, potem opis
+      let stg = -1;
+      vdx.forEach(i => {   // nagłówek etapu, potem kropka w kolorze statusu
+        if (stageOf(i.k) !== stg) { stg = stageOf(i.k); need(10); y += 0.8; font(7.5, "bold", C.ink3); doc.text(`${stg + 1}. ${t("st." + STAGES[stg][0])}`.toUpperCase(), M, y + 3); y += 4.6; }   // pogrubiona nazwa i status, potem opis
         const col = i.st === "bad" ? C.bad : i.st === "warn" ? C.warn : i.st === "good" ? C.good : C.ink3, head = `${t("vd.k." + i.k)} · ${t("vd.s." + i.st)}: `;
         font(8, "bold", C.ink); const hw = doc.getTextWidth(head); font(8, "normal"); const lines = doc.splitTextToSize(i.txt, W - 4 - hw);
         need(lines.length * lh(8)); doc.setFillColor(...col); doc.circle(M + 1.1, y + lh(8) * 0.5, 1.05, "F");
