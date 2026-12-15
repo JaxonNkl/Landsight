@@ -48,7 +48,7 @@ UA = "Landsight/0.4 (open-source portfolio project; github.com/JaxonNkl/Landsigh
 
 app = FastAPI(title="Landsight API", version=engine.ENGINE_VERSION)
 app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","), allow_methods=["GET", "POST"],
-                   allow_headers=["*"])
+                   allow_headers=["*"], expose_headers=["Retry-After"])
 app.add_middleware(GZipMiddleware, minimum_size=2048)
 LEGACY_JOBS = os.environ.get("LEGACY_JOBS", "1") != "0"
 store = make_store()
@@ -219,17 +219,20 @@ _rl: dict[str, list[float]] = {}
 _rl_lock = threading.Lock()
 _key_locks: dict[str, threading.Lock] = collections.defaultdict(threading.Lock)
 CHECKOUT_PER_HOUR = int(os.environ.get("CHECKOUT_PER_HOUR", "20"))
-LOCK_STALE = 20 * 60                                   # s: znacznik liczenia starszy niż to uznajemy za porzucony
+RL_MAX = 5000                                          # najwięcej adresów IP w pamięci limitu
+LOCK_STALE = 5 * 60                                    # s: znacznik liczenia bez odświeżenia dłużej niż to = porzucony (np. OOM)
+LOCK_BEAT = 60                                         # s: co ile liczenie odświeża swój znacznik
+RETRY_AFTER = "5"                                      # s: najkrótsza przerwa przed ponowieniem przy 409 computing
 
 
 def _limited(ip: str, per_hour: int) -> bool:
     """Prosty limit na instancję (bez bazy); Cloud Run ma niewiele instancji, a Paddle i tak ogranicza nadużycia."""
     now = time.time()
     with _rl_lock:
-        hits = [t for t in _rl.get(ip, []) if now - t < 3600]
-        _rl[ip] = hits + [now]
-        if len(_rl) > 5000:
-            _rl.clear()
+        hits = [t for t in _rl.pop(ip, []) if now - t < 3600]
+        _rl[ip] = hits + [now]                         # na koniec słownika: kolejność = ostatnia aktywność
+        while len(_rl) > RL_MAX:                       # usuwamy tylko najdawniej aktywne adresy, nie wszystkie limity naraz
+            del _rl[next(iter(_rl))]
         return len(hits) >= per_hour
 
 
@@ -287,7 +290,7 @@ async def v1_webhook(req: Request):
     rec = paywall.paid_record(event)
     if rec:
         old = store.get_json(f"txn/{rec['txn']}.json") or {}
-        if old.get("claim_hash") and old["claim_hash"] != rec["claim_hash"]:
+        if (old.get("claim_hash") and old["claim_hash"] != rec["claim_hash"]) or (old.get("report_key") and old["report_key"] != rec["report_key"]):
             print("webhook claim mismatch", rec["txn"], flush=True)        # custom_data inne niż przy tworzeniu: nie ufamy
             return {"ok": True, "ignored": "mismatch"}
         store.put_json(f"txn/{rec['txn']}.json", old | rec)
@@ -335,10 +338,19 @@ def v1_report(body: PointIn, authorization: str | None = Header(default=None)):
         if not store.create(lk, json.dumps({"t": time.time()}).encode()):
             st = store.get_json(lk) or {}
             if time.time() - float(st.get("t", 0)) < LOCK_STALE:
-                raise HTTPException(409, "computing")                     # inna instancja liczy: przeglądarka ponowi
+                raise HTTPException(409, "computing", headers={"Retry-After": RETRY_AFTER})   # inna instancja liczy: przeglądarka ponowi
             store.put_json(lk, {"t": time.time()})
+        beat = [time.time()]
+
+        def progress(stage, frac):                                        # żywa blokada: odświeżana w trakcie liczenia
+            if time.time() - beat[0] >= LOCK_BEAT:
+                beat[0] = time.time()
+                try:
+                    store.put_json(lk, {"t": beat[0]})
+                except Exception as e:  # noqa: BLE001 - nieudane odświeżenie nie przerywa liczenia
+                    print("lock refresh failed", key, repr(e)[:200], flush=True)
         try:
-            report, layers = engine.compute_report(body.lat, body.lon, label=body.label)
+            report, layers = engine.compute_report(body.lat, body.lon, label=body.label, progress=progress)
         except engine.EngineError as e:
             raise HTTPException(422, str(e))
         finally:

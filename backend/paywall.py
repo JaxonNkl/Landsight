@@ -60,7 +60,8 @@ def verify_signature(raw: bytes, header: str | None, secret: str, now: float | N
             sigs.append(v)
     if not ts or not ts.isdigit() or not sigs:
         return False
-    if abs((now or time.time()) - int(ts)) > SIG_TOLERANCE:
+    current_ts = time.time() if now is None else now                     # now=0 to też jawna wartość (testy)
+    if abs(current_ts - int(ts)) > SIG_TOLERANCE:
         return False
     want = hmac.new(secret.encode(), ts.encode() + b":" + raw, hashlib.sha256).hexdigest()
     return any(hmac.compare_digest(want, s) for s in sigs)
