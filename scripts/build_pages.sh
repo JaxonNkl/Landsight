@@ -7,7 +7,12 @@ cp -r site/data site/assets site/content site/teren3d.html _site/
 cp docs/hero.jpg _site/og.jpg
 # LANDSIGHT_API=1: wersja z backendem (Cloudflare Worker); bez tego sama strona demo (GitHub Pages)
 if [ "${LANDSIGHT_API:-0}" = "1" ]; then API=true; else API=false; fi
-printf 'window.LS_CONFIG = { api: %s, print: true };\n' "$API" > _site/assets/config.js
+# paywall (Paddle przez backend Cloud Run): LANDSIGHT_PAYWALL=1 i BACKEND_URL=https://…run.app; tylko z API
+PAY=false; BACKEND=""
+if [ "$API" = true ] && [ "${LANDSIGHT_PAYWALL:-0}" = "1" ] && [ -n "${BACKEND_URL:-}" ]; then
+  case "$BACKEND_URL" in https://*) PAY=true; BACKEND=$(printf '%s' "$BACKEND_URL" | sed 's|/*$||; s|[^A-Za-z0-9:/._-]||g') ;; esac
+fi
+printf 'window.LS_CONFIG = { api: %s, print: true, paywall: %s, backend: "%s" };\n' "$API" "$PAY" "$BACKEND" > _site/assets/config.js
 {
   printf '%s' '<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
   printf '%s' '<meta name="description" content="Landsight: satellite property risk report. Flood, heat, greenery and nearby change from Sentinel-2 data.">'

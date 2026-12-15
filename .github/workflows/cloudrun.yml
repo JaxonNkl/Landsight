@@ -1,0 +1,70 @@
+name: Deploy Cloud Run (API + paywall)
+# Backend w Pythonie (backend/) → Cloud Run w Warszawie (europe-central2), skalowanie do zera, CPU tylko w trakcie żądań.
+# Bez bazy SQL: raporty i transakcje w kuble Cloud Storage (GCS_BUCKET). Jednorazowo: scripts/gcp_setup.sh.
+# Zmienne repozytorium (Settings → Variables): GCP_PROJECT, GCP_WIF_PROVIDER, GCP_DEPLOY_SA, GCS_BUCKET,
+#   PADDLE_ENV (sandbox|production), PADDLE_PRICE_ID, PADDLE_CLIENT_TOKEN (publiczny token klienta), PRICE_LABEL (np. "29 zł").
+# Sekrety są tylko w Secret Manager (paddle-api-key, paddle-webhook-secret, landsight-unlock-secret), nie w GitHubie.
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**", ".github/workflows/cloudrun.yml"]
+  workflow_dispatch:
+concurrency:
+  group: deploy-cloudrun
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write          # Workload Identity Federation: bez kluczy JSON konta usługi
+env:
+  REGION: europe-central2
+  SERVICE: landsight-api
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r backend/requirements.txt httpx pytest
+      - run: python -m pytest -q backend/test_paywall.py
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - id: check
+        env: { P: "${{ vars.GCP_PROJECT }}", W: "${{ vars.GCP_WIF_PROVIDER }}", S: "${{ vars.GCP_DEPLOY_SA }}" }
+        run: if [ -n "$P" ] && [ -n "$W" ] && [ -n "$S" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::warning::Brak GCP_PROJECT/GCP_WIF_PROVIDER/GCP_DEPLOY_SA, pomijam wdrożenie Cloud Run."; fi
+      - if: steps.check.outputs.ok == 'true'
+        uses: actions/checkout@v5
+      - if: steps.check.outputs.ok == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - if: steps.check.outputs.ok == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+      - if: steps.check.outputs.ok == 'true'
+        env:
+          P: ${{ vars.GCP_PROJECT }}
+          BUCKET: ${{ vars.GCS_BUCKET }}
+          PADDLE_ENV: ${{ vars.PADDLE_ENV || 'sandbox' }}
+          PADDLE_PRICE_ID: ${{ vars.PADDLE_PRICE_ID }}
+          PADDLE_CLIENT_TOKEN: ${{ vars.PADDLE_CLIENT_TOKEN }}
+          PRICE_LABEL: ${{ vars.PRICE_LABEL }}
+        run: |
+          # bez sekretów paywall jest wyłączony (/v1/config → paywall:false), a /v1/report odpowiada 402
+          SECRETS="PADDLE_API_KEY=paddle-api-key:latest,PADDLE_WEBHOOK_SECRET=paddle-webhook-secret:latest,UNLOCK_SECRET=landsight-unlock-secret:latest"
+          # przecinki w wartościach (lista domen) wymagają innego separatora: ^@^
+          ENVS="^@^GCS_BUCKET=$BUCKET@PADDLE_ENV=$PADDLE_ENV@PADDLE_PRICE_ID=$PADDLE_PRICE_ID@PADDLE_CLIENT_TOKEN=$PADDLE_CLIENT_TOKEN@PRICE_LABEL=$PRICE_LABEL@LEGACY_JOBS=0@UNLOCK_TTL_DAYS=365@CORS_ORIGINS=https://landsight.pl,https://www.landsight.pl,https://landsight.jaceknykiel.workers.dev"
+          # --cpu-throttling = CPU (i opłata) tylko w trakcie żądania; --min-instances 0 = zero kosztu bez ruchu;
+          # --cpu-boost przyspiesza zimny start; raport liczy się w ramach żądania (do --timeout).
+          # 2 vCPU / 4 GiB: rastry 400×400 z ~8 lat i 6 miesięcy w numpy plus 16 wątków pobierania COG.
+          # --concurrency 4: jedno-dwa liczenia naraz plus lekkie żądania (status, webhook) na tej samej instancji.
+          gcloud run deploy "$SERVICE" --project "$P" --region "$REGION" --source backend --quiet \
+            --service-account "landsight-api@$P.iam.gserviceaccount.com" --allow-unauthenticated \
+            --cpu 2 --memory 4Gi --concurrency 4 --timeout 900 --min-instances 0 --max-instances 3 \
+            --cpu-throttling --cpu-boost --execution-environment gen2 \
+            --set-env-vars "$ENVS" --set-secrets "$SECRETS"
+          URL=$(gcloud run services describe "$SERVICE" --project "$P" --region "$REGION" --format 'value(status.url)')
+          echo "Cloud Run: $URL (webhook Paddle: $URL/v1/paddle/webhook)"
+          curl -fsS "$URL/health"

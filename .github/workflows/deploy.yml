@@ -37,6 +37,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CARTO_API_KEY: ${{ secrets.CARTO_API_KEY }}
           CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+          # paywall: adres usługi Cloud Run (cloudrun.yml) i PAYWALL=1; bez nich strona działa jak dotąd (bez płatności)
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+          LANDSIGHT_PAYWALL: ${{ vars.PAYWALL }}
         run: |
           python3 scripts/check_i18n.py
           LANDSIGHT_API=1 ./scripts/build_pages.sh
