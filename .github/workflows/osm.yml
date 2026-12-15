@@ -1,8 +1,9 @@
 name: OSM index
 # Indeks OpenStreetMap (scripts/osm_index.py) z wyciągu Geofabrik poland-latest.osm.pbf (~2,1 GB). Pełne pobieranie bywa
 # bardzo wolne (od ~4 min do ponad godziny), więc wyciąg trzymamy w actions/cache (klucz osm-pbf-<tydzień>-<run>) i co
-# tydzień dociągamy tylko dzienne zmiany z Geofabrik (poland-updates, kilka MB na dzień) przez pyosmium-up-to-date.
-# Pełne pobieranie tylko wtedy, gdy w cache nie ma wyciągu (GitHub usuwa cache nieużywany przez 7 dni) albo zmiany się
+# tydzień dociągamy tylko dzienne zmiany z Geofabrik (poland-updates, kilka MB na dzień) przez pyosmium-up-to-date
+# (start od najnowszego obiektu w pliku, bez nagłówków osmosis, bo wyciąg mógł przyjść z lustra OSM France).
+# Pełne pobieranie (Geofabrik, zapasowo download.openstreetmap.fr) tylko wtedy, gdy w cache nie ma wyciągu (GitHub usuwa cache nieużywany przez 7 dni) albo zmiany się
 # nie nakładają. Wynik w cache osm-index-v4-<tydzień>-<run>; deploy.yml dokleja najnowszy, więc wdrożenie nie czeka na
 # Geofabrik. Starsze wpisy cache osm-pbf-* i osm-index-v4-* są usuwane, żeby nie wypchnęły indeksu hałasu z limitu 10 GB.
 on:
@@ -37,20 +38,26 @@ jobs:
             rc=1
             for i in $(seq 1 30); do
               m=$(stat -c %Y "$f")
-              pyosmium-up-to-date -v --server https://download.geofabrik.de/europe/poland-updates --size 300 "$f" && rc=0 || rc=$?
+              pyosmium-up-to-date -v --server https://download.geofabrik.de/europe/poland-updates --ignore-osmosis-headers --size 300 "$f" && rc=0 || rc=$?
               [ "$rc" -eq 1 ] && [ "$(stat -c %Y "$f")" != "$m" ] || break   # bez postępu: nie ponawiamy w kółko
             done
             if [ "$rc" -le 1 ]; then echo "zmiany nałożone (kod $rc)"; osmium fileinfo -g header.option.osmosis_replication_timestamp "$f" || true
             else echo "::warning::Zmiany się nie nałożyły (kod $rc), pobieram cały wyciąg"; rm -f "$f"; fi
           fi
           if [ ! -f "$f" ]; then
-            # do 4 prób z wznowieniem (-C -): zerwane połączenie nie zaczyna pobierania od zera
-            for i in 1 2 3 4; do
-              curl -fsSL -C - --speed-limit 300000 --speed-time 180 -m 3000 -w 'pobrano %{size_download} B w %{time_total} s\n' \
-                -o "$f" https://download.geofabrik.de/europe/poland-latest.osm.pbf && ok=1 && break
-              echo "::warning::Próba $i pobrania nieudana"; sleep 60
+            # Geofabrik, a gdy nie odpowiada, lustro OpenStreetMap France (ten sam zasięg Polski); po 2 próby ze wznowieniem (-C -),
+            # przy zmianie źródła plik od zera (wznowienie z innego serwera zepsułoby plik)
+            for u in https://download.geofabrik.de/europe/poland-latest.osm.pbf https://download.openstreetmap.fr/extracts/europe/poland-latest.osm.pbf; do
+              rm -f "$f"
+              for i in 1 2; do
+                curl -fsSL -C - --speed-limit 300000 --speed-time 180 -m 3000 -w 'pobrano %{size_download} B w %{time_total} s\n' \
+                  -o "$f" "$u" && ok=1 && break
+                echo "::warning::Próba $i pobrania z $u nieudana"; sleep 30
+              done
+              [ -n "$ok" ] && break
             done
-            [ -n "$ok" ] || { echo "::error::Nie udało się pobrać wyciągu Geofabrik"; exit 1; }
+            [ -n "$ok" ] || { echo "::error::Nie udało się pobrać wyciągu OSM"; exit 1; }
+            osmium fileinfo "$f" || true
           fi
           python3 -u scripts/osm_index.py "$RUNNER_TEMP/osm" "$f"
           if [ -f "$RUNNER_TEMP/osm/meta.json" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
