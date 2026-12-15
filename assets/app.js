@@ -1,4 +1,4 @@
-/* Landsight: logika aplikacji (routing, język, mapa warstw, raport, wykresy, asystent AI). */
+/* Landsight: logika aplikacji (routing, język, mapa warstw, raport, lista kontrolna, wykresy, PDF). */
 (() => {
 "use strict";
 const LOCS = ["wilanow", "nysa", "krakow", "szczyrk"];
@@ -131,7 +131,7 @@ function catsFor(r) {
   return [
     { k: "flood", s: s.flood, layer: r.isok ? "isok" : r.event ? "event" : "flood",
       why: (r.isok ? isokWhy(r) + " " : "") + (r.event ? (r.event.near_pct > 0 ? t("why.floodEvent", { d: dateFmt(r.event.date), p: fmt(r.event.near_pct), h: fmt(m.hand) }) : t("why.floodEventFar", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), h: fmt(m.hand) })) : noWater ? t("why.floodNone") : m.water_dist > 1000 ? t("why.floodFar", { d: fmt0(m.water_dist) }) : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) })) },
-    { k: "heat", s: s.heat, layer: "heat", why: t(m.heat > m.heat_aoi + 0.05 ? "why.heatMore" : m.heat < m.heat_aoi - 0.05 ? "why.heatLess" : "why.heatSame") },
+    { k: "heat", s: s.heat, layer: "heat", why: t(m.heat > m.heat_aoi + 0.05 ? (s.heat >= 75 ? "why.heatMoreLow" : "why.heatMore") : m.heat < m.heat_aoi - 0.05 ? "why.heatLess" : "why.heatSame") },
     { k: "green", s: s.green, layer: "ndvi", inv: true, why: t("why.green", { g: fmt(m.green500), y: r.first, g0: fmt(m.green_first) }) },
     { k: "terrain", s: s.terrain, layer: "relief", why: t("why.terrain", { s: fmt(m.slope), e: fmt0(r.dem.at) }) + (m.slope > 12 ? t("why.terrainSteep") : "") },
     { k: "stability", s: s.stability, layer: "change", why: t("why.change", { c: fmt(m.change_1k), y: r.first, l: fmt(m.loss_ha) }) },
@@ -425,11 +425,18 @@ function reveal(els) {
     el.classList.add("rv"); el.style.setProperty("--d", [...el.parentNode.children].indexOf(el) % 6); rvObs.observe(el);
   });
 }
+const HOME_KEYS = ["flood", "slide", "terrain", "heat", "green", "change"];   // pozycje liczone z samego report.json (bez zapytań na stronie głównej)
 function renderLocCards() {
   const el = $("loc-cards"); if (!el) return;
   el.innerHTML = LOCS.map(id => {
     const r = R[id];
-    return `<a class="loc-card" href="#${id}"><img src="${asset(r, `rgb_${r.last}.jpg`)}" alt="" width="400" height="400" loading="lazy"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="loc-arrow" aria-hidden="true">↗</span></div></a>`;
+    // podgląd: zdjęcie lotnicze działki z obrysem (plot.jpg, kadr karty „W skrócie”) i trzy ustalenia z danych raportu (najpierw ryzyka)
+    let F = [];
+    try { const rk = { bad: 0, warn: 1, good: 2 };
+      F = verdictItems(r).filter(i => HOME_KEYS.includes(i.k) && i.st in rk).sort((a, b) => rk[a.st] - rk[b.st] || HOME_KEYS.indexOf(a.k) - HOME_KEYS.indexOf(b.k)).slice(0, 3); } catch (e) { F = []; }
+    const n = STAGES.reduce((a, s) => a + s[1].length, 0);
+    return `<a class="loc-card" href="#${id}"><img src="${asset(r, "plot.jpg")}" alt="${esc(t("home.exAlt", { n: locName(id) }))}" width="480" height="480" loading="lazy" onerror="this.onerror=null;this.src='${asset(r, `rgb_${r.last}.jpg`)}'"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="loc-arrow" aria-hidden="true">↗</span></div>` +
+      (F.length ? `<ul class="loc-f">${F.map(i => `<li class="${i.st}"><span class="dot" aria-hidden="true"></span><span class="nm">${esc(t("vd.k." + i.k))}</span><span class="st">${esc(t("vd.s." + i.st))}</span></li>`).join("")}</ul><span class="loc-more">${esc(t("home.exMore", { n }))}</span>` : "") + `</a>`;
   }).join("");
   reveal(el.querySelectorAll(".loc-card"));
 }
@@ -3724,10 +3731,17 @@ async function renderCmp() {
       `<span class="cmp-sum"><span class="bad">${esc(t("cmp.nBad", { n: K.nb }))}</span> · <span class="warn">${esc(t("cmp.nWarn", { n: K.nw }))}</span> · ${esc(t("cmp.done", { d: K.d, n: K.n }))}</span>` +
       (F[j] && F[j].v !== null ? `<span class="cmp-fit">${esc(t("fit.title"))}: <b>${esc(t("fit.okOf", { a: fmt0(F[j].good), b: fmt0(F[j].used) }))}</b>${F[j].block.length ? ` <span class="bad">· ${esc(t("fit.blockShort", { n: F[j].block.length }))}</span>` : ""}</span>` : "") +
       `<button type="button" class="cmp-x" data-cmp-del="${esc(r.id)}" aria-label="${esc(t("cmp.remove", { n: locName(r.id) }))}">×</button></th>`; }).join("");
-  const body = rows.map(k => `<tr><th scope="row">${esc(t("vd.k." + k))}</th>${items.map(I => { const i = I.find(x => x.k === k);
+  // „Tylko różnice” (domyślnie): bez wierszy, w których wszystkie adresy mają ten sam stan (oprócz wczytywanych)
+  const diff = ok.length > 1 && localStorage.getItem("landsight.cmpdiff") !== "all";
+  const same = k => { const S = items.map(I => (I.find(x => x.k === k) || {}).st); return S.every(x => x && x !== "wait" && x === S[0]); };
+  const shownRows = diff ? rows.filter(k => !same(k)) : rows, hid = rows.length - shownRows.length;
+  if (ok.length > 1) h += `<div class="cmp-mode seg" role="group" aria-label="${esc(t("cmp.modeAria"))}"><button type="button" data-cmp-mode="diff" aria-pressed="${diff}">${esc(t("cmp.onlyDiff"))}</button><button type="button" data-cmp-mode="all" aria-pressed="${!diff}">${esc(t("cmp.allRows"))}</button></div>`;
+  const body = (shownRows.length ? shownRows : []).map(k => `<tr><th scope="row">${esc(t("vd.k." + k))}</th>${items.map(I => { const i = I.find(x => x.k === k);
     return i ? `<td class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><span class="sr">${esc(t("vd.s." + i.st))}: </span>${esc(i.txt)}</td>` : `<td class="na"><span class="muted">—</span></td>`; }).join("")}</tr>`).join("");
   const miss = ids.filter((id, j) => !reps[j]);
   h += `<div class="cmp-wrap"><table class="cmp-tab" style="--n:${ok.length}"><colgroup><col class="cmp-c0">${ok.map(() => "<col>").join("")}</colgroup><thead><tr><td></td>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  if (diff && hid) h += `<p class="tp-note cmp-hid">${esc(tn("cmp.hidden", hid))} <button type="button" class="link" data-cmp-mode="all">${esc(t("cmp.showAll"))}</button></p>`;
+  if (diff && !shownRows.length) h += `<p class="mp-info">${esc(t("cmp.noDiff"))}</p>`;
   if (miss.length) h += `<p class="tp-note">${esc(t("cmp.missing", { n: miss.length }))} <button type="button" class="link" data-cmp-clean>${esc(t("cmp.clean"))}</button></p>`;
   h += `<p class="vd-foot">${esc(t("cmp.foot"))}</p>`;
   el.innerHTML = h; cmpBind(el);
@@ -3738,6 +3752,7 @@ async function renderCmp() {
 function cmpBind(el) {
   el.querySelectorAll("[data-cmp-add]").forEach(b => b.onclick = () => { cmpList.toggle(b.dataset.cmpAdd); renderCmp.t0 = 0; renderCmp(); });
   el.querySelectorAll("[data-cmp-del]").forEach(b => b.onclick = () => { cmpList.toggle(b.dataset.cmpDel); renderCmp(); });
+  el.querySelectorAll("[data-cmp-mode]").forEach(b => b.onclick = () => { localStorage.setItem("landsight.cmpdiff", b.dataset.cmpMode); renderCmp(); });
   const c = el.querySelector("[data-cmp-clean]"); if (c) c.onclick = () => { Promise.all(cmpList.get().map(cmpReport)).then(rs => { cmpList.set(cmpList.get().filter((x, j) => rs[j])); renderCmp(); }); };
 }
 // ---------- eksport raportu do PDF (jsPDF + font Inter z polskimi znakami, ładowane dopiero po kliknięciu) ----------
