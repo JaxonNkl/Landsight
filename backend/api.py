@@ -8,11 +8,22 @@ Endpointy:
   GET  /jobs/{id}                status: queued | running | done | error, etap i postęp
   GET  /jobs/{id}/bundle         gotowy raport: report.json + warstwy jako data URI
 Jeśli ustawiona jest zmienna API_KEY, POST /jobs wymaga nagłówka X-Landsight-Key (wywołuje go tylko Worker).
+Kolejka /jobs liczy w wątku w tle; na Cloud Run z rozliczaniem CPU za żądania (CPU przydzielane tylko w trakcie
+żądania) używaj /v1/report, który liczy w ramach żądania. LEGACY_JOBS=0 wyłącza /jobs.
+
+Paywall (Paddle, bez bazy SQL; stan w Cloud Storage, patrz paywall.py i storage.py):
+  GET  /v1/config                publiczna konfiguracja płatności (token klienta Paddle, środowisko, cena)
+  POST /v1/checkout {lat,lon}    transakcja Paddle z ceną serwera → {transaction_id, claim, report_key}
+  POST /v1/paddle/webhook        zdarzenia Paddle (weryfikacja Paddle-Signature)
+  GET  /v1/unlock/status         ?txn=&claim= → {status: pending|paid, token, exp}
+  POST /v1/report {lat,lon}      pełny raport z tokenem (Authorization: Bearer …), z cache albo liczony raz
 """
 from __future__ import annotations
 
 import base64
 import collections
+import hmac
+import json
 import os
 import queue
 import re
@@ -21,11 +32,14 @@ import time
 import uuid
 
 import requests
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 
 import landsight_engine as engine
+import paywall
+from storage import make_store
 
 API_KEY = os.environ.get("API_KEY", "")
 MAX_QUEUE = int(os.environ.get("MAX_QUEUE", "20"))
@@ -35,6 +49,9 @@ UA = "Landsight/0.4 (open-source portfolio project; github.com/JaxonNkl/Landsigh
 app = FastAPI(title="Landsight API", version=engine.ENGINE_VERSION)
 app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","), allow_methods=["GET", "POST"],
                    allow_headers=["*"])
+app.add_middleware(GZipMiddleware, minimum_size=2048)
+LEGACY_JOBS = os.environ.get("LEGACY_JOBS", "1") != "0"
+store = make_store()
 
 jobs: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
 by_key: dict[str, str] = {}
@@ -85,7 +102,8 @@ def _trim():
             jobs.pop(k, None)
 
 
-threading.Thread(target=worker, daemon=True).start()
+if LEGACY_JOBS:
+    threading.Thread(target=worker, daemon=True).start()
 
 
 class JobIn(BaseModel):
@@ -104,11 +122,13 @@ def public(job: dict) -> dict:
 @app.get("/health")
 def health():
     running = sum(1 for j in jobs.values() if j["status"] == "running")
-    return {"ok": True, "engine": engine.ENGINE_VERSION, "queued": q.qsize(), "running": running}
+    return {"ok": True, "engine": engine.ENGINE_VERSION, "queued": q.qsize(), "running": running, "paywall": paywall.enabled()}
 
 
 @app.post("/jobs")
 def create_job(body: JobIn, x_landsight_key: str | None = Header(default=None)):
+    if not LEGACY_JOBS:
+        raise HTTPException(410, "use_v1_report")
     if API_KEY and x_landsight_key != API_KEY:
         raise HTTPException(401, "unauthorized")
     key = job_key(body.lat, body.lon)
@@ -192,3 +212,137 @@ def geocode(q: str, lang: str = "pl"):
     if len(_geo_cache) > 2000:
         _geo_cache.popitem(last=False)
     return out
+
+
+# ---------------------------------------------------------------- paywall (Paddle) i pełny raport z serwera
+_rl: dict[str, list[float]] = {}
+_rl_lock = threading.Lock()
+_key_locks: dict[str, threading.Lock] = collections.defaultdict(threading.Lock)
+CHECKOUT_PER_HOUR = int(os.environ.get("CHECKOUT_PER_HOUR", "20"))
+LOCK_STALE = 20 * 60                                   # s: znacznik liczenia starszy niż to uznajemy za porzucony
+
+
+def _limited(ip: str, per_hour: int) -> bool:
+    """Prosty limit na instancję (bez bazy); Cloud Run ma niewiele instancji, a Paddle i tak ogranicza nadużycia."""
+    now = time.time()
+    with _rl_lock:
+        hits = [t for t in _rl.get(ip, []) if now - t < 3600]
+        _rl[ip] = hits + [now]
+        if len(_rl) > 5000:
+            _rl.clear()
+        return len(hits) >= per_hour
+
+
+def _ip(req: Request) -> str:
+    return (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "")).split(",")[0].strip()
+
+
+def _need_paywall():
+    if not paywall.enabled():
+        raise HTTPException(503, "paywall_disabled")
+
+
+def _report_path(key: str) -> str:
+    return f"reports/{key}/{engine.ENGINE_VERSION}.json.gz"
+
+
+class PointIn(BaseModel):
+    lat: float = Field(ge=49.0, le=54.9)
+    lon: float = Field(ge=14.1, le=24.2)
+    label: str | None = Field(default=None, max_length=160)
+
+
+@app.get("/v1/config")
+def v1_config():
+    return {"paywall": paywall.enabled(), "env": paywall.PADDLE_ENV, "client_token": os.environ.get("PADDLE_CLIENT_TOKEN", ""),
+            "price_id": os.environ.get("PADDLE_PRICE_ID", ""), "price_label": os.environ.get("PRICE_LABEL", ""),
+            "engine": engine.ENGINE_VERSION}
+
+
+@app.post("/v1/checkout")
+def v1_checkout(body: PointIn, req: Request):
+    _need_paywall()
+    if _limited(_ip(req), CHECKOUT_PER_HOUR):
+        raise HTTPException(429, "rate_limited")
+    key = job_key(body.lat, body.lon)
+    try:
+        t = paywall.create_transaction(key, body.label)
+    except requests.RequestException as e:
+        print("paddle create failed", repr(e)[:300], flush=True)
+        raise HTTPException(502, "paddle_unavailable")
+    store.put_json(f"txn/{t['txn']}.json", {"txn": t["txn"], "report_key": key, "claim_hash": paywall.sha(t["claim"]),
+                                           "status": "pending", "created": int(time.time())})
+    return {"transaction_id": t["txn"], "claim": t["claim"], "report_key": key}
+
+
+@app.post("/v1/paddle/webhook")
+async def v1_webhook(req: Request):
+    raw = await req.body()
+    if not paywall.verify_signature(raw, req.headers.get("paddle-signature"), os.environ.get("PADDLE_WEBHOOK_SECRET", "")):
+        raise HTTPException(401, "bad_signature")
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        raise HTTPException(400, "bad_json")
+    rec = paywall.paid_record(event)
+    if rec:
+        old = store.get_json(f"txn/{rec['txn']}.json") or {}
+        if old.get("claim_hash") and old["claim_hash"] != rec["claim_hash"]:
+            print("webhook claim mismatch", rec["txn"], flush=True)        # custom_data inne niż przy tworzeniu: nie ufamy
+            return {"ok": True, "ignored": "mismatch"}
+        store.put_json(f"txn/{rec['txn']}.json", old | rec)
+    return {"ok": True}                                                   # 200 także dla zdarzeń, których nie obsługujemy
+
+
+@app.get("/v1/unlock/status")
+def v1_status(txn: str, claim: str):
+    _need_paywall()
+    if not re.fullmatch(r"txn_[a-z0-9]{10,40}", txn) or not 16 <= len(claim) <= 64:
+        raise HTTPException(400, "bad_request")
+    rec = store.get_json(f"txn/{txn}.json")
+    if not rec or not hmac.compare_digest(rec.get("claim_hash", ""), paywall.sha(claim)):
+        raise HTTPException(404, "not_found")
+    if rec.get("status") != "paid":
+        got = None
+        try:
+            got = paywall.fetch_transaction(txn)                         # webhook jeszcze nie doszedł: pytamy Paddle
+        except requests.RequestException:
+            pass
+        if not got or got["claim_hash"] != rec["claim_hash"] or got["report_key"] != rec["report_key"]:
+            return {"status": "pending", "report_key": rec["report_key"]}
+        rec = rec | got
+        store.put_json(f"txn/{txn}.json", rec)
+    token, exp = paywall.make_token(rec["report_key"], txn)
+    return {"status": "paid", "report_key": rec["report_key"], "token": token, "exp": exp}
+
+
+@app.post("/v1/report")
+def v1_report(body: PointIn, authorization: str | None = Header(default=None)):
+    """Pełny raport tylko z ważnym tokenem. Liczony w ramach żądania (Cloud Run przydziela wtedy CPU), wynik w Cloud Storage."""
+    key = job_key(body.lat, body.lon)
+    tok = (authorization or "").removeprefix("Bearer ").strip()
+    if not paywall.check_token(tok, key):
+        raise HTTPException(402, "payment_required")
+    path = _report_path(key)
+    hit = store.get_json(path)
+    if hit:
+        return hit | {"cached": True}
+    with _key_locks[key]:                                                 # ta sama instancja: jedno liczenie na klucz
+        hit = store.get_json(path)
+        if hit:
+            return hit | {"cached": True}
+        lk = f"locks/{key}.json"
+        if not store.create(lk, json.dumps({"t": time.time()}).encode()):
+            st = store.get_json(lk) or {}
+            if time.time() - float(st.get("t", 0)) < LOCK_STALE:
+                raise HTTPException(409, "computing")                     # inna instancja liczy: przeglądarka ponowi
+            store.put_json(lk, {"t": time.time()})
+        try:
+            report, layers = engine.compute_report(body.lat, body.lon, label=body.label)
+        except engine.EngineError as e:
+            raise HTTPException(422, str(e))
+        finally:
+            store.delete(lk)
+        bundle = {"report": report, "layers": {k: _data_uri(k, v) for k, v in layers.items()}}
+        store.put_json(path, bundle)
+        return bundle | {"cached": False}
