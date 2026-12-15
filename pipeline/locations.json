@@ -5,7 +5,11 @@
   "addr": "ul. Klimczaka, 02-797 Warszawa",
   "lat": 52.1575,
   "lon": 21.072,
-  "kind": "Mieszkanie w nowym osiedlu"
+  "kind": "Mieszkanie w nowym osiedlu",
+  "pin": [
+   21.0722,
+   52.15695
+  ]
  },
  {
   "id": "nysa",
