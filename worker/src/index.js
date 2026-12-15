@@ -88,16 +88,30 @@ async function geocode(q, lang) {
 // więc czytamy tabele HTML ogólnie (wiersze nagłówek→wartości albo pary klucz–wartość) i wybieramy pola po nazwach
 const KIMPZP = "https://mapy.geoportal.gov.pl/wss/ext/KrajowaIntegracjaMiejscowychPlanowZagospodarowaniaPrzestrzennego";
 function htmlRecords(html) {
+  // rekord = tabela par klucz–wartość (pierwsza komórka <th> albo kończy się dwukropkiem; wiersze z samym linkiem
+  // dają klucz = tekst linku) albo wiersze tabeli z nagłówkiem (`_tab`, np. „Zmiany tekstowe”: to nie są plany w punkcie)
   const ent = { nbsp: " ", amp: "&", quot: '"', lt: "<", gt: ">", apos: "'" };
-  const clean = t => t.replace(/<a [^>]*href="([^"]+)"[^>]*>[\s\S]*?<\/a>/gi, " $1 ").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " ")
+  const txt = t => t.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " ")
     .replace(/&(#\d+|[a-z]+);/gi, (m, e) => e[0] === "#" ? String.fromCharCode(+e.slice(1)) : (ent[e.toLowerCase()] ?? m)).replace(/\s+/g, " ").trim();
+  const clean = t => txt(t.replace(/<a [^>]*href=(["'])([^"']+)\1[^>]*>[\s\S]*?<\/a>/gi, " $2 "));
   const recs = [];
-  for (const tb of html.split(/<table/i).slice(1)) {
-    const rows = [...tb.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map(m => [...m[1].matchAll(/<(th|td)[^>]*>([\s\S]*?)<\/\1>/gi)].map(c => ({ h: c[1].toLowerCase() === "th", v: clean(c[2]) }))).filter(r => r.length);
+  for (const tb of html.replace(/<!--[\s\S]*?-->/g, "").split(/<table/i).slice(1)) {
+    const rows = [...tb.matchAll(/<tr[^>]*>([\s\S]*?)(?=<tr|<\/table|$)/gi)].map(m => [...m[1].matchAll(/<(th|td)[^>]*>([\s\S]*?)<\/\1>/gi)]
+      .map(c => ({ h: c[1].toLowerCase() === "th", v: clean(c[2]), raw: c[2] }))).filter(r => r.length);
     if (!rows.length) continue;
+    const kv = rows.filter(r => r.length === 2 && (r[0].h || /:$/.test(r[0].v)));
+    if (kv.length >= 2 && rows.every(r => r.length <= 2)) {
+      const o = {};
+      for (const r of rows) {
+        if (r.length === 2) { o[r[0].v.replace(/:$/, "").trim()] = r[1].v; continue; }
+        const a = r[0].raw.match(/<a [^>]*href=(["'])([^"']+)\1[^>]*>([\s\S]*?)<\/a>/i);
+        if (a && txt(a[3])) o[txt(a[3])] = a[2]; else if (!o._title) o._title = r[0].v;
+      }
+      recs.push(o); continue;
+    }
     if (rows.every(r => r.length === 2 && r[0].h)) { const o = {}; for (const r of rows) o[r[0].v] = r[1].v; recs.push(o); continue; }
     const head = rows[0].map(c => c.v);
-    for (const r of rows.slice(1)) if (r.length === head.length) { const o = {}; head.forEach((k, i) => { o[k] = r[i].v; }); recs.push(o); }
+    for (const r of rows.slice(1)) if (r.length === head.length) { const o = { _tab: true }; head.forEach((k, i) => { o[k] = r[i].v; }); recs.push(o); }
   }
   return recs;
 }
@@ -115,6 +129,45 @@ const normDate = v => {                         // gminy podają daty jako 2010-
   m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) return `${m[2].padStart(2, "0")}.${m[1].padStart(2, "0")}.${m[3].length === 2 ? "20" + m[3] : m[3]}`;
   return v;
 };
+const FROM = /obowiazujeod|obowiązuje od|wazny_od|data obowiązywania|data wejścia w życie/i, ADOPT = /data uchwał|data uchwal/i;
+// EPSG:2180 (PUWG 1992) z WGS84: odwzorowanie poprzeczne Merkatora na elipsoidzie GRS80 (szeregi Snydera, błąd < 1 cm w Polsce)
+function to2180(lat, lon) {
+  const a = 6378137, f = 1 / 298.257222101, e2 = f * (2 - f), ep2 = e2 / (1 - e2), k0 = 0.9993, d = Math.PI / 180;
+  const p = lat * d, sp = Math.sin(p), cp = Math.cos(p), N = a / Math.sqrt(1 - e2 * sp * sp), T = Math.tan(p) ** 2, C = ep2 * cp * cp, A = (lon - 19) * d * cp;
+  const e4 = e2 * e2, e6 = e4 * e2;
+  const M = a * ((1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256) * p - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * Math.sin(2 * p) + (15 * e4 / 256 + 45 * e6 / 1024) * Math.sin(4 * p) - (35 * e6 / 3072) * Math.sin(6 * p));
+  const x = k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120);
+  const y = k0 * (M + N * Math.tan(p) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720));
+  return [500000 + x, y - 5300000];
+}
+// Rejestr Urbanistyczny (od 2026 r.): plany miejscowe w formacie APP. Niekompletny (gminy dopiero wgrywają plany), ale ma plany,
+// których gmina nie udostępnia w KIMPZP (np. Wrocław), i plany w opracowaniu. WFS 2.0, GML 3.2, BBOX północ, wschód,
+// dopasowanie po obwiedni, więc punkt sprawdzamy w wielokątach (parzysta liczba przecięć po wszystkich pierścieniach)
+const RU_MPZP = "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/app-mpzp/wfs";
+async function ruMpzp(lat, lon) {
+  const [E, N] = to2180(lat, lon), r = 2;
+  const q = `SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=app-mpzp:AktPlanowaniaPrzestrzennego&COUNT=30` +
+    `&BBOX=${(N - r).toFixed(1)},${(E - r).toFixed(1)},${(N + r).toFixed(1)},${(E + r).toFixed(1)},urn:ogc:def:crs:EPSG::2180`;
+  const res = await fetch(`${RU_MPZP}?${q}`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error("ru " + res.status);
+  const xml = await res.text(), out = [];
+  for (const m of xml.matchAll(/<app-mpzp:AktPlanowaniaPrzestrzennego[\s\S]*?<\/app-mpzp:AktPlanowaniaPrzestrzennego>/g)) {
+    const f = m[0]; let inside = false;
+    for (const pl of f.matchAll(/<gml:posList[^>]*>([^<]+)</g)) {
+      const v = pl[1].trim().split(/\s+/).map(Number);
+      for (let i = 0, j = v.length - 2; i < v.length; j = i, i += 2) {
+        const [n1, e1, n2, e2] = [v[i], v[i + 1], v[j], v[j + 1]];
+        if ((n1 > N) !== (n2 > N) && E < e1 + (N - n1) * (e2 - e1) / (n2 - n1)) inside = !inside;
+      }
+    }
+    if (!inside) continue;
+    const tag = k => { const t = f.match(new RegExp(`<app-mpzp:${k}>([^<]*)<`)); return t ? t[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").trim() : ""; };
+    const st = (f.match(/<app-mpzp:status [^>]*xlink:href="[^"]*\/(\w+)"/) || [])[1] || "";
+    const u = (f.match(/<app-mpzp:dokumentUchwalajacy [^>]*xlink:href="[^"]*\/uchwala_([^"/]+)"/i) || [])[1] || "";
+    out.push({ name: tag("tytul").slice(0, 400), resolution: u.replace(/_/g, "/"), on: st === "legalForce", draft: st === "elaboration" || st === "adoption" });
+  }
+  return out;
+}
 async function kimpzp(layer, x, y) {
   const r = 40, q = `SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=${layer}&QUERY_LAYERS=${layer}&STYLES=&CRS=EPSG:3857` +
     `&BBOX=${x - r},${y - r},${x + r},${y + r}&WIDTH=81&HEIGHT=81&I=40&J=40&INFO_FORMAT=text/html&FEATURE_COUNT=5&FORMAT=image/png`;
@@ -125,7 +178,7 @@ async function kimpzp(layer, x, y) {
 }
 async function mpzp(lat, lon) {
   const x = lon * 20037508.34 / 180, y = Math.log(Math.tan((90 + lat) * Math.PI / 360)) * 6378137;
-  const [z, g] = await Promise.all([kimpzp("wektor-str", x, y).catch(() => null), kimpzp("plany_granice", x, y).catch(() => null)]);
+  const [z, g, ru] = await Promise.all([kimpzp("wektor-str", x, y).catch(() => null), kimpzp("plany_granice", x, y).catch(() => null), ruMpzp(lat, lon).catch(() => null)]);
   const zones = [], seen = new Set();
   for (const o of (z && z.recs) || []) {
     const symbol = pickField(o, /^(oznaczenie|symbol|oznaczenie terenu|oznaczenie_terenu|symbol_terenu|symbol terenu|przeznaczenie)$/i);
@@ -133,20 +186,46 @@ async function mpzp(lat, lon) {
     if (!symbol && !desc) continue;
     const k = symbol + "|" + desc; if (seen.has(k)) continue; seen.add(k); zones.push({ symbol, desc });
   }
+  // w punkcie bywa kilka planów (np. stary plan i nowszy, który go zastąpił na części obszaru): obowiązuje najnowszy;
+  // tabele „Zmiany tekstowe” (`_tab`) to historia uchwał, nie plany w tym miejscu
   const P = /^(nazwa planu|nazwa mpzp|tytul|tytuł|name|nazwa)$/i;
-  const recs = [...((g && g.recs) || []), ...((z && z.recs) || [])];
-  const src = recs.find(o => pickField(o, P)) || recs[0];
-  const plan = src ? {
-    name: pickField(src, P),
-    resolution: pickField(src, /^(uchwała|uchwala|uchwalenie|nr uchwały|numer uchwały|numer uchwaly)$/i),
-    date: normDate(pickField(src, /data uchwał|data uchwal|obowiazujeod|obowiązuje od|wazny_od|data obowiązywania/i)),
-    level: pickField(src, /poziom informatyzacji/i),
-    text: pickField(src, /treść uchwały|tresc|^www$|dokumentuchwalajacy|uchwał|uchwal|dokument/i, true),
-    drawing: pickField(src, /rysunek/i, true),
-  } : null;
-  const status = zones.length || (plan && plan.name) ? "ok" : [z, g].some(v => v && v.noService) ? "no_service" : [z, g].some(v => v && v.none) ? "none" : "unavailable";
-  return { status, plan: plan && plan.name ? plan : null, zones: zones.slice(0, 4), source: "KIMPZP GUGiK" };
+  const recs = [...((g && g.recs) || []), ...((z && z.recs) || [])].filter(o => pickField(o, P));
+  const live = recs.filter(o => !o._tab && !pickField(o, /^(utracił moc|utracil moc|utracil_moc)$/i));
+  const day = o => { const m = normDate(pickField(o, FROM) || pickField(o, ADOPT)).match(/(\d{2})\.(\d{2})\.(\d{4})/); return m ? m[3] + m[2] + m[1] : ""; };
+  const pool = (live.length ? live : recs).map((o, i) => ({ o, i, d: day(o) })).sort((a, b) => b.d.localeCompare(a.d) || a.i - b.i);
+  const plans = [], seen2 = new Set();
+  for (const { o } of pool) {
+    const p = {
+      name: pickField(o, P),
+      resolution: pickField(o, /^(uchwała|uchwala|uchwalenie|nr uchwały|numer uchwały|numer uchwaly)$/i).replace(/^https?:\/\/\S+$/, ""),
+      date: normDate(pickField(o, ADOPT) || pickField(o, FROM)),
+      from: normDate(pickField(o, FROM)),
+      level: pickField(o, /poziom informatyzacji/i),
+      text: pickField(o, /treść uchwały|tresc|tekst uchwał|^www$|dokumentuchwalajacy|uchwał|uchwal|dokument/i, true),
+      drawing: pickField(o, /rysunek/i, true),
+      legend: pickField(o, /^legenda$/i, true),
+      bip: pickField(o, /strona bip|^bip$/i, true),
+    };
+    const k = p.name + "|" + p.resolution; if (seen2.has(k)) continue; seen2.add(k); plans.push(p);
+  }
+  let plan = plans[0] || null, source = "KIMPZP GUGiK";
+  const reg = ru || [], on = reg.filter(p => p.on), drafts = reg.filter(p => p.draft).map(p => ({ name: p.name, resolution: p.resolution })).slice(0, 3);
+  if (!plan && on.length) { plan = { name: on[0].name, resolution: on[0].resolution, date: "", from: "", source: "ru" }; source = "Rejestr Urbanistyczny"; }
+  // brak w Rejestrze Urbanistycznym niczego nie dowodzi (rejestr jest niepełny), więc o „none” decyduje KIMPZP
+  let status = zones.length || plan ? "ok" : [z, g].some(v => v && v.noService) ? "no_service" : [z, g].some(v => v && v.none) ? "none" : "unavailable";
+  // część gmin (np. Warszawa) rysuje plany w GetMap, ale na GetFeatureInfo odpowiada „brak wyniku”: wtedy nie twierdzimy,
+  // że planu nie ma. Pusty przezroczysty PNG 600 × 600 px ma ~1,5 kB, rysunek planu w oknie 300 m wyraźnie więcej
+  if (status === "none") {
+    const r = 150, q = `SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=raster,wektor-str&STYLES=&CRS=EPSG:3857` +
+      `&BBOX=${x - r},${y - r},${x + r},${y + r}&WIDTH=600&HEIGHT=600&FORMAT=image/png&TRANSPARENT=TRUE`;
+    try {
+      const res = await fetch(`${KIMPZP}?${q}`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(20000) });
+      if (res.ok && /image\/png/.test(res.headers.get("content-type") || "") && (await res.arrayBuffer()).byteLength > 2500) status = "drawn";
+    } catch (e) { /* zostaje „none” */ }
+  }
+  return { status, plan, others: plans.slice(1, 4).map(p => ({ name: p.name, resolution: p.resolution, date: p.date })), drafts, zones: zones.slice(0, 4), source };
 }
+
 
 // ---------------------------------------------------------------- trwały cache wolnych i zawodnych źródeł
 // Cache brzegu (caches.default) jest osobny w każdej serwerowni Cloudflare i bywa czyszczony, a GUGiK liczy nowy wycinek
@@ -238,7 +317,7 @@ async function handleApi(req, url, ctx, env) {
   if (p === "/api/mpzp" && req.method === "GET") {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon"));
     if (!(lat > 48.9 && lat < 55 && lon > 14 && lon < 24.2)) return json({ error: "bad_request" }, 400);
-    const key = new Request(`https://cache.landsight/api/mpzp?v=1&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`);
+    const key = new Request(`https://cache.landsight/api/mpzp?v=2&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`);
     // serwery gmin często nie odpowiadają: świeże 7 dni, potem ostatnia dobra odpowiedź do 35 dni, gdy gmina milczy (tylko z R2)
     return cached(key, env, ctx, { fresh: 7 * 86400, keep: 35 * 86400, kv: false }, async () => {
       const out = await mpzp(lat, lon);
