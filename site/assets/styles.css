@@ -1086,3 +1086,5 @@ html.xpl-on{overflow:hidden}
 .report-overview .br-head.bad,.report-overview .br-head.warn,.report-overview .br-head.good{color:var(--ink)}
 .report-overview .br-head::before{content:"";display:inline-block;width:.42em;height:.42em;margin-right:.32em;border-radius:50%;vertical-align:.14em;background:var(--ink-3)}
 .report-overview .br-head.bad::before{background:var(--bad)}.report-overview .br-head.warn::before{background:var(--warn)}.report-overview .br-head.good::before{background:var(--good)}
+/* plakat mapy w czasie wczytywania (mapPoster): zdjęcie działki, napis na dole */
+.loading.poster{align-items:flex-end;padding-bottom:18px;background-color:var(--frame);background-size:cover;background-position:center;color:var(--frame-ink)}
