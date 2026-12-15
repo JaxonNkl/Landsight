@@ -517,7 +517,7 @@ async function selectLoc(id, force) {
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
   assemble(); renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPog(r); loadRoad(r); loadSlope(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); loadPriv(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
   if (API) setTimeout(() => { if (state.loc === id) (T3MOD = T3MOD || import("./terrain3d.js")).then(m => m.warmTerrain(r), () => { T3MOD = null; }); }, 4000);   // LiDAR do widoku 3D z wyprzedzeniem, gdy reszta raportu już się wczytuje   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
-  $("loading").hidden = false; comp = { id };
+  $("loading").hidden = false; mapPoster(r); comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
   const gl = n => loadGray(AK(r, n), asset(r, n)), il = n => loadImg(AK(r, n), asset(r, n));
   renderMark(r); gl("dem.png").then(() => renderMark(r), () => {});   // znak działki: stary znika od razu, nowy, gdy dojdzie sam model terenu
@@ -2524,6 +2524,12 @@ function rnSpy() {
 }
 // „W skrócie” pod tytułem: zdjęcie działki, najważniejsze punkty listy kontrolnej i ocena łączna
 const BRIEF = {};
+// zamiast czarnego prostokąta „Wczytywanie scen…”: zdjęcie działki z karty „W skrócie” (ten sam kadr co start mapy), dopóki mapa się nie wczyta
+function mapPoster(r) {
+  const el = $("loading"), B = BRIEF[r.id] || (window.proj4 ? briefPhoto(r) : null), u = B && B.url;
+  el.style.backgroundImage = u ? `linear-gradient(to bottom, transparent 55%, var(--frame-base)), url("${u}")` : "";
+  el.classList.toggle("poster", !!u);
+}
 function briefPhoto(r) {
   if (BRIEF[r.id] || !window.proj4) return BRIEF[r.id];
   const crs = utmCrs(r), [b0, b1, b2, b3] = r.bounds, n = r.px, ring = r.parcel && r.parcel.ring && r.parcel.ring.length > 2 ? r.parcel.ring : null;
@@ -2534,7 +2540,7 @@ function briefPhoto(r) {
   const bb = [cx - h, cy - h, cx + h, cy + h], sx = X => (X - bb[0]) / (2 * h) * 100, sy = Y => (bb[3] - Y) / (2 * h) * 100;
   const B = BRIEF[r.id] = { url: null, poly: ring ? P.map(p => `${sx(p[0]).toFixed(2)},${sy(p[1]).toFixed(2)}`).join(" ") : "", pin: [sx(P[0][0]), sy(P[0][1])] };
   if (!ring) { const [px, py] = [b0 + r.pin[0] * (b2 - b0), b3 - r.pin[1] * (b3 - b1)], q = m.forward([px, py]); B.pin = [sx(q[0]), sy(q[1])]; }
-  aerFetch(aerialUrl(bb, 512)).then(b => { B.url = URL.createObjectURL(b); if (state.loc === r.id && !GEN.on) renderVerdict(r); }, () => { B.failed = true; if (state.loc === r.id && !GEN.on) renderVerdict(r); });
+  aerFetch(aerialUrl(bb, 512)).then(b => { B.url = URL.createObjectURL(b); if (state.loc === r.id) mapPoster(r); if (state.loc === r.id && !GEN.on) renderVerdict(r); }, () => { B.failed = true; if (state.loc === r.id && !GEN.on) renderVerdict(r); });
   return B;
 }
 function renderBrief(r, I, head, wait) {
