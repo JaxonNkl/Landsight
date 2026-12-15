@@ -1,4 +1,4 @@
-/* Landsight: logika aplikacji (routing, język, mapa warstw, raport, wykresy, asystent AI). */
+/* Landsight: logika aplikacji (routing, język, mapa warstw, raport, lista kontrolna, wykresy, PDF). */
 (() => {
 "use strict";
 const LOCS = ["wilanow", "nysa", "krakow", "szczyrk"];
@@ -425,11 +425,18 @@ function reveal(els) {
     el.classList.add("rv"); el.style.setProperty("--d", [...el.parentNode.children].indexOf(el) % 6); rvObs.observe(el);
   });
 }
+const HOME_KEYS = ["flood", "slide", "terrain", "heat", "green", "change"];   // pozycje liczone z samego report.json (bez zapytań na stronie głównej)
 function renderLocCards() {
   const el = $("loc-cards"); if (!el) return;
   el.innerHTML = LOCS.map(id => {
     const r = R[id];
-    return `<a class="loc-card" href="#${id}"><img src="${asset(r, `rgb_${r.last}.jpg`)}" alt="" width="400" height="400" loading="lazy"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="loc-arrow" aria-hidden="true">↗</span></div></a>`;
+    // podgląd: zdjęcie lotnicze działki z obrysem (plot.jpg, kadr karty „W skrócie”) i trzy ustalenia z danych raportu (najpierw ryzyka)
+    let F = [];
+    try { const rk = { bad: 0, warn: 1, good: 2 };
+      F = verdictItems(r).filter(i => HOME_KEYS.includes(i.k) && i.st in rk).sort((a, b) => rk[a.st] - rk[b.st] || HOME_KEYS.indexOf(a.k) - HOME_KEYS.indexOf(b.k)).slice(0, 3); } catch (e) { F = []; }
+    const n = STAGES.reduce((a, s) => a + s[1].length, 0);
+    return `<a class="loc-card" href="#${id}"><img src="${asset(r, "plot.jpg")}" alt="${esc(t("home.exAlt", { n: locName(id) }))}" width="480" height="480" loading="lazy" onerror="this.onerror=null;this.src='${asset(r, `rgb_${r.last}.jpg`)}'"><div class="b"><span class="t">${esc(locName(id))}</span><span class="k">${esc(locKind(id))}</span><span class="loc-arrow" aria-hidden="true">↗</span></div>` +
+      (F.length ? `<ul class="loc-f">${F.map(i => `<li class="${i.st}"><span class="dot" aria-hidden="true"></span><span class="nm">${esc(t("vd.k." + i.k))}</span><span class="st">${esc(t("vd.s." + i.st))}</span></li>`).join("")}</ul><span class="loc-more">${esc(t("home.exMore", { n }))}</span>` : "") + `</a>`;
   }).join("");
   reveal(el.querySelectorAll(".loc-card"));
 }
