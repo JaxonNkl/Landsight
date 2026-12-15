@@ -65,7 +65,7 @@ async function loadContent() {
 async function setLang(l) {
   if (!DICT[l] || l === LANG) return; LANG = l; ls.set("landsight.lang", l);
   applyStatic(); await loadContent();
-  if (mapReady) { renderChips(); bindAskChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); if (state.t3) set3d(true); }
+  if (mapReady) { renderChips(); renderReport(R[state.loc]); renderLayers(R[state.loc]); updateReadout(hover); if (state.t3) set3d(true); }
   if ($("v-porownaj").classList.contains("on")) renderCmp();
 }
 document.addEventListener("click", e => {
@@ -131,7 +131,7 @@ function catsFor(r) {
   return [
     { k: "flood", s: s.flood, layer: r.isok ? "isok" : r.event ? "event" : "flood",
       why: (r.isok ? isokWhy(r) + " " : "") + (r.event ? (r.event.near_pct > 0 ? t("why.floodEvent", { d: dateFmt(r.event.date), p: fmt(r.event.near_pct), h: fmt(m.hand) }) : t("why.floodEventFar", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), h: fmt(m.hand) })) : noWater ? t("why.floodNone") : m.water_dist > 1000 ? t("why.floodFar", { d: fmt0(m.water_dist) }) : t("why.flood", { h: fmt(m.hand), d: fmt0(m.water_dist) })) },
-    { k: "heat", s: s.heat, layer: "heat", why: t("why.heat", { v: fmt(m.heat * 100, 0), a: fmt(m.heat_aoi * 100, 0) }) },
+    { k: "heat", s: s.heat, layer: "heat", why: t(m.heat > m.heat_aoi + 0.05 ? "why.heatMore" : m.heat < m.heat_aoi - 0.05 ? "why.heatLess" : "why.heatSame") },
     { k: "green", s: s.green, layer: "ndvi", inv: true, why: t("why.green", { g: fmt(m.green500), y: r.first, g0: fmt(m.green_first) }) },
     { k: "terrain", s: s.terrain, layer: "relief", why: t("why.terrain", { s: fmt(m.slope), e: fmt0(r.dem.at) }) + (m.slope > 12 ? t("why.terrainSteep") : "") },
     { k: "stability", s: s.stability, layer: "change", why: t("why.change", { c: fmt(m.change_1k), y: r.first, l: fmt(m.loss_ha) }) },
@@ -495,7 +495,7 @@ function initDemo() {
   mapReady = true; cv = $("cv"); ctx = cv.getContext("2d");
   renderChips();
   $("loc-chips")?.addEventListener("click", e => { const b = e.target.closest("[data-loc]"); if (b) location.hash = b.dataset.loc; });
-  bindSearch($("q"), $("sugg")); applyIntent(); bindMap(); bindAsk(); bindDynamic(); initGL();
+  bindSearch($("q"), $("sugg")); applyIntent(); bindMap(); bindDynamic(); initGL();
   new ResizeObserver(resizeMap).observe($("stage"));
   const h = location.hash.slice(1);
   const saved = ls.get("landsight.loc");
@@ -2665,18 +2665,22 @@ const FIT_V = { good: 100, warn: 50, bad: 0 }, FITW = { open: false };
 const fitW = () => { try { const w = JSON.parse(ls.get("landsight.weights") || "null"); return w && typeof w === "object" ? w : null; } catch (e) { return null; } };
 function fitOf(I) {
   const W = fitW(); if (!W) return null; let sw = 0, sv = 0, used = 0, tot = 0, wait = false;
+  const crit = [];
   FIT.forEach(([c, ks]) => { const w = +W[c] || 0; if (!w) return; tot++;
     const xs = I.filter(i => ks.includes(i.k)); if (xs.some(i => i.st === "wait")) wait = true;
     const ok = xs.filter(i => i.st in FIT_V); if (!ok.length) return;
-    sw += w; sv += w * ok.reduce((a, i) => a + FIT_V[i.st], 0) / ok.length; used++; });
+    // kryterium: najgorsza ocena jego pozycji (bez średniej, która udawałaby dokładność)
+    const st = ok.some(i => i.st === "bad") ? "bad" : ok.some(i => i.st === "warn") ? "warn" : "good";
+    sw += w; sv += w * FIT_V[st]; used++; crit.push({ c, w, st }); });
+  crit.sort((a, b) => b.w - a.w);
   const block = I.filter(i => i.st === "bad" && ["flood", "slide", "mpzp", "pog"].includes(i.k));
-  return { v: sw ? Math.round(sv / sw) : null, used, tot, wait, block };
+  return { v: sw ? 1 : null, good: crit.filter(x => x.st === "good").length, crit, used, tot, wait, block };
 }
 function fitTile(F) {
   if (!F) return `<div class="kpi kpi-fit"><small>${esc(t("fit.title"))}</small><span>${esc(t("fit.cta"))}</span><button type="button" class="btn fit-btn" id="fit-open" aria-expanded="${FITW.open}" aria-controls="fit-w">${esc(t("fit.set"))}</button></div>`;
   const sub = !F.tot ? t("fit.none") : F.v === null ? t(F.wait ? "fit.wait" : "fit.noData") : t("fit.cov", { a: fmt0(F.used), b: fmt0(F.tot) });
-  return `<div class="kpi kpi-fit"><small>${esc(t("fit.title"))}</small><b class="num">${F.v === null ? "–" : fmt0(F.v) + "<i>%</i>"}</b>` +
-    (F.v !== null ? `<div class="kpi-bar" role="img" aria-label="${esc(t("fit.title") + ": " + F.v + "%")}"><i style="width:${F.v}%"></i></div>` : "") + `<span>${esc(sub)}</span>` +
+  return `<div class="kpi kpi-fit"><small>${esc(t("fit.title"))}</small><b class="num">${F.v === null ? "–" : fmt0(F.good) + "<i>/" + fmt0(F.used) + "</i>"}</b>` +
+    (F.v !== null ? `<span>${esc(t("fit.okN"))}</span><ul class="fit-crit">${F.crit.map(x => `<li class="${x.st}"><i aria-hidden="true"></i>${esc(t("fit.c." + x.c))}<span class="sr">: ${esc(t("vd.s." + x.st))}</span></li>`).join("")}</ul>` : "") + `<span>${esc(sub)}</span>` +
     (F.block.length ? `<span class="fit-block">${esc(t("fit.block", { v: F.block.map(i => t("vd.k." + i.k)).join(", ") }))}</span>` : "") +
     `<button type="button" class="link fit-btn" id="fit-open" aria-expanded="${FITW.open}" aria-controls="fit-w">${esc(t("fit.edit"))}</button></div>`;
 }
@@ -3293,23 +3297,21 @@ function updateReadout(d) {
 
 // ---------- raport ----------
 function renderReport(r) {
-  const v = r.scores.total;
   $("share").hidden = !r.dynamic; $("share-url").hidden = true; $("share").textContent = t("dyn.share"); cmpButton(r);
   $("d-kind").textContent = locKind(r.id); $("d-name").textContent = locName(r.id); $("d-addr").textContent = r.addr ? fmtAddr(r.addr) : `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
   $("d-parcel").textContent = parcelLine(r.parcel); $("d-parcel").hidden = !r.parcel;
   $("d-meta").innerHTML = `${r.lat.toFixed(4)}°N ${r.lon.toFixed(4)}°E<br>${esc(t("demo.scenesLine", { n: fmt0(r.metrics.n_scenes), a: r.first, b: r.last }))}` + (r.fromLink && r.generated ? `<br>${esc(t("dyn.sharedLine", { d: dateFmt(String(r.generated)) }))}` : "");
   $("d-gen").textContent = t("demo.dataTo", { d: dateFmt(r.years[r.years.length - 1].date) });
   // ocena łączna to ryzyka i kompletność listy kontrolnej (renderKpis); indeks 0–100 z satelity zostaje jako opisana liczba pomocnicza
-  $("grade-note").innerHTML = `<b>${esc(t("score.idx"))}: <span class="num" style="color:${gradeColor(v)}">${v}</span>/100.</b> ${esc(t("score.idxNote"))}${r.event && r.scores.flood < 40 ? " " + esc(t("score.noteEvent")) : ""}`;
+  $("grade-note").textContent = t("score.idxNote");
   const calm = evMinor(r);
   $("alert-slot").innerHTML = r.event ? `<div class="alert${calm ? " calm" : ""}"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1.5 17 16H1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7v4M9 13v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>${esc(t(calm ? "alert.calmTitle" : "alert.title"))}</b>${esc(t(calm ? "alert.calmBody" : "alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), p: fmt(r.event.near_pct || 0) }))}<br><button type="button" id="see-event">${esc(t("alert.show"))}</button></div></div>` : "";
   const se = $("see-event"); if (se) se.onclick = () => { setLayer("event"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
   $("cats").innerHTML = catsFor(r).map(c => { const [cl] = lvl(c.s), label = t("vd.s." + cl);   // te same słowa co na liście kontrolnej
-    return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}<span class="sc">${c.s}</span></span><span class="pill ${cl}">${esc(label)}</span><div class="bar"><i style="width:${c.s}%;background:var(--${cl})"></i></div><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
+    return `<div class="cat"><span class="nm">${esc(t("cat." + c.k))}</span><span class="pill ${cl}">${esc(label)}</span><span class="why">${esc(c.why)} <a href="#" data-goto="${c.layer}">${esc(t("cat.layer"))}</a></span></div>`; }).join("");
   $("cats").querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); setLayer(a.dataset.goto); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("summary").innerHTML = summaryFor(r).map(p => `<p>${esc(p)}</p>`).join("");
   renderNdviChart(r); renderLost(r); renderLC(r); renderPatches(r); renderProv(r); renderMpzp(r); renderPermits(r); renderTemp(r); renderClimate(r); renderAir(r); renderNoise(r); renderPriv(r); renderHist(r); renderView(r); renderVerdict(r);
-  $("answer").textContent = t("ask.empty"); $("answer").classList.add("muted");
 }
 function renderNdviChart(r) {
   const el = $("ch-ndvi"), W = 720, H = 260, m = { l: 34, r: 12, t: 12, b: 26 };
@@ -3441,39 +3443,6 @@ function bindSearch(q, sg) {
   sg.addEventListener("pointerdown", e => { const b = e.target.closest("[data-loc],[data-geo]"); if (b) { e.preventDefault(); pick(b); } });
   q.addEventListener("blur", hide);
 }
-
-// ---------- asystent AI (tylko w środowisku Claude) ----------
-let sample = null, askAbort = null;
-function bindAskChips() { $("ask-chips").innerHTML = ["ask.q1", "ask.q2", "ask.q3", "ask.q4"].map(k => `<button type="button" class="chip">${esc(t(k))}</button>`).join(""); }
-function bindAsk() {
-  bindAskChips();
-  $("ask-chips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (b) { $("ask-q").value = b.textContent; ask(b.textContent); } });
-  $("ask-form").addEventListener("submit", e => { e.preventDefault(); const v = $("ask-q").value.trim(); if (v) ask(v); });
-  if (window.claude && window.claude.use) window.claude.use("sample").then(s => { if (s) { sample = s; $("ask").hidden = false; } }).catch(() => {});
-}
-async function ask(question) {
-  if (!sample) return; const r = R[state.loc], a = $("answer");
-  if (askAbort) askAbort.abort(); askAbort = new AbortController();
-  const facts = { location: locName(r.id), type: locKind(r.id), scores_0_100: r.scores, metrics: r.metrics, elevation_m: r.dem, flood_2024: r.event, land_cover_pct: r.landcover, greenery_lost_ha_by_year: r.sealed, years: `${r.first}-${r.last}` };
-  const lsf = LST[r.id], clf = CLIM[r.id];
-  facts.checklist = verdictItems(r).filter(i => i.st !== "wait").map(i => ({ item: t("vd.k." + i.k), status: i.st, detail: i.txt }));
-  const mdf = MEDIA[r.id]; if (mdf && mdf.ok && mdf.empty) facts.utilities_gesut = { status: "county_maps_empty_here_probably_missing_data" };
-  else if (mdf && mdf.ok) facts.utilities_gesut = { distance_from: mdf.parcel ? "plot" : "point", window_m: 200, ...Object.fromEntries(MD_KEYS.map(k => [MD_LAYER[k].replace("przewod_", ""), !mdf.nets[k].ok ? "no_data" : mdf.nets[k].d === null ? "none_within_100m" : mdf.nets[k].d + " m"])) };
-  const slf = SLIDE[r.id]; if (slf && slf.ok) facts.landslides_sopo = { on_registered_landslide: slf.evPt, in_hazard_area: slf.hzPt, nearest_landslide_m: slf.evD, landslides_within_500m: slf.near };
-  const vwf = VIEW[r.id];
-  if (vwf && vwf.ok) facts.mountain_view = { eye_height_m: vwf.eye, visible_peaks: vwf.vis.slice(0, 12).map(v => ({ name: v.name, ele_m: v.ele, km: +(v.d / 1000).toFixed(1), azimuth_deg: Math.round(v.az / D2R) })),
-    building_height_to_hide_main_peak_m: vwf.main ? vwf.main.block.map(b => ({ at_m: b.d, starts_hiding: +b.base.toFixed(1), hides_peak: +b.top.toFixed(1) })) : null, note: "terrain model only; existing buildings and trees near the address are not included" };
-  if (lsf && lsf.ok) facts.summer_surface_temp_c = { at_address: +lsf.pt.toFixed(1), within_500m: +lsf.near.toFixed(1), area_4km: +lsf.aoi.toFixed(1), scenes: lsf.scenes.length, note: "Landsat land surface temperature, clear summer days ~11:30 local time, not air temperature" };
-  if (clf && clf.mean != null) facts.air_climate = { years: `${clf.y0}-${clf.y1}`, mean_c: clf.mean, hot_days_30c_per_year: clf.hot, summer_days_25c_per_year: clf.summer, frost_days_per_year: clf.frost, monthly_mean_max_min_c: clf.months, source: "ERA5-Land via Open-Meteo, ~9 km grid" };
-  const prompt = `You are the assistant of Landsight, a product that rates property locations from satellite data. ${t("ask.lang")} Be factual and friendly, 3-6 sentences, no headings, bullet lists of at most 4 points. Use ONLY the data below; if something cannot be inferred from it (schools, prices, transport), say so plainly and suggest where to check it. Never invent numbers. Notes: scores 0-100, higher is better; hand = ground height above the nearest water in m (from the terrain model in dem_source); green500 = % active vegetation within 500 m; heat = heat island index 0-1; change_1k = % of land changed within 1 km; loss_ha = ha of greenery lost in the 4x4 km area; water_dist 5000 means no permanent water nearby; slope in degrees.\n\nDATA:\n${JSON.stringify(facts)}\n\nQUESTION: ${question}`;
-  a.classList.remove("muted"); a.textContent = t("ask.wait"); $("ask-btn").disabled = true;
-  try { const res = await sample(prompt, { signal: askAbort.signal, modelTier: "default", onText: ({ text }) => { a.textContent = text; } }); a.textContent = res.text; }
-  catch (err) {
-    if (err && err.code === "not_granted") $("ask").hidden = true;
-    else if (err && err.name !== "AbortError") { a.textContent = t(err && err.code === "rate_limited" ? "ask.rate" : "ask.err"); a.classList.add("muted"); }
-  } finally { $("ask-btn").disabled = false; }
-}
-
 
 // ---------- raporty na żądanie: liczone w przeglądarce (engine.worker.js), pośrednik API na Cloudflare ----------
 let API = false;
@@ -3714,7 +3683,7 @@ async function renderCmp() {
   const head = ok.map((r, j) => { const K = kpiOf(items[j]);
     return `<th scope="col"><a href="#${esc(r.id)}" class="cmp-name">${esc(locName(r.id))}</a><span class="muted">${esc(r.dynamic ? t("dyn.kind") : t(`loc.${r.id}.kind`))}</span>` +
       `<span class="cmp-sum"><span class="bad">${esc(t("cmp.nBad", { n: K.nb }))}</span> · <span class="warn">${esc(t("cmp.nWarn", { n: K.nw }))}</span> · ${esc(t("cmp.done", { d: K.d, n: K.n }))}</span>` +
-      (F[j] && F[j].v !== null ? `<span class="cmp-fit">${esc(t("fit.title"))}: <b>${fmt0(F[j].v)}%</b>${F[j].block.length ? ` <span class="bad">· ${esc(t("fit.blockShort", { n: F[j].block.length }))}</span>` : ""}</span>` : "") +
+      (F[j] && F[j].v !== null ? `<span class="cmp-fit">${esc(t("fit.title"))}: <b>${esc(t("fit.okOf", { a: fmt0(F[j].good), b: fmt0(F[j].used) }))}</b>${F[j].block.length ? ` <span class="bad">· ${esc(t("fit.blockShort", { n: F[j].block.length }))}</span>` : ""}</span>` : "") +
       `<button type="button" class="cmp-x" data-cmp-del="${esc(r.id)}" aria-label="${esc(t("cmp.remove", { n: locName(r.id) }))}">×</button></th>`; }).join("");
   const body = rows.map(k => `<tr><th scope="row">${esc(t("vd.k." + k))}</th>${items.map(I => { const i = I.find(x => x.k === k);
     return i ? `<td class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><span class="sr">${esc(t("vd.s." + i.st))}: </span>${esc(i.txt)}</td>` : `<td class="na"><span class="muted">—</span></td>`; }).join("")}</tr>`).join("");
@@ -3882,10 +3851,8 @@ async function exportPdf() {
       font(7.3, "normal", C.ink2); doc.text(doc.splitTextToSize(sub, kw - 6).slice(0, 3), kx + 3, y + 18.5);
     });
     y = top + kh + 1; font(8, "normal", C.ink2);
-    const fx = fitOf(vdx); if (fx && fx.v !== null) { const ft = `${t("fit.title")}: ${fx.v}% (${t("fit.cov", { a: fx.used, b: fx.tot })})${fx.block.length ? ". " + t("fit.block", { v: fx.block.map(i => t("vd.k." + i.k)).join(", ") }) : ""}`;
+    const fx = fitOf(vdx); if (fx && fx.v !== null) { const ft = `${t("fit.title")}: ${t("fit.okOf", { a: fx.good, b: fx.used })} (${fx.crit.map(x => `${t("fit.c." + x.c)}: ${t("vd.s." + x.st)}`).join(", ")})${fx.block.length ? ". " + t("fit.block", { v: fx.block.map(i => t("vd.k." + i.k)).join(", ") }) : ""}`;
       const fl = doc.splitTextToSize(ft, CW); font(8, "bold", C.ink); doc.text(fl, X, y + 4); y += fl.length * lh(8) + 1; font(8, "normal", C.ink2); }
-    const note = `${t("score.idx")}: ${v}/100. ${t("score.idxNote")}${r.event && r.scores.flood < 40 ? " " + t("score.noteEvent") : ""}`;
-    const nl = doc.splitTextToSize(note, CW); doc.text(nl, X, y + 3); y += nl.length * lh(8) + 3;
     if (r.event) {
       const calm = evMinor(r), body = t(calm ? "alert.calmBody" : "alert.body", { d: dateFmt(r.event.date), ha: fmt(r.event.ha), p: fmt(r.event.near_pct || 0) });
       font(8, "normal"); const bl = doc.splitTextToSize(body, CW - 6), h = 8 + bl.length * lh(8);

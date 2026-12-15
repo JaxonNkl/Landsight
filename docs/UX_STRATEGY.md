@@ -16,7 +16,7 @@ Landsight serves people checking a plot, home or neighbourhood in Poland before 
 ## Principles
 1. **Answer first, evidence second, layers third.** The top of the report says what is wrong and what to verify; panels and map layers are the evidence behind it.
 2. **Missing data is not low risk.** Every checklist item has one of five states: no problem (`good`), to check (`warn`), serious risk (`bad`), no data (`na`, with a retry button), checking (`wait`). "No data" is never counted as fine and is printed as "not checked" in the PDF.
-3. **One vocabulary everywhere.** The page, the PDF, the comparison table and the AI assistant use the same items, states and words (`verdictItems`, `vd.s.*`).
+3. **One vocabulary everywhere.** The page, the PDF, and the comparison table use the same items, states and words (`verdictItems`, `vd.s.*`).
 4. **Safety and law are not traded off.** A view or quiet street cannot offset a flood zone, a building ban or no road access. This also holds for the future fit score.
 5. **Show progress, never stale content.** While a report is being prepared the page shows what is already known about the new address, and nothing from the previous one.
 
