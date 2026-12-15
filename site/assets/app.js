@@ -2827,9 +2827,12 @@ async function payFull(r) {   // pełny raport z serwera: liczony raz (Cloud Sto
   const k = payKey(r), bk = k + ":full"; PAY.busy[bk] = true; PAY.err[bk] = ""; payApply(r);
   try {
     let res;
-    for (let i = 0; i < 40; i++) {
+    // 409 = ten raport liczy właśnie inna instancja: ponawiamy z narastającą przerwą 5 s → 30 s (nie krócej niż Retry-After), łącznie do ~15 min
+    for (let i = 0, waited = 0; ; i++) {
       res = await fetch(payBase() + "/v1/report", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + payToken(r) }, body: JSON.stringify({ lat: r.lat, lon: r.lon, label: String(locName(r.id) || "").slice(0, 150) || null }) });
-      if (res.status !== 409) break; await new Promise(z => setTimeout(z, 15000));   // inna instancja właśnie liczy ten raport
+      if (res.status !== 409 || waited > 900) break;
+      const ra = +res.headers.get("retry-after") || 0, ms = Math.min(30000, Math.max(ra * 1000, 5000 * 1.5 ** i));
+      waited += ms / 1000; await new Promise(z => setTimeout(z, ms));
     }
     if (res.status === 402) { const u = payGet("landsight.unlock"); delete u[k]; paySet("landsight.unlock", u); throw new Error("expired"); }
     if (!res.ok) throw new Error("full");
