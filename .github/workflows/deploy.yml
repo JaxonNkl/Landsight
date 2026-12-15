@@ -23,33 +23,8 @@ jobs:
       - if: steps.check.outputs.ok == 'true'
         uses: actions/setup-node@v5
         with: { node-version: "22" }
-      # indeks OSM (scripts/osm_index.py): wyciąg Geofabrik ~2,1 GB pobiera się na GitHubie ok. 19 min, więc przebudowa raz w tygodniu, w pozostałe dni z cache
+      # indeks OSM: buduje go osm.yml (raz w tygodniu, Geofabrik bywa bardzo wolny); tu tylko najnowszy z cache
       - if: steps.check.outputs.ok == 'true'
-        id: week
-        run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-      - if: steps.check.outputs.ok == 'true'
-        id: osmcache
-        uses: actions/cache/restore@v4
-        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v4-${{ steps.week.outputs.w }}" }
-      - if: steps.check.outputs.ok == 'true' && steps.osmcache.outputs.cache-hit != 'true'
-        id: osmbuild
-        timeout-minutes: 75
-        continue-on-error: true
-        run: |
-          mkdir -p "$RUNNER_TEMP/pbf"
-          sudo apt-get install -y -q osmium-tool >/dev/null && pip install -q shapely \
-            && curl -fsSL --retry 3 --speed-limit 500000 --speed-time 120 -m 2700 -w 'pobrano %{size_download} B w %{time_total} s\n' \
-                 -o "$RUNNER_TEMP/pbf/poland-latest.osm.pbf" https://download.geofabrik.de/europe/poland-latest.osm.pbf \
-            && python3 -u scripts/osm_index.py "$RUNNER_TEMP/osm" "$RUNNER_TEMP/pbf/poland-latest.osm.pbf" \
-            || { echo "::warning::Indeks OSM niedostępny, wdrażam bez niego (przeglądarka użyje Overpass)."; rm -rf "$RUNNER_TEMP/osm"; }
-          rm -rf "$RUNNER_TEMP/pbf"
-          if [ -f "$RUNNER_TEMP/osm/meta.json" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.osmbuild.outputs.ok == 'true'
-        uses: actions/cache/save@v4
-        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v4-${{ steps.week.outputs.w }}" }
-      # nowy indeks się nie zbudował (Geofabrik bywa za wolny): indeks z poprzedniego tygodnia zamiast wdrożenia bez indeksu
-      # (bez indeksu dojazd, linie, przyroda i usługi zależą od publicznych serwerów Overpass, które często nie odpowiadają)
-      - if: steps.check.outputs.ok == 'true' && steps.osmcache.outputs.cache-hit != 'true' && steps.osmbuild.outputs.ok != 'true'
         uses: actions/cache/restore@v4
         with: { path: "${{ runner.temp }}/osm", key: "osm-index-v4-none", restore-keys: "osm-index-v4-" }
       # mapy hałasu GIOŚ: indeks buduje noise.yml (długo, raz w miesiącu); tu tylko najnowszy z cache
