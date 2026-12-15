@@ -60,8 +60,8 @@ z jasnym typem źródła przy każdej karcie i z tym, czego raport nie zastępuj
   4 etapach co lista kontrolna; bez wzmianek o asystencie.
 - Spójność: te same tokeny, `tabular-nums` w liczbach, te same przełączniki (pigułki) w celu sprawdzenia, porównaniu i 3D,
   przełącznik PL/EN w nagłówku bez zmian układu.
-- Odblokowanie (paywall): **na razie tylko projekt**, bez płatności w kodzie (decyzja o operatorze płatności i formie
-  rozliczeń należy do właściciela). Zasady prezentacji, gdy będzie wdrażany:
+- Odblokowanie (paywall): wdrożone z Paddle (`docs/CLOUD_RUN_PADDLE.md`), domyślnie wyłączone do czasu konfiguracji
+  GCP i Paddle (zmienne `BACKEND_URL`, `PAYWALL=1`). Zasady prezentacji:
   - podgląd (bez opłaty): „Werdykt w 30 sekund”, etap 1 listy (powódź, osuwiska, teren) i mapa; pozostałe etapy widoczne jako
     nagłówki z liczbą pozycji i stanem „do odblokowania”, nigdy rozmyte wyniki udające treść;
   - jeden spokojny blok „Pełny raport” pod werdyktem: co dokładnie dochodzi (lista etapów 2–4, PDF, udostępnianie linku),
