@@ -320,6 +320,8 @@ const INT = {
   plot: { g: ["g-plot", "g-law", "g-env", "g-sun", "g-green"], k: ["flood", "slide", "mpzp", "pog", "access", "media", "terrain", "power", "permits", "nature", "noise", "privacy", "sun", "air", "amen", "view", "heat", "green"] },
   home: { g: ["g-env", "g-sun", "g-law", "g-plot", "g-green"], k: ["flood", "slide", "noise", "privacy", "air", "power", "amen", "sun", "permits", "mpzp", "pog", "nature", "access", "view", "green", "heat", "terrain", "media"] } };
 const intent = () => ls.get("landsight.intent") === "home" ? "home" : "plot";
+// objaśnienia metody i „jak czytać” zwinięte pod jednym przyciskiem: wynik zostaje na wierzchu, panel jest krótszy (zwłaszcza na telefonie)
+const why = (txt, k = "why.read") => `<details class="why"><summary>${esc(t(k))}</summary><p>${esc(txt)}</p></details>`;
 function byIntent(I) { const o = INT[intent()].k, ix = k => { const i = o.indexOf(k); return i < 0 ? o.length : i; };
   return I.map((x, n) => [x, n]).sort((a, b) => ix(a[0].k) - ix(b[0].k) || a[1] - b[1]).map(a => a[0]); }
 function applyIntent() {
@@ -1071,7 +1073,7 @@ function renderRoad(r) {
   const v = roadVerdict(r), seen = new Set(), list = st.roads.filter(q => { const k = q.name + "|" + q.kind; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 5);
   let h = `<p class="vw-head"><b>${esc(v.txt)}</b> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></p>`;
   if (list.length) h += `<table class="rd-tab"><tbody>${list.map(q => `<tr><td>${esc(q.name || t("rd.noName"))}</td><td>${esc([t("rd.k." + q.kind), q.surf && t("rd.s." + q.surf), q.priv && t("rd.priv")].filter(Boolean).join(", "))}</td><td class="r">${q.d < 0.5 ? esc(t("rd.cross")) : fmt0(q.d) + " m"}</td></tr>`).join("")}</tbody></table>`;
-  h += `<p class="pog-law">${esc(t("rd.law"))}</p><div class="mp-foot"><span>${esc(t(st.plot ? "rd.srcPlot" : "rd.srcPt", { d: st.t ? dateFmt(st.t.slice(0, 10)) : "—" }))}</span></div>`;
+  h += `${why(t("rd.law"), "why.check")}<div class="mp-foot"><span>${esc(t(st.plot ? "rd.srcPlot" : "rd.srcPt", { d: st.t ? dateFmt(st.t.slice(0, 10)) : "—" }))}</span></div>`;
   b.innerHTML = h;
 }
 // ---------- ukształtowanie działki: spadki z LiDAR NMT 1 m (to samo okno co zbliżenie 3D, więc wspólny cache) ----------
@@ -1153,7 +1155,7 @@ function renderSlope(r) {
     `<div><dt>${esc(t("sl.steep"))}</dt><dd>${fmt0(st.steep * 100)}%</dd><span>${esc(t(st.plot ? "sl.area" : "sl.areaPt", { a: ha, r: SL_PT }))}</span></div></dl></div>`;
   const notes = [st.partial && t("sl.partial"), st.miss > 0.1 && t("sl.miss", { p: fmt0(st.miss * 100) })].filter(Boolean);
   if (notes.length) h += `<p class="mp-more">${esc(notes.join(" "))}</p>`;
-  h += `<p class="pog-law">${esc(t("sl.note"))}</p><div class="mp-foot"><span>${esc(t("sl.src", { c: fmt(st.cell, 1) }))}</span></div>`;
+  h += `${why(t("sl.note"))}<div class="mp-foot"><span>${esc(t("sl.src", { c: fmt(st.cell, 1) }))}</span></div>`;
   b.innerHTML = h; drawSlope($("sl-cv"), st);
 }
 // ---------- prywatność: sąsiednie budynki i osłona zieleni (NMPT − NMT, zieleń ze zdjęcia lotniczego) ----------
@@ -1279,7 +1281,7 @@ function renderPriv(r) {
     `<div><dt>${esc(t("pv.cnt", { r: PV_R }))}</dt><dd>${fmt0(st.n100)}</dd><span>${esc(tn("pv.own", st.nOwn))}</span></div>` +
     `<div><dt>${esc(t("pv.scr"))}</dt><dd>${fmt0(st.cover * 100)}%</dd><span>${esc(t(st.plot ? "pv.scrSub" : "pv.scrSubPt", { m: PV_BAND }))}</span></div></dl></div>`;
   if (!st.green) h += `<p class="mp-more">${esc(t("pv.noPhoto"))}</p>`;
-  h += `<p class="pog-law">${esc(t("pv.note"))}</p><div class="mp-foot"><span>${esc(t("pv.src"))}</span></div>`;
+  h += `${why(t("pv.note"))}<div class="mp-foot"><span>${esc(t("pv.src"))}</span></div>`;
   b.innerHTML = h; drawPriv($("pv-cv"), st);
 }
 // ---------- budowy w okolicy: rejestr wniosków, decyzji i zgłoszeń GUNB ----------
@@ -1957,7 +1959,7 @@ function renderSun(r) {
   const B = q.block; if (B.ang > 2) h += `<p class="tp-note">${esc(t("sun.block", { dir: vwAzName(B.az * D2R), a: fmt(B.ang, 0), src: t("sun.src." + B.src) }))}</p>`;
   if (st.onObj) h += `<p class="tp-note">${esc(t("sun.onObj"))}</p>`;
   h += `<p><button type="button" class="retry" data-sunmap="1">${esc(t("sun.onMap"))}</button></p>`;
-  h += `<p class="tp-note">${esc(t("sun.note"))}</p><div class="mp-foot"><span>${esc(t("sun.srcLine"))}</span></div>`;
+  h += `${why(t("sun.note"))}<div class="mp-foot"><span>${esc(t("sun.srcLine"))}</span></div>`;
   b.innerHTML = h;
   b.querySelectorAll("[data-seye]").forEach(x => x.onclick = () => { SUN.eye = +x.dataset.seye; sunCompute(r, st); renderSun(r); renderVerdict(r); if (state.layer === "sun") draw(); });
   b.querySelector("[data-sunmap]").onclick = () => { setLayer("sun"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
@@ -2064,7 +2066,7 @@ function renderAir(r) {
   h += `<p class="air-cap">${esc(t("air.mon"))}</p><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("air.aria"))}">${g}</svg></div>`;
   const wi = (A.mon[0] + A.mon[1] + A.mon[11]) / 3, su = (A.mon[5] + A.mon[6] + A.mon[7]) / 3;
   if (su > 0 && wi / su >= 1.8) h += `<p class="tp-note">${esc(t("air.winter", { x: fmt(wi / su, 1) }))}</p>`;
-  h += `<p class="tp-note">${esc(t("air.note"))}</p><div class="mp-foot"><span>${esc(t("air.src", { y: A.y }))}</span></div>`;
+  h += `${why(t("air.note"))}<div class="mp-foot"><span>${esc(t("air.src", { y: A.y }))}</span></div>`;
   b.innerHTML = h;
 }
 // ---------- okolica z OpenStreetMap (Overpass przez Workera /api/osm): linie energetyczne, obszary chronione, usługi ----------
@@ -2270,7 +2272,7 @@ function renderNoise(r) {
     const v = noiseVerdict(st);
     let h = `<div class="tp-top"><div class="tp-big"><b class="num">${O.top ? "L<sub>den</sub> " + esc(nzRange(O.top.lv)) + " dB" : "&lt; 55 dB"}</b><span>${esc(t(O.top ? "nz.mapAt" : "nz.mapLow"))}</span></div> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></div>`;
     h += `<ul class="osm-list nz-list">` + ["road", "rail", "air", "ind"].map(k => `<li><span>${esc(t("nz.s." + k))}</span><b class="mono">${O.at[k] ? esc(nzRange(O.at[k])) + " dB" : `<span class="muted">&lt; 55 dB</span>`}</b></li>`).join("") + `</ul>`;
-    h += `<p class="tp-note">${esc(t("nz.mapNote"))}</p><p class="md-src">${esc(t("nz.mapSrc"))}</p>`;
+    h += `${why(t("nz.mapNote"))}<p class="md-src">${esc(t("nz.mapSrc"))}</p>`;
     b.innerHTML = h; return;
   }
   if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("osm.error"))}${retryBtn("osm")}</p>`; return; }
@@ -2279,7 +2281,7 @@ function renderNoise(r) {
   h += `<ul class="osm-list nz-list">` + (N.src.length ? N.src.map(x => `<li><span>${esc(t("nz.k." + x.kind))}${x.ref ? ` <span class="muted">${esc(x.ref)}</span>` : ""}</span><b class="mono">${esc(t("osm.dist", { d: fmt0(x.d) }))} · ~${fmt0(Math.round(x.L))} dB</b></li>`).join("")
     : `<li><span class="muted">${esc(t("nz.none"))}</span></li>`);
   if (N.rw) h += `<li><span>${esc(t("nz.k.runway"))}${N.rw.ref ? ` <span class="muted">${esc(N.rw.ref)}</span>` : ""}</span><b class="mono">${esc(t("osm.dist", { d: fmt0(N.rw.d) }))}</b></li>`;
-  h += `</ul><p class="tp-note">${esc(t("nz.note"))}</p><p class="md-src">${esc(t("nz.src", { d: st.t ? dateFmt(st.t.slice(0, 10)) : "—" }))}</p>`;
+  h += `</ul>${why(t("nz.note"))}<p class="md-src">${esc(t("nz.src", { d: st.t ? dateFmt(st.t.slice(0, 10)) : "—" }))}</p>`;
   b.innerHTML = h;
 }
 const NZC = { c: null };
@@ -2631,7 +2633,8 @@ function renderVerdict(r) {
 }
 function renderVerdictNow(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
-  el.hidden = false; const I = byIntent(verdictItems(r)), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
+  // pozycje bez danych na końcu listy: na górze to, co wiemy
+  el.hidden = false; const I0 = byIntent(verdictItems(r)), I = [...I0.filter(i => i.st !== "na"), ...I0.filter(i => i.st === "na")], nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
   const head = nb ? ["bad", t("vd.headBad", { a: tn("vd.nBad", nb) + (nw ? t("vd.and") + tn("vd.nWarn", nw) : "") })] : nw ? ["warn", t("vd.headWarn", { a: tn("vd.nWarn", nw) })] : ["good", t("vd.headOk")];
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" };
   $("verdict-b").innerHTML = `<p class="vd-head ${head[0]}"><b>${esc(head[1])}</b>${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</p><ul class="vd-list">` +
@@ -2881,7 +2884,7 @@ function renderHist(r) {
   const ring = `<svg viewBox="0 0 ${HI_PX} ${HI_PX}" aria-hidden="true"><polygon points="${st.P.map(p => p.map(v => v.toFixed(1)).join(",")).join(" ")}"/></svg>`, Y = st.years;
   let h = `<p class="vw-head"><b>${esc(t("hi.head", { n: Y.length, a: Y[0].y, b: Y[Y.length - 1].y }))}</b></p>`;
   h += `<div class="hi-strip">${Y.map(e => `<button type="button" data-hyi="${e.i}" aria-label="${esc(t("hi.alt", { y: e.y }))}"><span class="hi-img"><img src="${e.url}" alt="" width="${HI_PX}" height="${HI_PX}" loading="lazy">${ring}</span><span class="hi-y">${e.y}</span></button>`).join("")}</div>`;
-  h += `<p class="pog-law">${esc(t(st.plot ? "hi.note" : "hi.notePt", { m: st.side }))}</p><div class="mp-foot"><span>${esc(t("hi.src"))}</span></div>`;
+  h += `${why(t(st.plot ? "hi.note" : "hi.notePt", { m: st.side }))}<div class="mp-foot"><span>${esc(t("hi.src"))}</span></div>`;
   b.innerHTML = h;
 }
 function bindHist() {
