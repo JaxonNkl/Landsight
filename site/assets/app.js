@@ -3775,7 +3775,7 @@ async function plotShot(r, B, px, y, scale) {
   return c.toDataURL("image/jpeg", 0.88);
 }
 // wybór sekcji PDF: okładka z listą kontrolną i źródła są zawsze; pozostałe sekcje można wyłączyć (localStorage, lista wyłączonych)
-const PDF_SEC = ["map", "summary", "layers", "official", "t3d", "charts"];
+const PDF_SEC = ["map", "summary", "layers", "official", "sunnoise", "t3d", "charts"];
 const pdfOff = () => { try { const a = JSON.parse(localStorage.getItem("landsight.pdfsec") || "[]"); return Array.isArray(a) ? a.filter(k => PDF_SEC.includes(k)) : []; } catch (e) { return []; } };
 const pdfOn = k => !pdfOff().includes(k);
 function renderPdfSec() {
@@ -3803,6 +3803,7 @@ async function exportPdf() {
   let mainImg = await mainP;
   if (on.map && !mainImg && !aerBest(r)) { loadAerial(r, 1024);   // zapasowo: wycinek ze zdjęcia całego obszaru
     for (let i = 0; i < 60 && !aerBest(r) && !(AER.id === r.id && AER.failed); i++) await new Promise(f => setTimeout(f, 250)); }
+  if (API && on.sunnoise) { loadSun(r); loadOsm(r); }
   loadLst(r); if (API && on.official) { loadMpzpMap(r); if (r.isok) loadIsokHi(r); }
   for (let i = 0; i < 80 && [MPT[r.id], ISOKHI[r.id], MEDIA[r.id], LST[r.id]].some(q => q && q.busy); i++) await new Promise(f => setTimeout(f, 250));
   // lista kontrolna: do ~20 s na źródła, które jeszcze odpowiadają (NMPT GUGiK potrafi liczyć ponad minutę); co nie zdąży, w PDF jako „nie sprawdzono”
@@ -3918,6 +3919,81 @@ async function exportPdf() {
       off.forEach(([im, k], i) => { const x = M + i * (ow + 5); doc.addImage(im, "JPEG", x, y, ow, ow);
         font(8.5, "bold", C.ink); doc.text(t(k), x, y + ow + 4.5); font(7.3, "normal", C.ink2); doc.text(tx[i], x, y + ow + 8.5); });
       y += ow + th + 3;
+    }
+    // słońce i hałas (tylko z API: NMPT GUGiK i indeks hałasu/OSM)
+    const vLine = v => { if (!v) return; const col = C[v.st] || C.ink3, head = `${t("vd.s." + v.st)}: `;
+      font(8.5, "bold", C.ink); const hw = doc.getTextWidth(head); font(8.5, "normal"); const L = doc.splitTextToSize(v.txt, W - 4 - hw);
+      need(L.length * lh(8.5)); doc.setFillColor(...col); doc.circle(M + 1.1, y + lh(8.5) * 0.5, 1.05, "F");
+      font(8.5, "bold", col); doc.text(head, M + 4, y + lh(8.5) * 0.75); font(8.5, "normal", C.ink2); doc.text(L, M + 4 + hw, y + lh(8.5) * 0.75); y += L.length * lh(8.5) + 1.5; };
+    const sst = SUNS[r.id];
+    if (API && on.sunnoise && sst && sst.ok && sst.res) {
+      const q = sst.res, SC = { jun: hex("#E8A317"), eq1: hex("#E07A2E"), dec: hex("#4F6BD8") }, HZ = [204, 207, 212];
+      heading(t("sun.title"), 112); vLine(sunVerdict(r));
+      // cztery kafle: 21 grudnia, równonoc, 21 czerwca, udział w roku
+      const bw = (W - 3 * 3) / 4, bh = 17;
+      [["sun.d.dec", sunH(q.dec.sun), t("sun.of", { p: fmt(q.dec.pot, 1) })], ["sun.d.eq", sunH(q.eqd.sun), t("sun.of", { p: fmt(q.eqd.pot, 1) })],
+       ["sun.d.jun", sunH(q.jun.sun), t("sun.of", { p: fmt(q.jun.pot, 1) })], ["sun.year", `${fmt0(q.share * 100)}%`, t("sun.yearSub")]].forEach(([k, big, sub], i) => {
+        const bx = M + i * (bw + 3); doc.setFillColor(...C.sunk); doc.roundedRect(bx, y, bw, bh, 1.5, 1.5, "F");
+        font(6.5, "bold", C.ink3); doc.text(t(k).toUpperCase(), bx + 2.5, y + 4.2); font(11, "bold", C.ink); doc.text(big, bx + 2.5, y + 9.6);
+        font(6.3, "normal", C.ink2); doc.text(doc.splitTextToSize(sub, bw - 5).slice(0, 2), bx + 2.5, y + 13); });
+      y += bh + 5;
+      // droga Słońca nad horyzontem (azymut 30–330°, wysokość 0–65°) i słońce w miesiącach
+      const cw = W * 0.6, ch = 52, gx = M + 7, gw = cw - 7, gy = y + 4, a0 = 30, a1 = 330, h1 = 65;
+      font(8, "bold", C.ink); doc.text(t("pdf.sunChart"), M, y + 1); doc.text(t("pdf.sunMon"), M + cw + 6, y + 1);
+      const X = a => gx + (a - a0) / (a1 - a0) * gw, Y = v => gy + (1 - Math.max(0, Math.min(h1, v)) / h1) * ch;
+      doc.setLineWidth(0.12); doc.setDrawColor(...C.line);
+      for (let v = 0; v <= 60; v += 15) { doc.line(gx, Y(v), gx + gw, Y(v)); font(6, "normal", C.ink3); doc.text(`${v}°`, gx - 1.2, Y(v) + 1, { align: "right" }); }
+      [["NE", 45], ["E", 90], ["SE", 135], ["S", 180], ["SW", 225], ["W", 270], ["NW", 315]].forEach(([k, a]) => { font(6, "normal", C.ink3); doc.text(t("sun.c." + k), X(a), gy + ch + 3.5, { align: "center" }); });
+      const hp = []; for (let a = a0; a <= a1; a += 1) hp.push([X(a), Y(sst.hor[Math.floor(a * SUN_BIN) % sst.hor.length])]);
+      const pts = [[X(a0), Y(0)], ...hp, [X(a1), Y(0)]], dl = pts.slice(1).map((p, i) => [p[0] - pts[i][0], p[1] - pts[i][1]]);
+      doc.setFillColor(...HZ); doc.lines(dl, pts[0][0], pts[0][1], [1, 1], "F", true);
+      for (const k of ["jun", "eq1", "dec"]) {
+        const P = (q.paths[k] || []).filter(p => p[0] >= a0 && p[0] <= a1); doc.setDrawColor(...SC[k]);
+        const pale = SC[k].map(c => Math.round(c + (255 - c) * 0.45));   // zasłonięte Słońce: jaśniej i przerywaną linią
+        for (let i = 1; i < P.length; i++) { const lit = P[i][2] && P[i - 1][2];
+          doc.setDrawColor(...(lit ? SC[k] : pale)); doc.setLineWidth(lit ? 0.6 : 0.35); doc.setLineDashPattern(lit ? [] : [1.2, 1], 0); doc.line(X(P[i - 1][0]), Y(P[i - 1][1]), X(P[i][0]), Y(P[i][1])); }
+        doc.setLineDashPattern([], 0); doc.setFillColor(...SC[k]);
+        P.forEach(p => { const lt = p[3]; if (Math.abs(lt - Math.round(lt)) < 0.04 && Math.round(lt) % 3 === 0) { doc.circle(X(p[0]), Y(p[1]), 0.55, "F"); font(5.5, "normal", C.ink2); doc.text(String(Math.round(lt)), X(p[0]), Y(p[1]) - 1.3, { align: "center" }); } });
+      }
+      const mx0 = M + cw + 6 + 5, mw = W - cw - 6 - 5, Mo = q.mon, top = Math.ceil(Math.max(...Mo.map(x => x.pot)) / 4) * 4, YB = v => gy + (1 - v / top) * ch, sl = mw / 12;
+      doc.setLineWidth(0.12); doc.setDrawColor(...C.line);
+      for (let v = 0; v <= top; v += 4) { doc.line(mx0, YB(v), mx0 + mw, YB(v)); font(6, "normal", C.ink3); doc.text(String(v), mx0 - 1.2, YB(v) + 1, { align: "right" }); }
+      Mo.forEach((x, i) => { const bx = mx0 + i * sl + sl * 0.15, w = sl * 0.7;
+        doc.setFillColor(...C.line); doc.rect(bx, YB(x.pot), w, YB(0) - YB(x.pot), "F");
+        doc.setFillColor(...SC.eq1); doc.rect(bx, YB(x.sun), w, YB(0) - YB(x.sun), "F");
+        font(5.3, "normal", C.ink3); doc.text(sunMon(i).slice(0, 3), bx + w / 2, gy + ch + 3.5, { align: "center" }); });
+      y = gy + ch + 9;
+      // legenda
+      let lx = M; const leg = (col, txt, dash) => { font(6.8, "normal", C.ink2); doc.setFillColor(...col); doc.rect(lx, y - 2.1, 3.2, 2.2, "F"); doc.text(txt, lx + 4.2, y); lx += 4.2 + doc.getTextWidth(txt) + 4; };
+      leg(SC.jun, t("sun.d.jun")); leg(SC.eq1, t("sun.d.eq")); leg(SC.dec, t("sun.d.dec")); leg(HZ, t("sun.lHz")); leg(C.line, t("sun.lPot"));
+      y += 3;
+      const B = q.block; if (B.ang > 2) para(t("sun.block", { dir: vwAzName(B.az * D2R), a: fmt(B.ang, 0), src: t("sun.src." + B.src) }), M, W, 8, C.ink2);
+      if (sst.onObj) para(t("sun.onObj"), M, W, 8, C.ink2);
+      para(t("pdf.sunNote", { e: fmt(sst.eye, 1) }), M, W, 7.5, C.ink3);
+      para(t("sun.srcLine"), M, W, 7, C.ink3); y += 2;
+    }
+    const nst = OSM[r.id], nOff = nst && nst.off && (nst.off.top || nst.off.near);
+    if (API && on.sunnoise && nst && !nst.busy && (nOff || (nst.ok && nst.nz))) {
+      const S = 66, nim = mapImage(r, "noise", r.years.length - 1, 720, false, 4);
+      heading(t("nz.title"), S + 8);
+      const top0 = y; if (nim) doc.addImage(nim, "JPEG", M, y, S, S);
+      const X0 = M + S + 6, CW = W - S - 6; y = top0;
+      const big = nOff ? (nst.off.top ? `Lden ${nzRange(nst.off.top.lv)} dB` : "< 55 dB") : nst.nz.src.length ? t("nz.est", { L: fmt0(Math.round(nst.nz.L)) }) : "< 45 dB";
+      const sub = nOff ? t(nst.off.top ? "nz.mapAt" : "nz.mapLow") : t("nz.band." + (nst.nz.src.length ? nzBand(nst.nz.L) : "lo"));
+      font(16, "bold", C.ink); doc.text(big, X0, y + 6); y += 9;
+      const tx = (txt, size, col, wgt = "normal") => { font(size, wgt, col); const L = doc.splitTextToSize(txt, CW); doc.text(L, X0, y + lh(size) * 0.75); y += L.length * lh(size); };
+      tx(sub, 8, C.ink2); y += 1;
+      const v = noiseVerdict(nst); tx(`${t("vd.s." + v.st)}: ${v.txt}`, 8, C[v.st] || C.ink2, "bold"); y += 2;
+      const rowsN = nOff ? ["road", "rail", "air", "ind"].map(k => [t("nz.s." + k), nst.off.at[k] ? `${nzRange(nst.off.at[k])} dB` : "< 55 dB"])
+        : nst.nz.src.length ? nst.nz.src.map(x => [t("nz.k." + x.kind) + (x.ref ? ` ${x.ref}` : ""), `${t("osm.dist", { d: fmt0(x.d) })} · ~${fmt0(Math.round(x.L))} dB`]) : [[t("nz.none"), ""]];
+      if (!nOff && nst.nz.rw) rowsN.push([t("nz.k.runway") + (nst.nz.rw.ref ? ` ${nst.nz.rw.ref}` : ""), t("osm.dist", { d: fmt0(nst.nz.rw.d) })]);
+      rowsN.forEach(([a, b]) => { font(8, "normal", C.ink); const L = doc.splitTextToSize(a, CW - 34); doc.text(L, X0, y + 3.2); font(8, "bold", C.ink); doc.text(b, X0 + CW, y + 3.2, { align: "right" });
+        y += L.length * lh(8) + 1; doc.setDrawColor(...C.line); doc.setLineWidth(0.12); doc.line(X0, y, X0 + CW, y); y += 0.8; });
+      y += 2;
+      if (nOff) { let lx = X0; font(6.8, "normal", C.ink2); [55, 60, 65, 70, 75].forEach(lv => { doc.setFillColor(...hex(NZ_COL[lv])); doc.rect(lx, y - 2.1, 3.2, 2.2, "F"); const s2 = nzRange(lv); doc.text(s2, lx + 4.2, y); lx += 4.2 + doc.getTextWidth(s2) + 3; }); doc.text("dB", lx, y); y += 3; }
+      tx(t(nOff ? "pdf.nzMap" : "pdf.nzEst"), 7.5, C.ink2);
+      tx(nOff ? t("nz.mapSrc") : t("nz.src", { d: nst.t ? dateFmt(nst.t.slice(0, 10)) : "—" }), 7, C.ink3);
+      y = Math.max(y, top0 + S) + 4;
     }
     // teren w 3D
     const t3i = await t3p;
