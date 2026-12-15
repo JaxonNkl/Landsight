@@ -2752,8 +2752,95 @@ function renderVerdict(r) {
   if (!r || state.loc !== r.id || RVQ) return;
   RVQ = (document.hidden ? f => setTimeout(f, 60) : requestAnimationFrame)(() => { RVQ = 0; renderVerdictNow(R[state.loc]); });
 }
+// ---------- paywall (Paddle przez backend Cloud Run; tylko raporty na żądanie, demo zawsze w całości) ----------
+// Blokada w przeglądarce to tylko widok: pełne dane z serwera (POST /v1/report) wydaje backend wyłącznie z tokenem,
+// który podpisuje po webhooku Paddle (patrz backend/paywall.py). Bez konfiguracji albo gdy backend nie odpowiada, raport jest otwarty.
+const PAY = { on: false, cfg: null, busy: {}, err: {}, poll: {}, paddle: null, full: {} };
+const payBase = () => (window.LS_CONFIG && window.LS_CONFIG.backend) || "";
+const payKey = r => `${Math.round(r.lat * 1e4)}_${Math.round(r.lon * 1e4)}`;
+const payGet = k => { try { return JSON.parse(localStorage.getItem(k) || "{}"); } catch (e) { return {}; } };
+const paySet = (k, o) => { try { localStorage.setItem(k, JSON.stringify(o)); } catch (e) {} };
+function payToken(r) { const u = payGet("landsight.unlock")[payKey(r)]; return u && u.exp * 1000 > Date.now() ? u.token : ""; }
+const payLocked = r => !!(PAY.on && r && r.dynamic && !payToken(r));
+async function payInit() {
+  if (!(window.LS_CONFIG && window.LS_CONFIG.paywall && payBase())) return;
+  try { const c = await (await fetch(payBase() + "/v1/config")).json(); PAY.cfg = c; PAY.on = !!(c.paywall && c.client_token); } catch (e) { PAY.on = false; }
+  const r = R[state.loc]; if (r) renderVerdict(r);
+  Object.entries(payGet("landsight.paypend")).forEach(([k, p]) => { if (p && Date.now() - p.t < 864e5) payPoll(k); });   // powrót po przeładowaniu w trakcie płatności
+}
+function payApply(r) {
+  const lock = payLocked(r), el = $("pay");
+  $("v-demo").classList.toggle("paylock", lock);
+  document.querySelectorAll("#v-demo .rgroup").forEach(g => { if (lock) { g.hidden = true; g.dataset.pl = "1"; } else if (g.dataset.pl) { g.hidden = false; delete g.dataset.pl; } });
+  if (!el) return;
+  el.hidden = !(PAY.on && r.dynamic); if (el.hidden) return;
+  const k = payKey(r), busy = PAY.busy[k], err = PAY.err[k], price = (PAY.cfg && PAY.cfg.price_label) || "";
+  if (!lock) {
+    el.innerHTML = `<div class="pay-in"><h3>${esc(t("pay.doneTitle"))}</h3><p>${esc(t("pay.doneLead"))}</p>` +
+      `<p class="pay-act"><button type="button" class="btn btn-ghost" data-pay-full ${PAY.busy[k + ":full"] ? "disabled" : ""}>${esc(t(PAY.busy[k + ":full"] ? "pay.fullBusy" : "pay.full"))}</button></p>` +
+      (PAY.err[k + ":full"] ? `<p class="pay-err" role="alert">${esc(t("pay.err." + PAY.err[k + ":full"]))}</p>` : "") + `</div>`;
+  } else {
+    el.innerHTML = `<div class="pay-in"><p class="eyebrow">${esc(t("pay.eyebrow"))}</p><h3>${esc(t("pay.title"))}</h3>` +
+      `<div class="pay-cols"><div><h4>${esc(t("pay.freeH"))}</h4><ul><li>${esc(t("pay.free1"))}</li><li>${esc(t("pay.free2"))}</li><li>${esc(t("pay.free3"))}</li></ul></div>` +
+      `<div><h4>${esc(t("pay.paidH"))}</h4><ul><li>${esc(t("pay.paid1"))}</li><li>${esc(t("pay.paid2"))}</li><li>${esc(t("pay.paid3"))}</li><li>${esc(t("pay.paid4"))}</li></ul></div></div>` +
+      `<p class="pay-act"><button type="button" class="btn btn-primary" data-pay ${busy ? "disabled" : ""}>${esc(busy ? t("pay." + busy) : price ? t("pay.btnP", { p: price }) : t("pay.btn"))}</button>` +
+      `<span class="muted">${esc(t("pay.note"))}</span></p>` + (err ? `<p class="pay-err" role="alert">${esc(t("pay.err." + err))}</p>` : "") +
+      `<p class="pay-next">${esc(t("pay.next"))}</p></div>`;
+  }
+  const b = el.querySelector("[data-pay]"); if (b) b.onclick = () => payStart(r);
+  const f = el.querySelector("[data-pay-full]"); if (f) f.onclick = () => payFull(r);
+}
+const loadPaddle = () => PAY.paddle || (PAY.paddle = loadScript("https://cdn.paddle.com/paddle/v2/paddle.js").then(() => {
+  const P = window.Paddle; if (!P) throw new Error("paddle");
+  if (PAY.cfg.env !== "production") P.Environment.set("sandbox");
+  P.Initialize({ token: PAY.cfg.client_token, eventCallback: e => { if (e && e.name === "checkout.completed") Object.keys(payGet("landsight.paypend")).forEach(payPoll); } });
+  return P; }));
+async function payStart(r) {
+  const k = payKey(r); PAY.busy[k] = "opening"; PAY.err[k] = ""; payApply(r);
+  try {
+    const res = await fetch(payBase() + "/v1/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lat: r.lat, lon: r.lon, label: String(locName(r.id) || "").slice(0, 150) || null }) });
+    if (!res.ok) throw new Error(res.status === 429 ? "rate" : "start");
+    const c = await res.json(), pend = payGet("landsight.paypend");
+    pend[k] = { txn: c.transaction_id, claim: c.claim, t: Date.now(), id: r.id }; paySet("landsight.paypend", pend);
+    const P = await loadPaddle();
+    P.Checkout.open({ transactionId: c.transaction_id, settings: { locale: LANG, displayMode: "overlay", theme: "light" } });
+    PAY.busy[k] = "";
+  } catch (e) { PAY.busy[k] = ""; PAY.err[k] = e.message === "rate" ? "rate" : "start"; }
+  payApply(r);
+}
+async function payPoll(k) {
+  if (PAY.poll[k]) return; const p = payGet("landsight.paypend")[k]; if (!p) return;
+  PAY.poll[k] = true; PAY.busy[k] = "waiting"; const r0 = R[state.loc]; if (r0 && payKey(r0) === k) payApply(r0);
+  for (let i = 0; i < 40; i++) {   // ~2 min: webhook Paddle zwykle dochodzi w kilka sekund, a serwer i tak pyta Paddle API
+    try { const res = await fetch(`${payBase()}/v1/unlock/status?txn=${encodeURIComponent(p.txn)}&claim=${encodeURIComponent(p.claim)}`);
+      if (res.status === 404) break;
+      const s = await res.json();
+      if (s.status === "paid" && s.token) { const u = payGet("landsight.unlock"); u[k] = { token: s.token, exp: s.exp, txn: p.txn, claim: p.claim }; paySet("landsight.unlock", u);
+        const pend = payGet("landsight.paypend"); delete pend[k]; paySet("landsight.paypend", pend); PAY.busy[k] = ""; PAY.err[k] = "";
+        break; } } catch (e) {}
+    await new Promise(z => setTimeout(z, 3000));
+  }
+  PAY.poll[k] = false; if (PAY.busy[k] === "waiting") { PAY.busy[k] = ""; PAY.err[k] = "pending"; }
+  const r = R[state.loc]; if (r && payKey(r) === k) renderVerdict(r);
+}
+async function payFull(r) {   // pełny raport z serwera: liczony raz (Cloud Storage), potem z cache; zapis jako plik JSON
+  const k = payKey(r), bk = k + ":full"; PAY.busy[bk] = true; PAY.err[bk] = ""; payApply(r);
+  try {
+    let res;
+    for (let i = 0; i < 40; i++) {
+      res = await fetch(payBase() + "/v1/report", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + payToken(r) }, body: JSON.stringify({ lat: r.lat, lon: r.lon, label: String(locName(r.id) || "").slice(0, 150) || null }) });
+      if (res.status !== 409) break; await new Promise(z => setTimeout(z, 15000));   // inna instancja właśnie liczy ten raport
+    }
+    if (res.status === 402) { const u = payGet("landsight.unlock"); delete u[k]; paySet("landsight.unlock", u); throw new Error("expired"); }
+    if (!res.ok) throw new Error("full");
+    const blob = await res.blob(), a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `landsight-${k}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+  } catch (e) { PAY.err[bk] = e.message === "expired" ? "expired" : "full"; }
+  PAY.busy[bk] = false; if (state.loc === r.id) renderVerdict(r);
+}
 function renderVerdictNow(r) {
   const el = $("verdict"); if (!el || !r || state.loc !== r.id) return;
+  payApply(r); const lock = payLocked(r);
   // pozycje bez danych na końcu listy: na górze to, co wiemy
   el.hidden = false; const I0 = byStage(verdictItems(r)), I = I0.map((x, n) => [x, n]).sort((a, b) => stageOf(a[0].k) - stageOf(b[0].k) || (a[0].st === "na") - (b[0].st === "na") || a[1] - b[1]).map(a => a[0]), nb = I.filter(i => i.st === "bad").length, nw = I.filter(i => i.st === "warn").length, wait = I.some(i => i.st === "wait");
   const head = nb ? ["bad", t("vd.headBad", { a: tn("vd.nBad", nb) + (nw ? t("vd.and") + tn("vd.nWarn", nw) : "") })] : nw ? ["warn", t("vd.headWarn", { a: tn("vd.nWarn", nw) })] : ["good", t("vd.headOk")];
@@ -2764,6 +2851,7 @@ function renderVerdictNow(r) {
     const rk = { bad: 0, warn: 1, na: 2 }, need = [...new Set(L.filter(i => i.st in rk).sort((a, b) => rk[a.st] - rk[b.st]).map(i => i.k))].filter(k => DICT[LANG]["chk." + k]).map(k => t("chk." + k));
     if (sk === "time") need.push(t("chk.docs"), t("chk.visit"));
     const c = st => L.filter(i => i.st === st).length;
+    if (lock && n > 0) return `<section class="vd-stage locked"><header><span class="vd-n">${n + 1}</span><div><h4>${esc(t("st." + sk))}</h4><p>${esc(t("st." + sk + "Sub"))}</p></div><span class="vd-cnt"><span>${esc(tn("pay.items", L.length))}</span></span></header><p class="vd-lock">${esc(t("pay.stLocked"))} <a href="#pay" data-sec="pay">${esc(t("pay.how"))}</a></p></section>`;
     return `<section class="vd-stage"><header><span class="vd-n">${n + 1}</span><div><h4>${esc(t("st." + sk))}</h4><p>${esc(t("st." + sk + "Sub"))}</p></div><span class="vd-cnt">${["bad", "warn"].filter(c).map(st => `<span class="${st}">${esc(t("vd.s." + st))}: ${fmt0(c(st))}</span>`).join("")}</span></header>` +
       `<div class="vd-cols"><div><h5>${esc(t("st.seen"))}</h5><ul class="vd-list">${L.map(li).join("")}</ul></div>` +
       `<div class="vd-self"><h5>${esc(t("st.self"))}</h5>${need.length ? `<ul>${need.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="muted">${esc(t("st.selfNone"))}</p>`}</div></div></section>`; }).join("");
@@ -3496,6 +3584,7 @@ const apiReady = (async () => {
   // API tylko w wersji z backendem (build z LANDSIGHT_API=1); tam ten sam Worker serwuje stronę, więc bez sprawdzania /api/health (~1 s)
   API = !!(window.LS_CONFIG && window.LS_CONFIG.api);
   document.documentElement.classList.toggle("has-api", API);
+  payInit();
 })();
 let dynToken = 0, lastReq = null, engine = null;
 // zapis gotowych raportów w przeglądarce (IndexedDB); przy braku dostępu działa tylko pamięć strony
@@ -3812,7 +3901,7 @@ function pdfSecOpen(on) {
   if (on) { const f = box.querySelector("input:not(:disabled)"); if (f) f.focus(); }
 }
 async function exportPdf() {
-  const btn = $("pdf"), r = R[state.loc]; if (!r || comp.id !== r.id) return;
+  const btn = $("pdf"), r = R[state.loc]; if (!r || comp.id !== r.id || payLocked(r)) return;
   btn.disabled = true; btn.textContent = t("pdf.busy");
   pdfSecOpen(false);
   const on = Object.fromEntries(PDF_SEC.map(k => [k, pdfOn(k)]));
