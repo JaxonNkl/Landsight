@@ -47,6 +47,11 @@ jobs:
       - if: steps.osmbuild.outputs.ok == 'true'
         uses: actions/cache/save@v4
         with: { path: "${{ runner.temp }}/osm", key: "osm-index-v4-${{ steps.week.outputs.w }}" }
+      # nowy indeks się nie zbudował (Geofabrik bywa za wolny): indeks z poprzedniego tygodnia zamiast wdrożenia bez indeksu
+      # (bez indeksu dojazd, linie, przyroda i usługi zależą od publicznych serwerów Overpass, które często nie odpowiadają)
+      - if: steps.check.outputs.ok == 'true' && steps.osmcache.outputs.cache-hit != 'true' && steps.osmbuild.outputs.ok != 'true'
+        uses: actions/cache/restore@v4
+        with: { path: "${{ runner.temp }}/osm", key: "osm-index-v4-none", restore-keys: "osm-index-v4-" }
       # mapy hałasu GIOŚ: indeks buduje noise.yml (długo, raz w miesiącu); tu tylko najnowszy z cache
       - if: steps.check.outputs.ok == 'true'
         uses: actions/cache/restore@v4

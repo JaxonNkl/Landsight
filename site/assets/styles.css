@@ -1072,3 +1072,17 @@ html.xpl-on{overflow:hidden}
 .hi-img polygon{fill:none;stroke:#FFD60A;stroke-width:1.6;vector-effect:non-scaling-stroke}
 .hi-y{font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){.hi-img{transition:none}.hi-strip button:hover .hi-img{transform:none}}
+
+/* objaśnienia zwinięte pod „Jak to czytać?” (why() w app.js) */
+.why{margin-top:12px;font-size:13.5px;color:var(--ink-2)}
+.why summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:7px;color:var(--accent);font-weight:550;border-radius:6px}
+.why summary::-webkit-details-marker{display:none}
+.why summary::before{content:"+";display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid currentColor;font:600 13px/1 var(--f-body);transition:transform var(--t-fast) var(--ease-in)}
+.why[open] summary::before{transform:rotate(45deg)}
+.why summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.why p{margin:8px 0 0;padding:12px 14px;border-radius:8px;background:var(--sunk);line-height:1.5}
+@media (prefers-reduced-motion:reduce){.why summary::before{transition:none}}
+/* nagłówek karty „W skrócie”: tekst w kolorze atramentu, a ocena tylko jako kropka (czerwony duży napis straszył bardziej niż trzeba) */
+.report-overview .br-head.bad,.report-overview .br-head.warn,.report-overview .br-head.good{color:var(--ink)}
+.report-overview .br-head::before{content:"";display:inline-block;width:.42em;height:.42em;margin-right:.32em;border-radius:50%;vertical-align:.14em;background:var(--ink-3)}
+.report-overview .br-head.bad::before{background:var(--bad)}.report-overview .br-head.warn::before{background:var(--warn)}.report-overview .br-head.good::before{background:var(--good)}
