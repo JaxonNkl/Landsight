@@ -2594,7 +2594,7 @@ function rnSpy() {
   rnTargets().forEach(([a]) => a === cur ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"));
   if (cur && cur !== RN.cur) { RN.cur = cur; const n = $("rnav"), x = cur.offsetLeft - n.clientWidth / 2 + cur.offsetWidth / 2; n.scrollTo({ left: x, behavior: "smooth" }); }
 }
-// „W skrócie” pod tytułem: zdjęcie działki, najważniejsze punkty listy kontrolnej i ocena łączna
+// „Werdykt w 30 sekund” pod tytułem: zdjęcie działki, opis miejsca, trzy kolumny (plus / uwaga / do sprawdzenia) i kompletność źródeł
 const BRIEF = {};
 // zamiast czarnego prostokąta „Wczytywanie scen…”: zdjęcie działki z karty „W skrócie” (ten sam kadr co start mapy), dopóki mapa się nie wczyta
 function mapPoster(r) {
@@ -2618,8 +2618,6 @@ function briefPhoto(r) {
 function renderBrief(r, I, head, wait) {
   const el = $("brief"); if (!el) return;
   const ic = { good: "✓", warn: "!", bad: "✕", wait: "…", na: "–" }, rank = { bad: 0, warn: 1 };
-  let top = I.filter(i => i.st === "bad" || i.st === "warn").sort((a, b) => rank[a.st] - rank[b.st]).slice(0, 3);   // I już w kolejności celu (byIntent), sort jest stabilny
-  if (!top.length) top = I.filter(i => i.st === "good").slice(0, 3);
   const B = briefPhoto(r) || {};
   if (!B.url && !B.previewRequested && r.years.length && BRIEF[r.id]) {
     const file = `rgb_${r.years[r.years.length - 1].year}.jpg`;
@@ -2635,15 +2633,44 @@ function renderBrief(r, I, head, wait) {
     : B.preview ? `<img src="${esc(B.preview)}" alt="${esc(t("br.satellite"))}"><i class="br-pin" style="left:${Number(r.pin[0]) * 100}%;top:${Number(r.pin[1]) * 100}%"></i>`
     : B.failed ? `<span class="br-unavailable">${esc(t("br.unavailable"))}</span>` : `<div class="skel br-skel" aria-hidden="true"><i></i></div>`;
   const caption = B.url ? t(B.poly ? "br.parcel" : "br.place") : B.preview ? t("br.satellite") : "";
+  // trzy kolumny: co na plus, na co zwrócić uwagę (z linkami do paneli), co sprawdzić samodzielnie przed decyzją
+  const plus = I.filter(i => i.st === "good").slice(0, 4), risk = I.filter(i => i.st === "bad" || i.st === "warn").sort((a, b) => rank[a.st] - rank[b.st]);
+  const chk = v30Chk(I);
+  const li = i => { const d = detailOf(i.k) || "verdict"; return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><a href="#${d}" data-sec="${d}"><b>${esc(t("vd.k." + i.k))}</b></a><span>${esc(i.txt)}</span></div></li>`; };
+  const col = (k, body) => `<div class="v30-col v30-${k}"><h3>${esc(t("v30." + k))}</h3>${body}</div>`;
+  const cols = col("plus", plus.length ? `<ul class="br-top">${plus.map(li).join("")}</ul>` : `<p class="muted">${esc(t(wait ? "vd.wait" : "v30.plusNone"))}</p>`) +
+    col("warn", risk.length ? `<ul class="br-top">${risk.slice(0, 4).map(li).join("")}</ul>${risk.length > 4 ? `<a class="v30-more" href="#verdict" data-sec="verdict">${esc(t("v30.more", { n: fmt0(risk.length - 4) }))}</a>` : ""}` : `<p class="muted">${esc(t(wait ? "vd.wait" : "v30.warnNone"))}</p>`) +
+    col("check", `<ul class="v30-chk">${chk.map(c => `<li>${esc(c)}</li>`).join("")}</ul>`);
+  // pasek kompletności: gotowe / w toku / problem źródła (z „Spróbuj ponownie”)
+  const K = kpiOf(I), bad = I.filter(i => i.st === "na"), pc = n => (K.n ? n / K.n * 100 : 0).toFixed(2);
+  const status = `<div class="v30-status"><span class="v30-sl">${esc(t("v30.stTitle"))}</span><div class="v30-bar" role="img" aria-label="${esc(t("v30.stAria", { d: fmt0(K.d), n: fmt0(K.n) }))}"><i class="ok" style="width:${pc(K.d)}%"></i><i class="wait" style="width:${pc(K.wait)}%"></i><i class="na" style="width:${pc(K.na)}%"></i></div>` +
+    `<span class="v30-leg"><span class="ok">${esc(t("v30.st.ok", { n: fmt0(K.d) }))}</span>${K.wait ? `<span class="wait">${esc(t("v30.st.wait", { n: fmt0(K.wait) }))}</span>` : ""}${K.na ? `<span class="na">${esc(t("v30.st.na", { n: fmt0(K.na) }))}: ${bad.map(i => esc(t("vd.k." + i.k)) + (i.retry ? retryBtn(i.retry) : "")).join(", ")}</span>` : ""}</span></div>`;
   $("report-overview").hidden = false;
   el.hidden = false;
   el.innerHTML = `<a class="br-photo" href="#stage" data-br="map" aria-label="${esc(t("rn.map"))}">${photo}${caption ? `<span class="br-cap">${esc(caption)}</span>` : ""}</a>
-    <div class="br-main"><div class="br-row"><span class="br-label">${esc(t("br.next." + intent()))}</span><div class="intent intent-s" role="radiogroup" data-intent aria-label="${esc(t("int.label"))}">${["plot", "home"].map(v => `<button type="button" role="radio" data-int="${v}">${esc(t("int.s." + v))}</button>`).join("")}</div></div><h2 class="br-head ${head[0]}">${esc(head[1])}${wait ? ` <span class="muted">${esc(t("vd.wait"))}</span>` : ""}</h2>
-      <ul class="br-top">${top.map(i => { const d = detailOf(i.k) || "verdict"; return `<li class="${i.st}"><span class="vd-ic" aria-hidden="true">${ic[i.st]}</span><div><a href="#${d}" data-sec="${d}"><b>${esc(t("vd.k." + i.k))}</b></a><span>${esc(i.txt)}</span></div></li>`; }).join("")}</ul>
-      <div class="br-links"><a href="#verdict" data-br="list">${esc(t("br.all", { n: I.length }))} <span aria-hidden="true">↗</span></a><a href="#stage" data-br="map">${esc(t("rn.map"))} <span aria-hidden="true">↓</span></a></div></div>`;
+    <div class="br-main"><div class="br-row"><span class="br-label">${esc(t("v30.title"))}</span><div class="intent intent-s" role="radiogroup" data-intent aria-label="${esc(t("int.label"))}">${["plot", "home"].map(v => `<button type="button" role="radio" data-int="${v}">${esc(t("int.s." + v))}</button>`).join("")}</div></div><h2 class="br-head ${head[0]}">${esc(head[1])}</h2>
+      <p class="v30-lead">${esc(v30Lead(I, wait))}</p>
+      <div class="br-links"><a href="#verdict" data-br="list">${esc(t("br.all", { n: I.length }))} <span aria-hidden="true">↓</span></a><a href="#stage" data-br="map">${esc(t("rn.map"))} <span aria-hidden="true">↓</span></a></div></div>
+    <div class="v30-cols">${cols}</div>${status}`;
   el.querySelectorAll("[data-sec]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.sec); });
   bindIntent(el);
   el.querySelectorAll("[data-br]").forEach(a => a.onclick = e => { e.preventDefault(); goSec(a.dataset.br === "map" ? "v-demo-map" : "verdict"); });
+}
+// opis miejsca w jednym, dwóch zdaniach: co trzeba wyjaśnić, co jest na plus (nazwy z listy kontrolnej, bez ocen liczbowych)
+const lcName = k => { const n = t("vd.k." + k); return LANG === "pl" && n[1] && n[1] === n[1].toLowerCase() ? n[0].toLowerCase() + n.slice(1) : n; };
+const listOf = ks => { const a = ks.map(lcName); return a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + t("v30.and") + a[a.length - 1]; };
+// co sprawdzić samodzielnie: do trzech pozycji z ryzykiem, uwagą albo bez danych, plus księga wieczysta i wizja lokalna
+function v30Chk(I) {
+  const rk = { bad: 0, warn: 1, na: 2 }, ks = I.filter(i => i.st in rk).sort((a, b) => rk[a.st] - rk[b.st]).map(i => i.k);
+  return [...[...new Set(ks)].filter(k => DICT[LANG]["chk." + k]).slice(0, 3).map(k => t("chk." + k)), t("chk.docs"), t("chk.visit")];
+}
+function v30Lead(I, wait) {
+  const bad = I.filter(i => i.st === "bad").map(i => i.k), warn = I.filter(i => i.st === "warn").map(i => i.k), good = I.filter(i => i.st === "good").map(i => i.k);
+  const S = [bad.length ? t("v30.leadBad", { list: listOf(bad.slice(0, 3)) }) + (warn.length ? " " + t("v30.leadAlso", { list: listOf(warn.slice(0, 3)) }) : "")
+    : warn.length ? t("v30.leadWarn", { list: listOf(warn.slice(0, 4)) }) : wait ? "" : t("v30.leadOk")];
+  if (good.length) S.push(t("v30.leadPlus", { list: listOf(good.slice(0, 3)) }));
+  if (wait) S.push(t("v30.leadWait"));
+  return S.filter(Boolean).join(" ");
 }
 // zamiast jednej liczby: ile poważnych ryzyk i spraw do sprawdzenia oraz jaką część listy kontrolnej udało się sprawdzić
 function kpiOf(I) {
@@ -2651,9 +2678,8 @@ function kpiOf(I) {
   return { nb: c("bad"), nw: c("warn"), n, d, na: c("na"), wait: c("wait"), pct: n ? Math.round(d / n * 100) : 0 };
 }
 function renderKpis(I) {
-  const el = $("kpis"); if (!el) return; const k = kpiOf(I);
-  const sub = k.wait ? t("kpi.wait", { n: fmt0(k.wait) }) : k.na ? t("kpi.na", { n: fmt0(k.na) }) : t("kpi.all");
-  el.innerHTML = `<div class="kpi"><small>${esc(t("kpi.done"))}</small><b class="num">${fmt0(k.d)}<i>/${fmt0(k.n)}</i></b><div class="kpi-bar" role="img" aria-label="${esc(t("kpi.pct", { p: fmt0(k.pct) }))}"><i style="width:${k.pct}%"></i></div><span>${esc(sub)}</span></div>` + fitTile(fitOf(I));
+  const el = $("kpis"); if (!el) return;
+  el.innerHTML = fitTile(fitOf(I));   // kompletność listy jest w pasku stanu „Werdyktu w 30 sekund”
   const b = $("fit-open"); if (b) b.onclick = () => { FITW.open = !FITW.open; renderFitW(); };
   renderFitW();
 }
@@ -3818,6 +3844,11 @@ async function exportPdf() {
       para(t("pdf.permits", { v: pmx.items.length ? `${pmx.items.length} (${PM_GROUPS.filter(g => cnt[g[0]]).map(g => `${t("pm.g." + g[0])}: ${cnt[g[0]]}`).join(", ")})` : "0" }), M, W, 8.5, C.ink2); }
     const lsx = LST[r.id], clx = CLIM[r.id];
     const vdx = byIntent(verdictItems(r)).map(i => i.st === "wait" ? { ...i, st: "na", txt: t("pdf.notChecked") } : i);
+    if (vdx.length) {   // werdykt w 30 sekund: opis miejsca i to, co trzeba sprawdzić samodzielnie
+      y += 1; para(t("v30.title"), M, W, 9, C.ink, "bold"); y += 0.4; para(v30Lead(vdx, false), M, W, 8.5, C.ink2); y += 0.8;
+      para(t("v30.check"), M, W, 8.5, C.ink, "bold"); y += 0.3;
+      v30Chk(vdx).forEach((c, i) => { font(8, "normal"); const L = doc.splitTextToSize(c, W - 5); need(L.length * lh(8)); font(8, "bold", C.ink3); doc.text(`${i + 1}.`, M, y + lh(8) * 0.75); font(8, "normal", C.ink2); doc.text(L, M + 5, y + lh(8) * 0.75); y += L.length * lh(8) + 0.4; });
+      y += 1.5; }
     if (vdx.length) { y += 1; para(t("pdf.verdict"), M, W, 9, C.ink, "bold"); y += 0.6;
       vdx.forEach(i => {   // kropka w kolorze statusu, pogrubiona nazwa i status, potem opis
         const col = i.st === "bad" ? C.bad : i.st === "warn" ? C.warn : i.st === "good" ? C.good : C.ink3, head = `${t("vd.k." + i.k)} · ${t("vd.s." + i.st)}: `;
