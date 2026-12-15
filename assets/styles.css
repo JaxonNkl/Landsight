@@ -766,6 +766,9 @@ button.link{border:0;background:none;padding:0;color:var(--accent);font:inherit;
 .rd-tab td:nth-child(2){color:var(--ink-2)}
 .rd-tab td.r{text-align:right;white-space:nowrap;padding-right:0;font-weight:600}
 .rd-tab tr:first-child td{border-top:0}
+.rd-tab td.mono{font-weight:600;white-space:nowrap;width:1%}
+.eg-meta td:first-child{color:var(--ink-3);white-space:nowrap;width:1%}
+.eg-meta td:nth-child(2){color:var(--ink);overflow-wrap:anywhere}
 /* ukształtowanie działki */
 .sl-wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start;margin-top:14px}
 @media (max-width:760px){.sl-wrap{grid-template-columns:minmax(0,1fr)}}

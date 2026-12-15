@@ -317,8 +317,8 @@ const el = $("d-mark"); if (!el || !r || state.loc !== r.id) return;
 // cel wizyty: "plot" (działka pod budowę: plan, dojazd, media, teren najpierw) albo "home" (dom lub mieszkanie: ryzyka i życie w okolicy najpierw);
 // zmienia kolejność grup raportu, paska sekcji i listy kontrolnej oraz nagłówek karty „W skrócie”; powódź i osuwiska zawsze na początku
 const INT = {
-  plot: { g: ["g-plot", "g-law", "g-env", "g-sun", "g-green"], k: ["flood", "slide", "mpzp", "pog", "access", "media", "terrain", "power", "permits", "nature", "noise", "privacy", "sun", "air", "amen", "view", "heat", "green"] },
-  home: { g: ["g-env", "g-sun", "g-law", "g-plot", "g-green"], k: ["flood", "slide", "noise", "privacy", "air", "power", "amen", "sun", "permits", "mpzp", "pog", "nature", "access", "view", "green", "heat", "terrain", "media"] } };
+  plot: { g: ["g-plot", "g-law", "g-env", "g-sun", "g-green"], k: ["flood", "slide", "mpzp", "pog", "land", "access", "media", "terrain", "power", "permits", "nature", "noise", "privacy", "sun", "air", "amen", "view", "heat", "green"] },
+  home: { g: ["g-env", "g-sun", "g-law", "g-plot", "g-green"], k: ["flood", "slide", "noise", "privacy", "air", "power", "amen", "sun", "permits", "mpzp", "pog", "land", "nature", "access", "view", "green", "heat", "terrain", "media"] } };
 const intent = () => ls.get("landsight.intent") === "home" ? "home" : "plot";
 // objaśnienia metody i „jak czytać” zwinięte pod jednym przyciskiem: wynik zostaje na wierzchu, panel jest krótszy (zwłaszcza na telefonie)
 const why = (txt, k = "why.read") => `<details class="why"><summary>${esc(t(k))}</summary><p>${esc(txt)}</p></details>`;
@@ -515,7 +515,7 @@ async function selectLoc(id, force) {
   state.yi = r.years.length - 1; { const pc = plotCam(r); state.zoom = Math.min(6, pc.f); state.cx = pc.gx; state.cy = pc.gy; } stopPlay(); if (GL && GL.ready) { glSetLoc(r); glFlyIn(); }
   if (state.layer === "event" && !r.event) state.layer = "rgb";
   document.querySelectorAll("#loc-chips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.loc === id));
-  assemble(); renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPog(r); loadRoad(r); loadSlope(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); loadPriv(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
+  assemble(); renderReport(r); renderLayers(r); if (!GL) loadAerial(r, 1024); loadMpzp(r); loadPog(r); loadEgib(r); loadRoad(r); loadSlope(r); loadPermits(r); lazyLst(r); loadClimate(r); loadAir(r); loadView(r); loadSlide(r); loadOsm(r); loadSun(r); loadPriv(r); if (window.proj4) loadAerTime(r); renderMedia(r); if (!/^#r-/.test(location.hash) || location.hash === "#" + id) loadMedia(r);
   if (API) setTimeout(() => { if (state.loc === id) (T3MOD = T3MOD || import("./terrain3d.js")).then(m => m.warmTerrain(r), () => { T3MOD = null; }); }, 4000);   // LiDAR do widoku 3D z wyprzedzeniem, gdy reszta raportu już się wczytuje   // przy linku do raportu demo w tle nie odpytuje powiatów; zdjęcie lotnicze zamawiamy od razu, równolegle z warstwami
   $("loading").hidden = false; mapPoster(r); comp = { id };
   const grays = ["landcover", "water", "dem", "flood", "heat", "change"].concat(r.event ? ["event"] : [], r.isok ? ["isok_haz", "isok_hist"] : []);
@@ -903,7 +903,7 @@ const skel = txt => `<div class="skel" role="status"><p class="muted">${esc(txt)
 const retryBtn = k => ` <button type="button" class="retry" data-retry="${k}">${esc(t("retry"))}</button>`;
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-retry]"); if (!b) return; e.preventDefault();
-  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm], sun: [SUNS, loadSun], priv: [PRIV, privRetry], air: [AIR, loadAir], pog: [POG, loadPog], road: [ROAD, loadRoad], slope: [SLOPE, loadSlope] }[b.dataset.retry];
+  const r = R[state.loc], d = { mpzp: [MPZP, loadMpzp], permits: [PERMITS, loadPermits], lst: [LST, loadLst], clim: [CLIM, loadClimate], view: [VIEW, loadView], slide: [SLIDE, loadSlide], media: [MEDIA, loadMedia], osm: [OSM, loadOsm], sun: [SUNS, loadSun], priv: [PRIV, privRetry], air: [AIR, loadAir], pog: [POG, loadPog], egib: [EGIB, loadEgib], road: [ROAD, loadRoad], slope: [SLOPE, loadSlope] }[b.dataset.retry];
   if (!r || !d) return; b.disabled = true; delete d[0][r.id]; d[1](r); renderVerdict(r);
 });
 function renderMpzp(r) {
@@ -918,13 +918,17 @@ function renderMpzp(r) {
     if (d.zones.length > 1) h += `<p class="mp-more">${esc(t("mp.alsoNear"))} ${d.zones.slice(1).map(q => `<span class="mono">${esc(q.symbol)}</span> ${esc(q.desc)}`).join(" · ")}</p>`;
   }
   if (d.plan) {
-    const p = d.plan, meta = [p.resolution && t("mp.res", { n: p.resolution }), p.date].filter(Boolean).join(", ");
+    const p = d.plan, meta = [p.resolution && t("mp.res", { n: p.resolution }), p.date, p.from && p.from !== p.date && t("mp.from", { d: p.from })].filter(Boolean).join(", ");
     h += `<div class="mp-plan"><span class="k">${esc(t("mp.plan"))}</span><span>${esc(p.name)}${meta ? ` <span class="muted">(${esc(meta)})</span>` : ""}</span></div>`;
-    const links = [p.text && `<a href="${esc(p.text)}" target="_blank" rel="noopener">${esc(t("mp.text"))} ↗</a>`, p.drawing && `<a href="${esc(p.drawing)}" target="_blank" rel="noopener">${esc(t("mp.drawing"))} ↗</a>`].filter(Boolean);
+    const lk = (u, k) => u && /^https?:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t(k))} ↗</a>` : "";
+    const links = [lk(p.text, "mp.text"), lk(p.drawing, "mp.drawing"), lk(p.legend, "mp.legend"), lk(p.bip, "mp.bip")].filter(Boolean);
     if (links.length) h += `<div class="mp-links">${links.join("")}</div>`;
     if (!z) h += `<p class="mp-info">${esc(t("mp.noZone"))}</p>`;
+    if (p.source === "ru") h += `<p class="mp-more">${esc(t("mp.srcRu"))}</p>`;
   }
-  if (!z && !d.plan) h += `<p class="mp-info">${esc(t({ none: "mp.none", no_service: "mp.noService" }[d.status] || "mp.unavailable"))}${d.status === "none" || d.status === "no_service" ? "" : retryBtn("mpzp")}</p>`;
+  if (d.others && d.others.length) h += `<p class="mp-more">${esc(t("mp.others"))} ${d.others.map(q => esc(q.name) + (q.resolution || q.date ? ` <span class="muted">(${esc([q.resolution, q.date].filter(Boolean).join(", "))})</span>` : "")).join(" · ")}</p>`;
+  if (d.drafts && d.drafts.length) h += `<p class="mp-more">${esc(t("mp.drafts"))} ${d.drafts.map(q => esc(q.name)).join(" · ")}</p>`;
+  if (!z && !d.plan) h += `<p class="mp-info">${esc(t({ none: "mp.none", no_service: "mp.noService", drawn: "mp.drawn" }[d.status] || "mp.unavailable"))}${["none", "no_service", "drawn"].includes(d.status) ? "" : retryBtn("mpzp")}</p>`;
   h += `<div class="mp-foot"><a href="#" id="mp-map">${esc(t("mp.showMap"))}</a><span>${esc(t("mp.disclaimer"))}</span></div>`;
   b.innerHTML = h; renderVerdict(r);
   $("mp-map").onclick = e => { e.preventDefault(); setLayer("mpzp"); $("stage").scrollIntoView({ behavior: "smooth", block: "center" }); };
@@ -1074,6 +1078,73 @@ function renderRoad(r) {
   let h = `<p class="vw-head"><b>${esc(v.txt)}</b> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></p>`;
   if (list.length) h += `<table class="rd-tab"><tbody>${list.map(q => `<tr><td>${esc(q.name || t("rd.noName"))}</td><td>${esc([t("rd.k." + q.kind), q.surf && t("rd.s." + q.surf), q.priv && t("rd.priv")].filter(Boolean).join(", "))}</td><td class="r">${q.d < 0.5 ? esc(t("rd.cross")) : fmt0(q.d) + " m"}</td></tr>`).join("")}</tbody></table>`;
   h += `${why(t("rd.law"), "why.check")}<div class="mp-foot"><span>${esc(t(st.plot ? "rd.srcPlot" : "rd.srcPt", { d: st.t ? dateFmt(st.t.slice(0, 10)) : "—" }))}</span></div>`;
+  b.innerHTML = h;
+}
+// ---------- ewidencja gruntów (EGiB): użytek i klasa gleby z KIEG GUGiK (CORS, dane starostw, więc działa też bez API) ----------
+// GetFeatureInfo warstwy `uzytki` zwraca działkę w punkcie: pole ewidencyjne, grupę rejestrową i listę klasoużytków („RVI,RIVa”,
+// „SRV” = sad na gruncie ornym kl. V, „Bi”). Część powiatów (np. Warszawa) nie udostępnia użytków: pola są puste.
+const KIEG = "https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaEwidencjiGruntow", EGIB = {};
+const EG_U = ["Wsr", "Br", "Ba", "Bi", "Bp", "Bz", "Ls", "Lz", "Ps", "dr", "Tk", "Ti", "Tp", "Tr", "Wm", "Wp", "Ws", "R", "Ł", "S", "W", "N", "B", "K"];
+const EG_AG = ["R", "Ł", "Ps", "S", "Br", "Wsr", "W", "Lz"], EG_BUILT = ["B", "Ba", "Bi", "Bp", "Bz"], EG_BEST = ["I", "II", "IIIa", "IIIb", "III"];
+const EG_CLS = /^(.*?)(VIz|VI|V|IV[ab]?|III[ab]?|II|I)?$/;
+const egKey = u => "eg.u." + (u === "Ł" ? "Lq" : u);
+function egParse(code) {
+  const m = code.match(EG_CLS), head = m[1].replace(/[-\s]/g, ""), u = EG_U.find(k => head.startsWith(k)) || head;
+  return { code, u, base: head.slice(u.length), cls: m[2] || "" };
+}
+function egName(p) {
+  const nm = u => t(egKey(u)) !== egKey(u) ? t(egKey(u)) : u;
+  const on = p.base && "eg.b." + (p.base === "Ł" ? "Lq" : p.base);   // podłoże sadu, gruntu zabudowanego itd.: grunt orny, łąka, pastwisko
+  return nm(p.u) + (p.base ? " " + (t(on) !== on ? t(on) : t("eg.on", { b: nm(p.base).toLowerCase() })) : "") + (p.cls ? ", " + t("eg.cls", { c: p.cls }) : "");
+}
+async function loadEgib(r) {
+  if (!window.proj4 || EGIB[r.id]) return renderEgib(r);
+  const st = EGIB[r.id] = { busy: true }; renderEgib(r);
+  try {
+    const [x, y] = plotPt2180(r), d = 1;   // okno 2 × 2 m, piksel w środku: działka pod pinezką
+    const q = `${KIEG}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=uzytki&QUERY_LAYERS=uzytki&STYLES=&CRS=EPSG:2180&BBOX=${(y - d).toFixed(2)},${(x - d).toFixed(2)},${(y + d).toFixed(2)},${(x + d).toFixed(2)}&WIDTH=5&HEIGHT=5&I=2&J=2&INFO_FORMAT=text/html&FEATURE_COUNT=1&FORMAT=image/png`;
+    const res = await fetch(q, { signal: AbortSignal.timeout(25000) }); if (!res.ok) throw new Error("kieg " + res.status);
+    const doc = new DOMParser().parseFromString(await res.text(), "text/html"), o = {};
+    const tb = doc.querySelector("table"); if (tb) for (const tr of tb.querySelectorAll("tr")) { const c = tr.querySelectorAll("td,th"); if (c.length === 2) o[c[0].textContent.trim()] = c[1].textContent.trim(); }
+    const g = re => { const k = Object.keys(o).find(k => re.test(k)); return k ? o[k] : ""; };
+    const split = v => v.split(/[,;]\s*/).map(s => s.trim()).filter(Boolean);
+    const U = split(g(/oznaczenie użytku/i)), K = split(g(/oznaczenie konturu/i));
+    const codes = K.length && U.length && K.every(k => /^(VIz|VI|V|IV[ab]?|III[ab]?|II|I)$/.test(k)) ? K.map((k, i) => (U[i] || U[0]) + k) : K.length ? K : U;
+    Object.assign(st, { ok: true, id: g(/identyfikator działki/i), area: parseFloat(g(/^pole/i).replace(",", ".")), group: g(/grupa rejestrowa/i),
+      powiat: g(/^powiat/i), date: g(/data publikacji/i), parts: [...new Set(codes)].map(egParse) });
+  } catch (e) { st.error = true; setTimeout(() => { if (EGIB[r.id] === st) delete EGIB[r.id]; }, 60000); }
+  st.busy = false;
+  if (state.loc === r.id) { renderEgib(r); renderVerdict(r); }
+}
+// grunty rolne w granicach miast: ustawy o ochronie gruntów rolnych i leśnych co do zasady się nie stosuje (art. 5b);
+// miasto poznajemy po rodzaju jednostki w identyfikatorze TERYT działki (_1 gmina miejska, _4 miasto w gminie miejsko-wiejskiej, _8/_9 dzielnice)
+const egCity = st => /^\d{6}_[1489]\./.test(st.id || "");
+function egibVerdict(r) {
+  const st = EGIB[r.id];
+  if (!st || st.busy) return { k: "land", st: "wait", txt: t("eg.wait") };
+  if (!st.ok) return { k: "land", st: "na", txt: t("eg.err"), retry: "egib" };
+  const P = st.parts, c = P.map(p => p.code).join(", "), any = f => P.some(f);
+  if (!P.length) return { k: "land", st: "na", txt: t("eg.noData") };
+  if (any(p => p.u === "Ls")) return { k: "land", st: "bad", txt: t("vd.egForest", { c }) };
+  if (any(p => EG_AG.includes(p.u))) return egCity(st) ? { k: "land", st: "good", txt: t("vd.egAgCity", { c }) }
+    : { k: "land", st: "warn", txt: t(any(p => EG_AG.includes(p.u) && EG_BEST.includes(p.cls)) ? "vd.egAgBest" : "vd.egAg", { c }) };
+  if (any(p => ["dr", "Tk", "Ti", "Tp"].includes(p.u))) return { k: "land", st: "warn", txt: t("vd.egRoad", { c }) };
+  if (any(p => ["Wp", "Ws", "Wm"].includes(p.u))) return { k: "land", st: "warn", txt: t("vd.egWater", { c }) };
+  if (any(p => ["K", "Tr"].includes(p.u))) return { k: "land", st: "warn", txt: t("vd.egOther", { c }) };
+  return { k: "land", st: "good", txt: t(any(p => EG_BUILT.includes(p.u)) ? "vd.egBuilt" : "vd.egFree", { c }) };
+}
+function renderEgib(r) {
+  const el = $("egib"); if (!el || state.loc !== r.id) return;
+  el.hidden = false; const st = EGIB[r.id], b = $("egib-b");
+  if (!st || st.busy) { b.innerHTML = skel(t("eg.wait")); return; }
+  if (!st.ok) { b.innerHTML = `<p class="mp-info">${esc(t("eg.err"))}${retryBtn("egib")}</p>`; return; }
+  const v = egibVerdict(r), grp = +st.group, gk = [1, 2].includes(grp) ? "sp" : [4, 5].includes(grp) ? "gm" : grp === 7 ? "os" : grp === 8 ? "sd" : grp === 9 ? "ko" : grp === 10 ? "wg" : [11, 12].includes(grp) ? "pw" : [13, 14].includes(grp) ? "wj" : "";
+  let h = `<p class="vw-head"><b>${esc(v.txt)}</b> <span class="pill ${v.st}">${esc(t("vd.s." + v.st))}</span></p>`;
+  if (st.parts.length) h += `<table class="rd-tab"><tbody>${st.parts.map(p => `<tr><td class="mono">${esc(p.code)}</td><td>${esc(egName(p))}</td></tr>`).join("")}</tbody></table>`;
+  const rows = [st.id && [t("eg.parcel"), st.id], st.area > 0 && [t("eg.area"), `${fmt(st.area, st.area < 1 ? 4 : 2)} ha (${fmt0(st.area * 1e4)} m²)`],
+    st.group && [t("eg.group"), gk ? `${st.group}: ${t("eg.g." + gk)}${[2, 5, 12, 14].includes(grp) ? ", " + t("eg.uw") : ""}` : st.group]].filter(Boolean);
+  if (rows.length) h += `<table class="rd-tab eg-meta"><tbody>${rows.map(([k, w]) => `<tr><td>${esc(k)}</td><td>${esc(w)}</td></tr>`).join("")}</tbody></table>`;
+  h += `${why(t("eg.law"), "why.check")}<div class="mp-foot"><span>${esc(t("eg.src", { p: st.powiat || "—", d: st.date ? dateFmt(st.date.slice(0, 10)) : "—" }))}</span></div>`;
   b.innerHTML = h;
 }
 // ---------- ukształtowanie działki: spadki z LiDAR NMT 1 m (to samo okno co zbliżenie 3D, więc wspólny cache) ----------
@@ -2456,7 +2527,8 @@ function mpzpVerdict(r) {
   return !mp ? { k: "mpzp", st: "wait", txt: t("mp.loading") }
     : c ? { k: "mpzp", st: c.kind === "house" ? "good" : c.kind === "nobuild" ? "bad" : "warn", txt: `${z.symbol}: ${t("mp.v." + c.kind)}`, go: "mpzp" }
     : mp.plan ? { k: "mpzp", st: "warn", txt: t("vd.mpPlan"), go: "mpzp" }
-    : mp.status === "none" ? { k: "mpzp", st: "warn", txt: t("vd.mpNone") } : { k: "mpzp", st: "na", txt: t("vd.mpNa"), retry: mp.status === "no_service" ? "" : "mpzp" };
+    : mp.status === "none" ? { k: "mpzp", st: "warn", txt: t("vd.mpNone") }
+    : mp.status === "drawn" ? { k: "mpzp", st: "warn", txt: t("vd.mpDrawn"), go: "mpzp" } : { k: "mpzp", st: "na", txt: t("vd.mpNa"), retry: mp.status === "no_service" ? "" : "mpzp" };
 }
 function verdictItems(r) {
   const s = r.scores, m = r.metrics, I = [], cat = k => catsFor(r).find(c => c.k === k), lv = v => v >= 75 ? "good" : v >= 45 ? "warn" : "bad";
@@ -2468,7 +2540,7 @@ function verdictItems(r) {
     : sl.evD <= 250 || sl.hzD <= 100 ? { k: "slide", st: "warn", txt: t("vd.slideNear", { d: fmt0(Math.min(sl.evD, sl.hzD)), n: sl.near }), go: "slide" }
     : sl.near ? { k: "slide", st: "good", txt: t("vd.slideFar", { n: sl.near, d: fmt0(sl.evD) }), go: "slide" }
     : { k: "slide", st: "good", txt: t("vd.slideNone") });
-  I.push(roadVerdict(r));
+  I.push(roadVerdict(r), egibVerdict(r));
   if (API) {
     I.push(mpzpVerdict(r), pogVerdict(r));
     const P = PERMITS[r.id];
@@ -2495,7 +2567,7 @@ function verdictItems(r) {
   return I;
 }
 // panel ze szczegółami pozycji listy kontrolnej (tylko gdy jest na stronie)
-const DETAIL = { privacy: "priv", access: "road", terrain: "slope", pog: "pog", mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green" };
+const DETAIL = { privacy: "priv", access: "road", land: "egib", terrain: "slope", pog: "pog", mpzp: "mpzp", permits: "permits", media: "media", power: "osm", nature: "osm", amen: "osm", noise: "noise", air: "air", sun: "sun", view: "view", heat: "temp-row", green: "g-green" };
 // widoczność bez czytania układu (offsetParent wymuszał reflow przy każdej pozycji listy): atrybut hidden w górę drzewa do raportu
 const shown = el => { for (let e = el; e && e.id !== "v-demo"; e = e.parentElement) if (e.hidden) return false; return !!el; };
 const grpShown = g => !g.classList.contains("rgroup") || [...g.children].some(c => (c.classList.contains("panel") || c.classList.contains("row2")) && !c.hidden);   // jak reguła .rgroup:not(:has(…)) w CSS
@@ -2588,7 +2660,7 @@ function renderKpis(I) {
 // „Dopasowanie” (P1, Land Match Score z PRODUCT_STRATEGY): średnia ważona kryteriów osobistych z pozycji listy kontrolnej (dobrze 100, uwaga 50, źle 0).
 // Brak danych nie liczy się jako zero (kryterium bez wyniku wypada ze średniej i obniża pokrycie); powódź, osuwiska i blokady prawne
 // stoją osobno: dopasowanie ich nie równoważy, tylko wymienia je pod wynikiem
-const FIT = [["quiet", ["noise", "power", "privacy"]], ["sun", ["sun", "view"]], ["green", ["green", "heat", "air", "nature"]], ["services", ["amen"]], ["infra", ["access", "media"]], ["build", ["mpzp", "pog", "terrain", "permits"]]];
+const FIT = [["quiet", ["noise", "power", "privacy"]], ["sun", ["sun", "view"]], ["green", ["green", "heat", "air", "nature"]], ["services", ["amen"]], ["infra", ["access", "media"]], ["build", ["mpzp", "pog", "land", "terrain", "permits"]]];
 const FIT_V = { good: 100, warn: 50, bad: 0 }, FITW = { open: false };
 const fitW = () => { try { const w = JSON.parse(ls.get("landsight.weights") || "null"); return w && typeof w === "object" ? w : null; } catch (e) { return null; } };
 function fitOf(I) {
@@ -3517,7 +3589,7 @@ function genStart(lat, lon, label) {
   if (r) {
     fetchParcel(r).then(p => { r.parcel = p; if (GEN.r === r) loadRoad(r); });   // dojazd liczony od granicy działki
     fetchIsok(r).catch(() => { r.isokErr = true; });
-    loadMpzp(r); loadPog(r); loadAir(r); loadOsm(r);
+    loadMpzp(r); loadPog(r); loadEgib(r); loadAir(r); loadOsm(r);
   }
   GEN.tm = setInterval(genRender, 600); genRender();
 }
@@ -3526,7 +3598,7 @@ function genAdopt(b) {
   const g = GEN.r, f = b.report;
   if (!g || g.id !== f.id) return b;
   const same = g.epsg === f.epsg && g.bounds.every((v, k) => Math.abs(v - f.bounds[k]) < 0.01) && Math.abs(g.pin[0] - f.pin[0]) < 2e-4 && Math.abs(g.pin[1] - f.pin[1]) < 2e-4;
-  if (!same) { [MPZP, POG, ROAD, OSM, BRIEF].forEach(S => { delete S[f.id]; }); return b; }
+  if (!same) { [MPZP, POG, EGIB, ROAD, OSM, BRIEF].forEach(S => { delete S[f.id]; }); return b; }
   const L = { ...b.layers, ...g.layers }; delete g.layers; delete g.stub; delete g.isokErr;
   return { report: Object.assign(g, f), layers: L };
 }
@@ -3535,7 +3607,7 @@ function genItems(g) {
   I.push(P === undefined ? { k: "parcel", st: "wait", txt: t("gen.parcelWait") } : P ? { k: "parcel", st: "info", txt: t("gen.parcel", { n: P.number || P.id, a: fmt0(P.area_m2), c: P.commune || P.region }) } : { k: "parcel", st: "na", txt: t("gen.noParcel") });
   I.push(i ? { k: "isok", st: i.hist_pt ? "bad" : i.haz_pt || i.hist_near > 5 || i.haz_near > 20 ? "warn" : "good", txt: isokWhy(g) } : g.isokErr ? { k: "isok", st: "na", txt: t("gen.isokErr") } : { k: "isok", st: "wait", txt: t("gen.isokWait") });
   if (API) I.push(mpzpVerdict(g));
-  I.push(pogVerdict(g), roadVerdict(g), airVerdict(g));
+  I.push(pogVerdict(g), egibVerdict(g), roadVerdict(g), airVerdict(g));
   if (API) I.push(...osmVerdicts(g));
   return I;
 }
@@ -3628,7 +3700,7 @@ async function renderCmp() {
   const ids = cmpList.get(), reps = (await Promise.all(ids.map(cmpReport)));
   if (!window.proj4) await loadScript("assets/vendor/proj4-2.15.0.js").catch(() => {});
   // dane asynchroniczne dla każdego adresu (te same co w raporcie, bez map GESUT powiatów i LST); wyniki zostają w pamięci strony
-  reps.forEach(r => { if (!r) return; loadSlide(r); loadAir(r); loadPog(r); loadRoad(r); if (API) { loadMpzp(r); loadPermits(r); loadOsm(r); loadSun(r); loadView(r); loadSlope(r); } });
+  reps.forEach(r => { if (!r) return; loadSlide(r); loadAir(r); loadPog(r); loadEgib(r); loadRoad(r); if (API) { loadMpzp(r); loadPermits(r); loadOsm(r); loadSun(r); loadView(r); loadSlope(r); } });
   const ok = reps.filter(Boolean);
   // propozycje do dodania: demo i ostatnie raporty spoza porównania
   const sug = [...LOCS, ...recent.get().filter(x => /^r-\d+-\d+$/.test(x.id)).map(x => x.id)].filter((x, i, a) => a.indexOf(x) === i && !ids.includes(x)).slice(0, 8);
