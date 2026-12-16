@@ -30,6 +30,8 @@ gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member "serviceAc
 secret() {   # nazwa, opis; wartość czytana z terminala bez echa
   gcloud secrets describe "$1" --project "$PROJECT" >/dev/null 2>&1 || gcloud secrets create "$1" --project "$PROJECT" --replication-policy automatic
   read -r -s -p "$2 (Enter = pomiń, zostaje obecna wersja): " v; echo
+  # wklejanie w Cloud Shell (bracketed paste) dokleja ESC[200~ … ESC[201~, a Paddle odrzuca taki nagłówek (400 bez treści)
+  v=$(printf '%s' "$v" | sed $'s/\x1b\\[20[01]~//g' | tr -d '[:space:][:cntrl:]')
   if [ -n "$v" ]; then printf '%s' "$v" | gcloud secrets versions add "$1" --project "$PROJECT" --data-file=- >/dev/null; fi
   gcloud secrets add-iam-policy-binding "$1" --project "$PROJECT" --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor >/dev/null
 }

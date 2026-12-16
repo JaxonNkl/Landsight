@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 
@@ -30,8 +31,13 @@ PAID_EVENTS = {"transaction.paid", "transaction.completed"}
 PAID_STATUSES = {"paid", "completed"}
 
 
+SECRET_ENVS = {"PADDLE_API_KEY", "PADDLE_WEBHOOK_SECRET", "UNLOCK_SECRET", "PADDLE_PRICE_ID", "PADDLE_CLIENT_TOKEN"}
+
+
 def env(name: str) -> str:
-    return os.environ.get(name, "")
+    # sekrety wklejane w terminalu bywają z ESC[200~ … ESC[201~ (bracketed paste) albo z końcem linii: usuwamy je
+    v = re.sub(r"\x1b\[20[01]~", "", os.environ.get(name, ""))
+    return "".join(c for c in v if c.isprintable() and not c.isspace()) if name in SECRET_ENVS else v.strip()
 
 
 def enabled() -> bool:
