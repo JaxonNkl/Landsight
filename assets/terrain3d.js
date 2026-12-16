@@ -903,6 +903,11 @@ export async function page() {
   for (const d of DEMOS) sel.add(new Option(tt(`loc.${d}.name`), d, false, d === id));
   sel.onchange = () => { const u = new URL(location.href); u.searchParams.set("id", sel.value); location.href = u.href; };
   $("t3-back").href = `./?lang=${LANG}#${id}`;
+  for (const a of document.querySelectorAll("#t3-lang [data-lang]")) {
+    const u = new URL(location.href); u.searchParams.set("lang", a.dataset.lang); a.href = u.href;
+    a.setAttribute("aria-current", String(a.dataset.lang === LANG));
+    a.onclick = () => { try { localStorage.setItem("landsight.lang", a.dataset.lang); } catch (e) {} };
+  }
   $("t3-title").textContent = tt(`loc.${id}.name`);
   const r = await (await fetch(`data/${id}/report.json`)).json(); r.id = id;
   const ctl = mount(host, r, { t: tt, fmt: ff, api: !!(window.LS_CONFIG || {}).api });
