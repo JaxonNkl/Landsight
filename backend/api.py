@@ -271,7 +271,8 @@ def v1_checkout(body: PointIn, req: Request):
     try:
         t = paywall.create_transaction(key, body.label)
     except requests.RequestException as e:
-        print("paddle create failed", repr(e)[:300], flush=True)
+        body = getattr(getattr(e, "response", None), "text", "") or ""   # kod błędu Paddle (np. brak domyślnego linku płatności)
+        print("paddle create failed", repr(e)[:200], body[:600], flush=True)
         raise HTTPException(502, "paddle_unavailable")
     store.put_json(f"txn/{t['txn']}.json", {"txn": t["txn"], "report_key": key, "claim_hash": paywall.sha(t["claim"]),
                                            "status": "pending", "created": int(time.time())})
