@@ -79,3 +79,10 @@ Sekretów nie ma w GitHubie: logowanie przez Workload Identity Federation.
 4. `BACKEND_URL=<adres usługi>`, `PAYWALL=1` i wdrożenie strony.
 
 Test lokalny bez sieci: `python3 backend/test_paywall.py`.
+
+## Pierwsze wdrożenie: znane problemy
+
+- `PERMISSION_DENIED … caller does not have permission to act as service account` przy budowaniu: nowe projekty budują obraz w Cloud Build na domyślnym koncie Compute (`<numer>-compute@developer.gserviceaccount.com`). Konto wdrażające potrzebuje na nim `roles/iam.serviceAccountUser`, a samo konto Compute `roles/run.builder` (robi to już `scripts/gcp_setup.sh`).
+- `container failed to start and listen on the port … PORT=8080`: przyczyna jest w dzienniku rewizji (`gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="landsight-api" AND textPayload:"Error"' --limit 10 --format 'value(textPayload)'`). Tak wyszło `ImportError: libexpat.so.1` (rasterio w obrazie `python:3.12-slim`), stąd `libexpat1` w `Dockerfile`.
+- Panel Paddle Billing nie ma już menu „Developer tools”: klucze API i tokeny klienta są pod `sandbox-vendors.paddle.com/authentication-v2` (strona `/authentication` z „Generate Auth Code” to Paddle Classic, nie działa z tym backendem), powiadomienia w „Events”. Klucz API potrzebuje tylko Transactions (Read, Write) i Prices (Read).
+- Wdrożenie strony (`deploy.yml`) rusza tylko przy zmianie na `main`: po ustawieniu `BACKEND_URL` i `PAYWALL=1` trzeba wypchnąć dowolną zmianę, żeby `config.js` dostał `paywall: true`.
