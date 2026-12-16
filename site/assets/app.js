@@ -2787,7 +2787,7 @@ function payApply(r) {
       `<div><h4>${esc(t("pay.paidH"))}</h4><ul><li>${esc(t("pay.paid1"))}</li><li>${esc(t("pay.paid2"))}</li><li>${esc(t("pay.paid3"))}</li><li>${esc(t("pay.paid4"))}</li></ul></div></div>` +
       `<p class="pay-act"><button type="button" class="btn btn-primary" data-pay ${busy ? "disabled" : ""}>${esc(busy ? t("pay." + busy) : price ? t("pay.btnP", { p: price }) : t("pay.btn"))}</button>` +
       `<span class="muted">${esc(t("pay.note"))}</span></p>` + (err ? `<p class="pay-err" role="alert">${esc(t("pay.err." + err))}</p>` : "") +
-      `<p class="pay-next">${esc(t("pay.next"))}</p></div>`;
+      `<p class="pay-next">${esc(t("pay.next"))} <a href="${esc(t("footer.termsHref"))}" target="_blank" rel="noopener">${esc(t("pay.legal"))}</a></p></div>`;
   }
   const b = el.querySelector("[data-pay]"); if (b) b.onclick = () => payStart(r);
   const f = el.querySelector("[data-pay-full]"); if (f) f.onclick = () => payFull(r);

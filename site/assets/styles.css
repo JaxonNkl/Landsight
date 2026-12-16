@@ -1221,3 +1221,22 @@ html.xpl-on{overflow:hidden}
 :is(.t3-embed,.t3-page) .t3-seg button:focus-visible{outline-color:var(--frame-focus)}
 .t3-page .t3-note{margin-top:-8px}
 .t3-page .t3-toggles label{color:var(--frame-ink)}
+
+/* dokumenty prawne (site/legal/*.html): regulamin, prywatność, zwroty; pola do uzupełnienia jako <mark class="fill"> */
+.legal-page{background:var(--bg);color:var(--ink)}
+.legal-bar{border-bottom:1px solid var(--line);background:var(--surface)}
+.legal-bar .wrap{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;padding-block:12px}
+.legal-home{font-family:var(--f-display);font-weight:650;color:var(--ink);text-decoration:none}
+.legal-nav{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+.legal-nav a,.legal-lang{color:var(--ink-2);text-decoration:none;font-size:14px;font-weight:600;padding:6px 12px;border-radius:999px}
+.legal-nav a[aria-current="page"]{background:var(--ink);color:var(--bg)}
+.legal-lang{border:1px solid var(--line-2)}
+.legal{max-width:760px;padding-block:40px 72px;line-height:1.65;font-size:15.5px}
+.legal h1{font:400 clamp(30px,4.4vw,44px)/1.1 var(--f-display);letter-spacing:-.02em}
+.legal h2{font-size:19px;font-weight:650;margin:32px 0 8px}
+.legal p,.legal li{color:var(--ink-2);margin:0 0 10px}
+.legal ul,.legal ol{padding-left:22px;margin:0 0 10px}
+.legal a{color:var(--brand)}
+.legal-date{color:var(--ink-3);font-size:13.5px;margin-top:8px}
+.fill{background:var(--signal);color:var(--frame-base);padding:0 4px;border-radius:4px;font-weight:600}
+footer .legal-links a{color:inherit;margin-right:12px}
