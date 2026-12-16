@@ -2777,7 +2777,9 @@ function payApply(r) {
   const k = payKey(r), busy = PAY.busy[k], err = PAY.err[k], price = (PAY.cfg && PAY.cfg.price_label) || "";
   if (!lock) {
     el.innerHTML = `<div class="pay-in"><h3>${esc(t("pay.doneTitle"))}</h3><p>${esc(t("pay.doneLead"))}</p>` +
-      `<p class="pay-act"><button type="button" class="btn btn-ghost" data-pay-full ${PAY.busy[k + ":full"] ? "disabled" : ""}>${esc(t(PAY.busy[k + ":full"] ? "pay.fullBusy" : "pay.full"))}</button></p>` +
+      `<p class="pay-act"><button type="button" class="btn btn-primary" data-pay-pdf>${esc(t("pay.pdf"))}</button>` +
+      `<button type="button" class="btn btn-ghost" data-pay-full ${PAY.busy[k + ":full"] ? "disabled" : ""}>${esc(t(PAY.busy[k + ":full"] ? "pay.fullBusy" : "pay.full"))}</button></p>` +
+      `<p class="pay-next">${esc(t("pay.fullNote"))}</p>` +
       (PAY.err[k + ":full"] ? `<p class="pay-err" role="alert">${esc(t("pay.err." + PAY.err[k + ":full"]))}</p>` : "") + `</div>`;
   } else {
     el.innerHTML = `<div class="pay-in"><p class="eyebrow">${esc(t("pay.eyebrow"))}</p><h3>${esc(t("pay.title"))}</h3>` +
@@ -2789,6 +2791,7 @@ function payApply(r) {
   }
   const b = el.querySelector("[data-pay]"); if (b) b.onclick = () => payStart(r);
   const f = el.querySelector("[data-pay-full]"); if (f) f.onclick = () => payFull(r);
+  const pp = el.querySelector("[data-pay-pdf]"); if (pp) pp.onclick = () => $("pdf").click();
 }
 const loadPaddle = () => PAY.paddle || (PAY.paddle = loadScript("https://cdn.paddle.com/paddle/v2/paddle.js").then(() => {
   const P = window.Paddle; if (!P) throw new Error("paddle");
