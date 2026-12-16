@@ -48,6 +48,11 @@ for r in roles/run.admin roles/cloudbuild.builds.editor roles/artifactregistry.a
   gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$DEPLOY" --role "$r" --condition None >/dev/null
 done
 gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT" --member "serviceAccount:$DEPLOY" --role roles/iam.serviceAccountUser >/dev/null
+# `gcloud run deploy --source` buduje obraz w Cloud Build na domyślnym koncie Compute (nowe projekty):
+# wdrażający musi móc działać jako ono, a ono potrzebuje roli budowania dla Cloud Run
+BUILD_SA=$NUM-compute@developer.gserviceaccount.com
+gcloud iam service-accounts add-iam-policy-binding "$BUILD_SA" --project "$PROJECT" --member "serviceAccount:$DEPLOY" --role roles/iam.serviceAccountUser >/dev/null
+gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$BUILD_SA" --role roles/run.builder --condition None >/dev/null
 gcloud iam workload-identity-pools describe github --project "$PROJECT" --location global >/dev/null 2>&1 || \
   gcloud iam workload-identity-pools create github --project "$PROJECT" --location global --display-name GitHub
 gcloud iam workload-identity-pools providers describe github --project "$PROJECT" --location global --workload-identity-pool github >/dev/null 2>&1 || \
