@@ -54,7 +54,7 @@ window.LS_I18N = {
     "nav.how": "Jak to działa", "nav.faq": "Pytania", "nav.cta": "Sprawdź adres", "footer.feedback": "Zgłoś uwagę lub błąd",
     "nav.home": "Landsight, strona główna", "nav.lang": "Język",
     "footer.attr": "Landsight (beta). Dane: Copernicus Sentinel-2 (2018–2025), ESA WorldCover 2021 (CC BY 4.0), JRC Global Surface Water, Wody Polskie (WORP 2025), GUGiK (LiDAR, ortofotomapa, ULDK), © OpenStreetMap, © CARTO.",
-    "footer.disclaimer": "Raport ma charakter informacyjny i nie zastępuje ekspertyzy.",
+    "footer.disclaimer": "Raport ma charakter informacyjny i nie zastępuje ekspertyzy.", "footer.terms": "Regulamin", "footer.privacy": "Prywatność", "footer.refunds": "Zwroty", "footer.termsHref": "legal/regulamin.html", "footer.privacyHref": "legal/prywatnosc.html", "footer.refundsHref": "legal/zwroty.html", "pay.legal": "Kupując, akceptujesz regulamin. 14 dni na zwrot bez podawania przyczyny.",
     "load.error": "Nie udało się wczytać danych demo. Odśwież stronę.",
 
     "search.placeholder": "Adres lub numer działki", "search.label": "Wyszukaj adres",
@@ -258,7 +258,7 @@ window.LS_I18N = {
     "nav.how": "How it works", "nav.faq": "FAQ", "nav.cta": "Check an address", "footer.feedback": "Report an issue or idea",
     "nav.home": "Landsight home", "nav.lang": "Language",
     "footer.attr": "Landsight (beta). Data: Copernicus Sentinel-2 (2018–2025), ESA WorldCover 2021 (CC BY 4.0), JRC Global Surface Water, Polish Waters (WORP 2025), GUGiK (LiDAR, orthophoto, ULDK), © OpenStreetMap, © CARTO.",
-    "footer.disclaimer": "The report is for information only and does not replace an expert opinion.",
+    "footer.disclaimer": "The report is for information only and does not replace an expert opinion.", "footer.terms": "Terms", "footer.privacy": "Privacy", "footer.refunds": "Refunds", "footer.termsHref": "legal/terms.html", "footer.privacyHref": "legal/privacy.html", "footer.refundsHref": "legal/refunds.html", "pay.legal": "By buying you accept the terms. 14 days to get a refund, no questions asked.",
     "load.error": "The demo data could not be loaded. Refresh the page.",
 
     "search.placeholder": "Address or plot number", "search.label": "Search for an address",
