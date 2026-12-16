@@ -257,7 +257,7 @@ class PointIn(BaseModel):
 
 @app.get("/v1/config")
 def v1_config():
-    return {"paywall": paywall.enabled(), "env": paywall.PADDLE_ENV, "client_token": os.environ.get("PADDLE_CLIENT_TOKEN", ""),
+    return {"paywall": paywall.enabled(), "env": paywall.PADDLE_ENV, "client_token": paywall.env("PADDLE_CLIENT_TOKEN"),
             "price_id": os.environ.get("PADDLE_PRICE_ID", ""), "price_label": os.environ.get("PRICE_LABEL", ""),
             "engine": engine.ENGINE_VERSION}
 
@@ -282,7 +282,7 @@ def v1_checkout(body: PointIn, req: Request):
 @app.post("/v1/paddle/webhook")
 async def v1_webhook(req: Request):
     raw = await req.body()
-    if not paywall.verify_signature(raw, req.headers.get("paddle-signature"), os.environ.get("PADDLE_WEBHOOK_SECRET", "")):
+    if not paywall.verify_signature(raw, req.headers.get("paddle-signature"), paywall.env("PADDLE_WEBHOOK_SECRET")):
         raise HTTPException(401, "bad_signature")
     try:
         event = json.loads(raw)
