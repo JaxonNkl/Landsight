@@ -1,5 +1,7 @@
 # Backend na Cloud Run i paywall Paddle (bez bazy SQL)
 
+> **Stan (18.12.2026):** backend działa na Cloud Run, płatności przetestowane w Paddle sandbox. Na landsight.pl opłata jest wyłączona (`PAYWALL=0`) do startu produkcyjnego Paddle (konto produkcyjne, zatwierdzenie domeny, dokumenty w `site/legal/` z uzupełnionymi danymi). Włączenie: `PAYWALL=1` i dowolny push na `main`.
+
 ## Architektura
 - **Cloud Run** `landsight-api` w `europe-central2` (Warszawa), obraz z `backend/Dockerfile`.
   - Rozliczanie CPU tylko w trakcie żądań (`--cpu-throttling`), `--min-instances 0` (bez ruchu 0 zł), `--cpu-boost`.
